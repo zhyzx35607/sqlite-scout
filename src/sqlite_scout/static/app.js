@@ -1,19 +1,23 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
   const tableSearch = $("#table-search");
-  const tableList = $("#table-list");
   const title = $("#table-title");
   const schema = $("#schema");
   const dataTable = $("#data-table");
-  const pager = $("#pager");
-  const pageLabel = $("#page-label");
-  const tableMeta = $("#table-meta");
+  const tablePanel = $("#table-panel");
+  const recordPanel = $("#record-panel");
+  const relatedPanel = $("#related-panel");
+  const queryPanel = $("#query-panel");
+  const recordTable = $("#related-table");
   const notice = $("#notice");
   const editor = $("#sql-editor");
   const queryResult = $("#query-result");
+  const recordKeysByTable = new WeakMap();
+  const viewHistory = [];
   let activeTable = null;
   let activePage = 1;
   let activePages = 1;
+  let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
 
   const escapeHtml = (value) => {
@@ -33,13 +37,28 @@
     notice.className = `notice ${kind}`;
   };
 
-  const renderRows = (payload) => {
-    const columns = payload.columns || [];
-    dataTable.querySelector("thead").innerHTML = `<tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr>`;
-    const body = payload.rows || [];
-    dataTable.querySelector("tbody").innerHTML = body.length
-      ? body.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(valueText(value))}</td>`).join("")}</tr>`).join("")
-      : `<tr><td class="empty" colspan="${Math.max(columns.length, 1)}">这一页没有数据。</td></tr>`;
+  const showPanel = (kind) => {
+    tablePanel.classList.toggle("hidden", kind !== "table");
+    recordPanel.classList.toggle("hidden", kind !== "record");
+    relatedPanel.classList.toggle("hidden", kind !== "related");
+    queryPanel.classList.toggle("hidden", kind !== "table");
+  };
+
+  const cellValue = (row, column, index) => Array.isArray(row) ? row[index] : row[column];
+
+  const renderDataTable = (table, columns, rows, recordKeys, emptyMessage) => {
+    table.querySelector("thead").innerHTML = `<tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}<th class="record-action-heading">记录</th></tr>`;
+    const keys = Array.isArray(recordKeys) ? recordKeys : [];
+    recordKeysByTable.set(table, keys);
+    table.querySelector("tbody").innerHTML = rows.length
+      ? rows.map((row, rowIndex) => {
+        const action = keys[rowIndex]
+          ? `<button class="record-link" type="button" data-record-index="${rowIndex}">查看</button>`
+          : `<span class="record-unavailable" aria-label="该行没有主键">—</span>`;
+        const cells = columns.map((column, index) => `<td>${escapeHtml(valueText(cellValue(row, column, index)))}</td>`).join("");
+        return `<tr>${cells}<td class="record-action">${action}</td></tr>`;
+      }).join("")
+      : `<tr><td class="empty" colspan="${Math.max(columns.length + 1, 1)}">${escapeHtml(emptyMessage)}</td></tr>`;
   };
 
   const renderSchema = (fields) => {
@@ -51,6 +70,8 @@
   const loadTable = async (table, page = 1) => {
     activeTable = table;
     activePage = page;
+    currentView = { kind: "table", table, page };
+    showPanel("table");
     title.textContent = table;
     showNotice("正在读取表数据…");
     try {
@@ -58,18 +79,156 @@
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "读取表失败");
       renderSchema(payload.fields);
-      renderRows(payload);
+      renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys, "这一页没有数据。");
       activePages = payload.pages || 1;
-      pageLabel.textContent = `第 ${payload.page} / ${activePages} 页`;
-      pager.classList.toggle("hidden", activePages <= 1);
+      $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
+      $("#pager").classList.toggle("hidden", activePages <= 1);
       $("#prev-page").disabled = payload.page <= 1;
       $("#next-page").disabled = payload.page >= activePages;
-      tableMeta.textContent = `共 ${payload.total} 行 · 每页 ${payload.page_size} 行`;
+      $("#table-meta").textContent = `共 ${payload.total} 行 · 每页 ${payload.page_size} 行`;
       showNotice("已加载，数据库保持只读。", "success");
       document.querySelectorAll(".table-item").forEach((button) => button.classList.toggle("active", button.dataset.table === table));
     } catch (error) {
       showNotice(error.message, "error");
     }
+  };
+
+  const snapshotCurrentView = () => ({ view: currentView, scrollY: window.scrollY });
+
+  const recordUrl = (table, key) => `/api/record/${encodeURIComponent(table)}?key=${encodeURIComponent(JSON.stringify(key))}`;
+
+  const openRecord = async (table, key) => {
+    const previous = snapshotCurrentView();
+    viewHistory.push(previous);
+    showNotice("正在读取记录详情…");
+    try {
+      const response = await fetch(recordUrl(table, key));
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "读取记录详情失败");
+      currentView = { kind: "record", table, key, payload };
+      renderRecord(currentView);
+      showPanel("record");
+      showNotice("已加载记录详情。", "success");
+      window.scrollTo(0, 0);
+    } catch (error) {
+      viewHistory.pop();
+      showNotice(error.message, "error");
+    }
+  };
+
+  const renderRecord = (view) => {
+    const payload = view.payload;
+    $("#record-title").textContent = `${payload.table} · 记录详情`;
+    const previousKind = viewHistory.at(-1)?.view.kind;
+    $("#record-back").textContent = previousKind === "related" ? "返回关联记录列表" : "返回表数据";
+    const fields = (payload.columns || []).map((name, index) => {
+      const value = Array.isArray(payload.values) ? payload.values[index] : (payload.values || {})[name];
+      return `<div class="record-field"><dt>${escapeHtml(name)}</dt><dd>${escapeHtml(valueText(value))}</dd></div>`;
+    });
+    $("#record-fields").innerHTML = fields.length ? fields.join("") : `<div class="empty">该记录没有可展示的字段。</div>`;
+
+    const relationships = payload.relationships || [];
+    $("#record-relations").innerHTML = relationships.length
+      ? relationships.map((relationship, index) => {
+        const incoming = relationship.direction === "in" || relationship.direction === "incoming";
+        const mapping = (relationship.columns || []).map((column) => `${column.record_column} → ${column.related_column}`).join(" · ");
+        const count = Number(relationship.count || 0);
+        const countLabel = count === 0 ? "0 条记录" : `${count} 条记录`;
+        return `<button class="relationship-link" type="button" data-relation-index="${index}">
+          <span class="relationship-direction">${incoming ? "引用当前记录" : "当前记录引用"}</span>
+          <strong>${escapeHtml(relationship.table)}</strong>
+          <small>${escapeHtml(mapping || relationship.label || "已声明的外键关系")}</small>
+          <span class="relationship-count">${countLabel}</span>
+          <span class="relationship-action">查看 ›</span>
+        </button>`;
+      }).join("")
+      : `<p class="empty relationship-empty">此记录没有已声明的外键关系。</p>`;
+  };
+
+  const relationDescription = (relationship) => {
+    const incoming = relationship.direction === "in" || relationship.direction === "incoming";
+    const mapping = (relationship.columns || []).map((column) => `${column.record_column} → ${column.related_column}`).join(" · ");
+    return `${incoming ? "引用当前记录" : "当前记录引用"}${mapping ? ` · ${mapping}` : ""}`;
+  };
+
+  const relatedUrl = (record, relationship, page) => {
+    const params = new URLSearchParams({
+      key: JSON.stringify(record.key),
+      relation: relationship.id,
+      page: String(page),
+      page_size: "25",
+    });
+    return `/api/related/${encodeURIComponent(relationship.table)}?${params}`;
+  };
+
+  const fetchRelated = async (record, relationship, page) => {
+    const response = await fetch(relatedUrl(record, relationship, page));
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "读取关联记录失败");
+    const view = { kind: "related", record, relationship, page, payload };
+    currentView = view;
+    renderRelated(view);
+    showPanel("related");
+    showNotice("已加载关联记录。", "success");
+    return view;
+  };
+
+  const openRelated = async (relationship) => {
+    const record = currentView;
+    const previous = snapshotCurrentView();
+    viewHistory.push(previous);
+    showNotice("正在读取关联记录…");
+    try {
+      await fetchRelated(record, relationship, 1);
+      window.scrollTo(0, 0);
+    } catch (error) {
+      viewHistory.pop();
+      showNotice(error.message, "error");
+    }
+  };
+
+  const renderRelated = (view) => {
+    const { relationship, payload } = view;
+    $("#related-title").textContent = relationship.table;
+    $("#related-description").textContent = relationDescription(relationship);
+    $("#related-count").textContent = `${payload.total || 0} 条记录`;
+    $("#related-meta").textContent = `共 ${payload.total || 0} 条关联记录`;
+    renderDataTable(recordTable, payload.columns || [], payload.rows || [], payload.record_keys, "没有匹配的关联记录。");
+    const pages = payload.pages || 1;
+    $("#related-page-label").textContent = `第 ${payload.page || 1} / ${pages} 页`;
+    $("#related-pager").classList.toggle("hidden", pages <= 1);
+    $("#related-prev-page").disabled = (payload.page || 1) <= 1;
+    $("#related-next-page").disabled = (payload.page || 1) >= pages;
+    $("#related-back").textContent = "返回记录详情";
+  };
+
+  const loadRelatedPage = async (page) => {
+    const view = currentView;
+    showNotice("正在读取关联记录…");
+    try {
+      await fetchRelated(view.record, view.relationship, page);
+      window.scrollTo(0, 0);
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
+  const restorePreviousView = async () => {
+    const previous = viewHistory.pop();
+    if (!previous) return;
+    currentView = previous.view;
+    if (currentView.kind === "table") {
+      await loadTable(currentView.table, currentView.page);
+    } else if (currentView.kind === "record") {
+      renderRecord(currentView);
+      showPanel("record");
+      showNotice("已返回记录详情。", "success");
+    } else if (currentView.kind === "related") {
+      renderRelated(currentView);
+      showPanel("related");
+      showNotice("已返回关联记录列表。", "success");
+    }
+    window.scrollTo(0, previous.scrollY);
   };
 
   const renderQuery = (payload) => {
@@ -130,6 +289,14 @@
     }
   };
 
+  const openTableRow = async (table, event) => {
+    const button = event.target.closest("[data-record-index]");
+    if (!button) return;
+    const keys = recordKeysByTable.get(table) || [];
+    const key = keys[Number(button.dataset.recordIndex)];
+    if (key) await openRecord(table === dataTable ? activeTable : currentView.relationship.table, key);
+  };
+
   tableSearch.addEventListener("input", () => {
     const needle = tableSearch.value.trim().toLowerCase();
     let visible = 0;
@@ -140,9 +307,25 @@
     });
     $("#table-count").textContent = `${visible}/${document.querySelectorAll(".table-item").length}`;
   });
-  document.querySelectorAll(".table-item").forEach((button) => button.addEventListener("click", () => loadTable(button.dataset.table)));
+
+  document.querySelectorAll(".table-item").forEach((button) => button.addEventListener("click", () => {
+    viewHistory.length = 0;
+    loadTable(button.dataset.table);
+  }));
   $("#prev-page").addEventListener("click", () => activeTable && activePage > 1 && loadTable(activeTable, activePage - 1));
   $("#next-page").addEventListener("click", () => activeTable && activePage < activePages && loadTable(activeTable, activePage + 1));
+  dataTable.querySelector("tbody").addEventListener("click", (event) => openTableRow(dataTable, event));
+  recordTable.querySelector("tbody").addEventListener("click", (event) => openTableRow(recordTable, event));
+  $("#record-relations").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-relation-index]");
+    if (!button) return;
+    const relationship = currentView.payload.relationships[Number(button.dataset.relationIndex)];
+    if (relationship) openRelated(relationship);
+  });
+  $("#record-back").addEventListener("click", restorePreviousView);
+  $("#related-back").addEventListener("click", restorePreviousView);
+  $("#related-prev-page").addEventListener("click", () => currentView.kind === "related" && currentView.page > 1 && loadRelatedPage(currentView.page - 1));
+  $("#related-next-page").addEventListener("click", () => currentView.kind === "related" && currentView.page < (currentView.payload.pages || 1) && loadRelatedPage(currentView.page + 1));
   $("#run-query").addEventListener("click", runQuery);
   $("#download-csv").addEventListener("click", downloadCsv);
   document.querySelectorAll("[data-sql]").forEach((button) => button.addEventListener("click", () => {

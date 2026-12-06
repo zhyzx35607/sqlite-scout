@@ -60,7 +60,51 @@
         <div id="table-meta" class="table-meta"></div>
       </section>
 
-      <section class="panel query-panel">
+      <section id="record-panel" class="panel hidden" aria-labelledby="record-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">记录详情</p>
+            <h2 id="record-title"></h2>
+          </div>
+          <button id="record-back" class="back-button" type="button">返回表数据</button>
+        </div>
+        <dl id="record-fields" class="record-fields"></dl>
+        <div class="relation-heading">
+          <h3>关联记录</h3>
+          <span>外键关系</span>
+        </div>
+        <div id="record-relations" class="relationship-list"></div>
+      </section>
+
+      <section id="related-panel" class="panel hidden" aria-labelledby="related-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">关联记录</p>
+            <h2 id="related-title"></h2>
+            <p id="related-description" class="related-description"></p>
+          </div>
+          <div class="related-actions">
+            <span id="related-count" class="related-count"></span>
+            <button id="related-back" class="back-button" type="button">返回记录详情</button>
+          </div>
+        </div>
+        <div class="data-wrap">
+          <table id="related-table" class="data-table">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="related-footer">
+          <div id="related-meta" class="table-meta"></div>
+          <div id="related-pager" class="pager hidden">
+            <button id="related-prev-page" type="button" aria-label="上一页">‹</button>
+            <span id="related-page-label"></span>
+            <button id="related-next-page" type="button" aria-label="下一页">›</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="query-panel" class="panel query-panel">
         <div class="panel-heading query-heading">
           <div>
             <p class="eyebrow">只读 SQL</p>
