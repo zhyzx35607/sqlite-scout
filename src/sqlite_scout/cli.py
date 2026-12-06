@@ -1,0 +1,99 @@
+"""sqlite-scout 命令行入口。"""
+from __future__ import annotations
+
+import argparse
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+from typing import Sequence
+
+from .db import DatabaseError, SQLiteReader, format_table, result_to_csv
+from .examples import create_demo_database
+
+DEFAULT_PORT = 8765
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sqlite-scout",
+        description="本地只读 SQLite 浏览、查询与 CSV 导出工具",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    demo = subparsers.add_parser("demo", help="创建原创订单示例并打开网页")
+    demo.add_argument("--database", "--path", dest="database", help="示例数据库路径（默认：examples/shop.sqlite）")
+    demo.add_argument("--host", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
+    demo.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
+    demo.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
+
+    open_cmd = subparsers.add_parser("open", help="打开已有 SQLite 数据库的本地网页")
+    open_cmd.add_argument("database", help="SQLite 数据库路径")
+    open_cmd.add_argument("--host", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
+    open_cmd.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
+    open_cmd.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
+
+    query = subparsers.add_parser("query", help="在终端执行只读 SQL，或导出为 CSV")
+    query.add_argument("database", help="SQLite 数据库路径")
+    query.add_argument("sql", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
+    query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
+    query.add_argument("--max-rows", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "query":
+            return _query(args)
+        if args.command == "demo":
+            database = Path(args.database) if args.database else Path("examples") / "shop.sqlite"
+            path = create_demo_database(database)
+            print(f"示例数据库已就绪：{path}")
+            return _open(path, args.host, args.port, args.no_browser)
+        if args.command == "open":
+            return _open(Path(args.database), args.host, args.port, args.no_browser)
+    except (DatabaseError, OSError, RuntimeError) as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _query(args: argparse.Namespace) -> int:
+    with SQLiteReader(args.database) as reader:
+        result = reader.run_query(" ".join(args.sql), max_rows=args.max_rows)
+    if args.csv:
+        result_to_csv(result, args.csv)
+        print(f"已导出 {len(result.rows)} 行到：{Path(args.csv).expanduser()}")
+    else:
+        print(format_table(result))
+    return 0
+
+
+def _open(database: Path, host: str, port: int, no_browser: bool) -> int:
+    # 延迟导入，确保 query 和 demo 生成数据库时不需要加载 Web 依赖。
+    try:
+        from .web import create_app
+    except ImportError as exc:
+        raise RuntimeError("网页依赖未安装，请重新执行 pip install .") from exc
+    app = create_app(database)
+    url_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+    url = f"http://{url_host}:{port}/"
+    print(f"已只读打开数据库：{database.resolve()}")
+    print(f"浏览器地址：{url}")
+    print("网页服务运行中，按 Ctrl+C 退出；源数据库不会被修改。")
+    if not no_browser:
+        def launch_browser() -> None:
+            time.sleep(0.6)
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+        threading.Thread(target=launch_browser, daemon=True).start()
+    try:
+        app.run(host=host, port=port, debug=False, use_reloader=False)
+    except KeyboardInterrupt:
+        print("\n已退出 sqlite-scout。")
+    return 0

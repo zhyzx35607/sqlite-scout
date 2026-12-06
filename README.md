@@ -1,2 +1,72 @@
-# sqlite-scout
-A local-first SQLite explorer for schema browsing, safe SQL queries, query plans, and CSV/JSON export.
+# SQLite Scout
+
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具。安装后执行一条命令即可打开中文网页：查看表结构、预览分页数据、运行只读 SQL，并把结果下载为 CSV。数据库连接使用 SQLite 的只读模式，查询不会修改源文件；程序不需要账号、云服务或模型密钥。
+
+## 安装与第一次运行
+
+建议在虚拟环境中安装：
+
+```bash
+python -m venv "${TMPDIR:-/tmp}/venv"
+source "${TMPDIR:-/tmp}/venv/bin/activate"
+python -m pip install .
+```
+
+安装完成后运行原创订单示例：
+
+```bash
+sqlite-scout demo
+```
+
+`demo` 会在 `examples/shop.sqlite` 创建（或复用）示例数据库并打开本地网页。浏览器地址通常是 `http://127.0.0.1:8765`。示例包含客户、商品、订单和订单明细，可以直接点击页面中的查询样例。按终端提示使用 `Ctrl+C` 退出服务。
+
+## 打开自己的数据库
+
+```bash
+sqlite-scout open /path/to/your.sqlite
+```
+
+网页提供以下功能：
+
+- 按名称搜索表和视图，查看字段名、类型、是否为空及主键；
+- 分页预览数据，避免一次加载整张大表；
+- 在 SQL 编辑器中执行只读查询，结果显示在页面中；
+- 一键下载当前查询结果 CSV；
+- 页面和终端都会明确提示数据库以只读方式打开。
+
+服务只监听本机。终端显示地址和退出方式；关闭终端中的进程即可停止网页。
+
+## 命令行查询与导出
+
+不启动网页也可以在终端执行查询：
+
+```bash
+sqlite-scout query examples/shop.sqlite "SELECT name FROM customers ORDER BY id"
+sqlite-scout query examples/shop.sqlite \
+  "SELECT name FROM customers ORDER BY id" \
+  --csv /tmp/sqlite-scout-customers.csv
+```
+
+普通输出是易读的终端表格；指定 `--csv` 后会写入 UTF-8 CSV 文件，并在终端报告导出路径。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。
+
+查看所有参数：
+
+```bash
+sqlite-scout --help
+sqlite-scout open --help
+sqlite-scout query --help
+```
+
+## 从源码验证
+
+仓库带有精简的真实冒烟脚本。它会在临时虚拟环境中安装当前项目，生成示例数据库，调用 CLI，访问实际网页并检查查询没有改变源数据库：
+
+```bash
+python scripts/smoke_sqlite_scout.py
+```
+
+项目的 GitHub Actions 也会执行安装、编译检查和该冒烟流程。
+
+## 开发约定
+
+运行时只需要 Python 标准库和项目声明的轻量网页依赖。示例数据库与临时文件均可删除后重新生成；源码仓库不提交虚拟环境、构建产物或用户数据库。

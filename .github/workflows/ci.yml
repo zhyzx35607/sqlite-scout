@@ -1,0 +1,20 @@
+name: 持续集成
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装项目
+        run: python -m pip install .
+      - name: 检查 Python 语法
+        run: python -m compileall -q src scripts
+      - name: 运行真实端到端冒烟
+        run: python scripts/smoke_sqlite_scout.py

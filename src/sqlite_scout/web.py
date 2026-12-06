@@ -202,11 +202,14 @@ def create_app(db_path: str | Path) -> Flask:
     """创建绑定到 ``db_path`` 的只读网页应用。"""
 
     database = Path(db_path).expanduser().resolve()
-    if not database.exists():
-        raise FileNotFoundError(f"数据库文件不存在：{database}")
+    if not database.is_file():
+        raise FileNotFoundError(f"数据库文件不存在或路径不是文件：{database}")
     # 提前验证可读性和 SQLite 格式，让 CLI 启动时就显示清晰错误。
-    with _connect(database) as connection:
-        connection.execute("SELECT 1").fetchone()
+    try:
+        with _connect(database) as connection:
+            connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    except sqlite3.Error as exc:
+        raise RuntimeError(f"无法读取 SQLite 数据库：{exc}") from exc
 
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.config["SQLITE_SCOUT_DB"] = str(database)

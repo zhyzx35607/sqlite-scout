@@ -1,0 +1,184 @@
+"""SQLite 只读访问工具。
+
+所有浏览和查询连接都以 ``mode=ro`` 打开，避免网页和命令行意外修改源数据库。
+"""
+from __future__ import annotations
+
+import csv
+import io
+import re
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Sequence
+from urllib.parse import quote
+
+
+class DatabaseError(RuntimeError):
+    """向用户展示的数据库错误。"""
+
+
+@dataclass
+class QueryResult:
+    columns: list[str]
+    rows: list[list[Any]]
+    truncated: bool = False
+
+
+_READ_SQL = re.compile(r"^(?:\ufeff|\s)*(?:--[^\n]*(?:\n|$)|/\*.*?\*/\s*)*(select|with|pragma|explain|values)\b", re.I | re.S)
+
+
+class SQLiteReader:
+    """打开一个 SQLite 文件并提供表结构、分页和只读查询。"""
+
+    def __init__(self, database: str | Path):
+        self.path = Path(database).expanduser().resolve()
+        if not self.path.exists():
+            raise DatabaseError(f"找不到数据库文件：{self.path}")
+        if not self.path.is_file():
+            raise DatabaseError(f"数据库路径不是文件：{self.path}")
+        # URI mode=ro 让 SQLite 在连接层面拒绝任何写入。
+        uri_path = quote(self.path.as_posix(), safe="/:")
+        uri = f"file:{uri_path}?mode=ro"
+        try:
+            self.connection = sqlite3.connect(uri, uri=True)
+            self.connection.row_factory = sqlite3.Row
+            self.connection.execute("PRAGMA query_only = ON")
+            # Opening an arbitrary file with sqlite3.connect succeeds lazily;
+            # force a harmless schema read so invalid files fail immediately.
+            self.connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
+        except sqlite3.Error as exc:
+            connection = getattr(self, "connection", None)
+            if connection is not None:
+                connection.close()
+            raise DatabaseError(f"无法打开 SQLite 数据库：{exc}") from exc
+
+    def close(self) -> None:
+        self.connection.close()
+
+    def __enter__(self) -> "SQLiteReader":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def list_tables(self, search: str = "") -> list[str]:
+        """列出用户表，search 按名称不区分大小写过滤。"""
+        pattern = f"%{search}%"
+        cur = self.connection.execute(
+            """SELECT name FROM sqlite_master
+               WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+                 AND lower(name) LIKE lower(?)
+               ORDER BY name""",
+            (pattern,),
+        )
+        return [str(row[0]) for row in cur.fetchall()]
+
+    def table_info(self, table: str) -> list[dict[str, Any]]:
+        name = self._identifier(table)
+        try:
+            rows = self.connection.execute(f"PRAGMA table_info({name})").fetchall()
+        except sqlite3.Error as exc:
+            raise DatabaseError(f"读取表结构失败：{exc}") from exc
+        return [
+            {
+                "cid": int(row[0]),
+                "name": str(row[1]),
+                "type": str(row[2] or ""),
+                "notnull": bool(row[3]),
+                "default": row[4],
+                "pk": bool(row[5]),
+            }
+            for row in rows
+        ]
+
+    def preview(self, table: str, page: int = 1, page_size: int = 50) -> QueryResult:
+        if page < 1:
+            raise DatabaseError("页码必须大于等于 1")
+        if page_size < 1 or page_size > 500:
+            raise DatabaseError("每页数量必须在 1 到 500 之间")
+        name = self._identifier(table)
+        offset = (page - 1) * page_size
+        try:
+            cur = self.connection.execute(f"SELECT * FROM {name} LIMIT ? OFFSET ?", (page_size, offset))
+            rows = [list(row) for row in cur.fetchall()]
+        except sqlite3.Error as exc:
+            raise DatabaseError(f"读取数据失败：{exc}") from exc
+        return QueryResult([str(col[0]) for col in (cur.description or [])], rows)
+
+    def run_query(self, sql: str, max_rows: int = 1000) -> QueryResult:
+        """执行只读 SQL，最多读取 max_rows 行。"""
+        statement = sql.strip()
+        if not statement:
+            raise DatabaseError("请输入 SQL 查询")
+        if not _READ_SQL.match(statement):
+            raise DatabaseError("仅支持只读查询（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
+        if max_rows < 1:
+            raise DatabaseError("结果行数限制必须大于 0")
+        try:
+            cur = self.connection.execute(statement)
+            rows = [list(row) for row in cur.fetchmany(max_rows + 1)]
+        except sqlite3.Error as exc:
+            raise DatabaseError(f"SQL 执行失败：{exc}") from exc
+        truncated = len(rows) > max_rows
+        if truncated:
+            rows = rows[:max_rows]
+        columns = [str(col[0]) for col in (cur.description or [])]
+        return QueryResult(columns, rows, truncated)
+
+    @staticmethod
+    def _identifier(value: str) -> str:
+        """仅允许真实 SQLite 标识符，使用双引号转义。"""
+        if not value or "\x00" in value:
+            raise DatabaseError("无效的表名")
+        # sqlite_master 中的表名可以包含空格和中文，但不能包含 NUL。
+        return '"' + value.replace('"', '""') + '"'
+
+
+def result_to_csv(result: QueryResult, destination: str | Path | None = None) -> str | None:
+    """将查询结果写入 CSV；destination 为空时返回字符串。"""
+    if destination is None:
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        if result.columns:
+            writer.writerow(result.columns)
+        writer.writerows(result.rows)
+        return output.getvalue()
+    path = Path(destination).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        if result.columns:
+            writer.writerow(result.columns)
+        writer.writerows(result.rows)
+    return None
+
+
+def format_table(result: QueryResult) -> str:
+    """生成适合终端查看的紧凑表格。"""
+    if not result.columns:
+        return "（查询没有返回列）"
+    values = [[_display(value) for value in row] for row in result.rows]
+    widths = [len(str(col)) for col in result.columns]
+    for row in values:
+        for index, value in enumerate(row):
+            if index < len(widths):
+                widths[index] = min(max(widths[index], len(value)), 60)
+    def line(row: Sequence[str]) -> str:
+        return " | ".join(str(value)[:widths[i]].ljust(widths[i]) for i, value in enumerate(row))
+    separator = "-+-".join("-" * width for width in widths)
+    output = [line(result.columns), separator]
+    output.extend(line(row) for row in values)
+    if result.truncated:
+        output.append(f"（结果过多，仅显示前 {len(result.rows)} 行）")
+    if not result.rows:
+        output.append("（无数据）")
+    return "\n".join(output)
+
+
+def _display(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bytes):
+        return value.hex()
+    return str(value)
