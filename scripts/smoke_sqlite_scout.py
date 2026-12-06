@@ -173,6 +173,7 @@ def main() -> int:
     scratch = Path(tempfile.mkdtemp(prefix=".sqlite-scout-smoke-", dir=ROOT))
     environment = os.environ.copy()
     environment["TMPDIR"] = str(scratch)
+    environment["PIP_CACHE_DIR"] = str(scratch / "pip-cache")
     venv = scratch / "venv"
     python = venv / "bin" / "python"
     scout = venv / "bin" / "sqlite-scout"

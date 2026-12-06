@@ -1,0 +1,7 @@
+已只读打开数据库：/data/factory-workspaces/auto-20261206-sqlite-related-row-browser/examples/related_rows/shop.db
+浏览器地址：http://127.0.0.1:8765/
+网页服务运行中，按 Ctrl+C 退出；源数据库不会被修改。
+ * Serving Flask app 'sqlite_scout.web'
+ * Debug mode: off
+Address already in use
+Port 8765 is in use by another program. Either identify and stop that program, or start the server with a different port.
