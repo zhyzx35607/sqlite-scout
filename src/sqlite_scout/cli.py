@@ -15,8 +15,31 @@ from .examples import create_demo_database
 DEFAULT_PORT = 8765
 
 
+class ChineseArgumentParser(argparse.ArgumentParser):
+    def __init__(self, *args: object, **kwargs: object):
+        kwargs.setdefault("add_help", False)
+        super().__init__(*args, **kwargs)
+        self.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
+
+    def format_usage(self) -> str:
+        return super().format_usage().replace("usage:", "用法：", 1)
+
+    def format_help(self) -> str:
+        return (
+            super()
+            .format_help()
+            .replace("usage:", "用法：", 1)
+            .replace("positional arguments:", "位置参数：")
+            .replace("options:", "选项：")
+        )
+
+    def error(self, message: str) -> None:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: 错误：{message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ChineseArgumentParser(
         prog="sqlite-scout",
         description="本地只读 SQLite 浏览、查询与 CSV 导出工具",
     )

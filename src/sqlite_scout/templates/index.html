@@ -120,7 +120,7 @@
           <span>查询样例：</span>
           <button type="button" data-sql="SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;">列出所有表</button>
           {% if tables|selectattr('name', 'equalto', 'customers')|list %}
-          <button type="button" data-sql="SELECT id, name, email FROM customers ORDER BY id LIMIT 20;">客户名单</button>
+          <button type="button" data-sql="SELECT * FROM customers LIMIT 20;">客户名单</button>
           {% endif %}
           {% if tables|selectattr('name', 'equalto', 'orders')|list %}
           <button type="button" data-sql="SELECT status, COUNT(*) AS order_count, ROUND(SUM(total_amount), 2) AS total_amount FROM orders GROUP BY status ORDER BY order_count DESC;">订单状态汇总</button>

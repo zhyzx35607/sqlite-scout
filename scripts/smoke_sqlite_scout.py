@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.error import URLError
 from urllib.request import Request, urlopen
+from urllib.parse import urlencode
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +52,120 @@ def wait_for_server(process: subprocess.Popen, url: str, log_path: Path) -> None
         except (URLError, TimeoutError, OSError):
             time.sleep(0.15)
     raise RuntimeError(f"等待网页启动超时：\n{log_path.read_text(encoding='utf-8', errors='replace')}")
+
+
+def verify_related_rows(scout: Path, scratch: Path, environment: dict[str, str]) -> None:
+    database = scratch / "related-shop.db"
+    subprocess.run(
+        [sys.executable, str(ROOT / "examples/related_rows/create_demo.py"), "--output", str(database)],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+    )
+    port = free_port()
+    log_path = scratch / "related-server.log"
+    with log_path.open("w", encoding="utf-8") as log_file:
+        server = subprocess.Popen(
+            [str(scout), "open", str(database), "--host", "127.0.0.1", "--port", str(port), "--no-browser"],
+            cwd=ROOT,
+            env=environment,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        base_url = f"http://127.0.0.1:{port}"
+        try:
+            wait_for_server(server, base_url + "/", log_path)
+            original_hash = hashlib.sha256(database.read_bytes()).digest()
+
+            _, _, table_bytes = request(f"{base_url}/api/table/customers?page=1&page_size=10")
+            table = json.loads(table_bytes)
+            assert table["primary_key"] == ["customer_id", "region"], "复合主键顺序不正确"
+
+            customer_key = {"customer_id": 101, "region": "上海"}
+            customer_query = urlencode({"key": json.dumps(customer_key, ensure_ascii=False)})
+            _, _, customer_bytes = request(f"{base_url}/api/record/customers?{customer_query}")
+            customer = json.loads(customer_bytes)
+            orders_relation = next(item for item in customer["relationships"] if item["direction"] == "incoming")
+            assert orders_relation["count"] == 2, "复合外键的反向引用数量不正确"
+            orders_query = urlencode(
+                {"key": json.dumps(customer_key, ensure_ascii=False), "relation": orders_relation["id"]}
+            )
+            _, _, orders_bytes = request(f"{base_url}/api/related/customers?{orders_query}")
+            orders = json.loads(orders_bytes)
+            with sqlite3.connect(database) as connection:
+                expected_orders = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT order_id FROM orders WHERE customer_id = ? AND customer_region = ?",
+                        (customer_key["customer_id"], customer_key["region"]),
+                    )
+                }
+            assert {row["order_id"] for row in orders["rows"]} == expected_orders, "复合外键结果与 SQL 不一致"
+
+            order_key = {"order_id": 5001}
+            order_query = urlencode({"key": json.dumps(order_key)})
+            _, _, order_bytes = request(f"{base_url}/api/record/orders?{order_query}")
+            order = json.loads(order_bytes)
+            customer_relation = next(item for item in order["relationships"] if item["direction"] == "outgoing")
+            assert customer_relation["count"] == 1, "正向复合外键数量不正确"
+            customer_query = urlencode(
+                {"key": json.dumps(order_key), "relation": customer_relation["id"]}
+            )
+            _, _, customer_result = request(f"{base_url}/api/related/orders?{customer_query}")
+            assert json.loads(customer_result)["rows"][0]["customer_id"] == 101
+            items_relation = next(item for item in order["relationships"] if item["direction"] == "incoming")
+            assert items_relation["count"] == 2, "订单反向引用明细的数量不正确"
+            items_query = urlencode(
+                {"key": json.dumps(order_key), "relation": items_relation["id"]}
+            )
+            _, _, items_bytes = request(f"{base_url}/api/related/orders?{items_query}")
+            items = json.loads(items_bytes)
+            with sqlite3.connect(database) as connection:
+                expected_items = set(
+                    connection.execute(
+                        "SELECT order_id, line_no FROM order_items WHERE order_id = ?", (5001,)
+                    ).fetchall()
+                )
+            assert {(row["order_id"], row["line_no"]) for row in items["rows"]} == expected_items
+
+            for order_id in (5998, 5999):
+                _, _, dangling_bytes = request(
+                    f"{base_url}/api/record/orders?{urlencode({'key': json.dumps({'order_id': order_id})})}"
+                )
+                dangling = json.loads(dangling_bytes)
+                customer_relation = next(item for item in dangling["relationships"] if item["direction"] == "outgoing")
+                assert customer_relation["count"] == 0, "空值或不存在的客户不应产生关联记录"
+                related_query = urlencode(
+                    {"key": json.dumps({"order_id": order_id}), "relation": customer_relation["id"]}
+                )
+                _, _, related_bytes = request(f"{base_url}/api/related/orders?{related_query}")
+                assert json.loads(related_bytes)["total"] == 0
+
+            empty_key = {"customer_id": 104, "region": "成都"}
+            empty_query = urlencode({"key": json.dumps(empty_key, ensure_ascii=False)})
+            _, _, empty_bytes = request(f"{base_url}/api/record/customers?{empty_query}")
+            empty_customer = json.loads(empty_bytes)
+            empty_relation = empty_customer["relationships"][0]
+            assert empty_relation["count"] == 0, "空关联的记录数量应为零"
+            empty_related_query = urlencode(
+                {"key": json.dumps(empty_key, ensure_ascii=False), "relation": empty_relation["id"]}
+            )
+            _, _, empty_related_bytes = request(f"{base_url}/api/related/customers?{empty_related_query}")
+            assert json.loads(empty_related_bytes)["total"] == 0
+            with sqlite3.connect(database) as connection:
+                empty_rows = connection.execute(
+                    "SELECT order_id FROM orders WHERE customer_id = ? AND customer_region = ?",
+                    (empty_key["customer_id"], empty_key["region"]),
+                ).fetchall()
+            assert not empty_rows, "无订单客户的直接 SQL 结果应为空"
+            assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "关联浏览修改了源数据库"
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
 
 
 def main() -> int:
@@ -113,7 +229,9 @@ def main() -> int:
         assert cli_rows == downloaded_rows, "CLI CSV 与预期结果不一致"
         assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "查询操作修改了源数据库"
 
-        print("通过：干净虚拟环境安装、demo 启动、网页结构与分页、查询、网页/CLI CSV 导出及源库只读检查。")
+        verify_related_rows(scout, scratch, environment)
+
+        print("通过：干净虚拟环境安装、网页查询与导出、复合外键双向浏览、空关联及源库只读检查。")
         return 0
     finally:
         if server is not None and server.poll() is None:

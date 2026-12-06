@@ -158,7 +158,7 @@
       page: String(page),
       page_size: "25",
     });
-    return `/api/related/${encodeURIComponent(relationship.table)}?${params}`;
+    return `/api/related/${encodeURIComponent(record.table)}?${params}`;
   };
 
   const fetchRelated = async (record, relationship, page) => {

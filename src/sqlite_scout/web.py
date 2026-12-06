@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import csv
 import io
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -16,6 +17,10 @@ from typing import Any
 from urllib.parse import quote
 
 from flask import Flask, Response, jsonify, render_template, request
+
+from .related_rows import record_payload as _record_payload
+from .related_rows import record_key_fields as _record_key_fields
+from .related_rows import related_payload as _related_payload
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -33,6 +38,7 @@ def _sqlite_uri(path: str | Path) -> str:
 def _connect(path: str | Path) -> sqlite3.Connection:
     connection = sqlite3.connect(_sqlite_uri(path), uri=True, timeout=5)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA query_only = ON")
     return connection
 
 
@@ -115,13 +121,31 @@ def _table_payload(path: str | Path, table: str, page: int, page_size: int) -> d
         quoted = _identifier(table)
         schema = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
         total = int(connection.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
-        rows = connection.execute(
-            f"SELECT * FROM {quoted} LIMIT ? OFFSET ?", (page_size, (page - 1) * page_size)
+        object_type = connection.execute(
+            "SELECT type FROM sqlite_master WHERE name = ? AND name NOT LIKE 'sqlite_%'", (table,)
+        ).fetchone()[0]
+        if object_type == "table":
+            primary_key, rowid = _record_key_fields(connection, table)
+        else:
+            primary_key, rowid = [], None
+        rowid_prefix = f"{_identifier(rowid)}, " if rowid else ""
+        raw_rows = connection.execute(
+            f"SELECT {rowid_prefix}* FROM {quoted} LIMIT ? OFFSET ?",
+            (page_size, (page - 1) * page_size),
         ).fetchall()
         columns = [column[1] for column in schema]
         # 视图的 PRAGMA table_info 在少数 SQLite 版本可能为空，使用结果列兜底。
-        if not columns and rows:
-            columns = list(rows[0].keys())
+        if not columns and raw_rows:
+            columns = list(raw_rows[0].keys())
+        if rowid:
+            rows = [row[1:] for row in raw_rows]
+            record_keys = [{"__rowid__": row[0]} for row in raw_rows]
+        else:
+            rows = raw_rows
+            record_keys = [
+                {column: row[column] for column in primary_key} if primary_key else None
+                for row in rows
+            ]
         fields = [
             {
                 "name": str(column[1]),
@@ -134,6 +158,8 @@ def _table_payload(path: str | Path, table: str, page: int, page_size: int) -> d
         return {
             "table": table,
             "fields": fields,
+            "primary_key": primary_key,
+            "record_keys": record_keys,
             "columns": columns,
             "rows": [[_json_value(value) for value in row] for row in rows],
             "page": page,
@@ -239,6 +265,45 @@ def create_app(db_path: str | Path) -> Flask:
                 request.args.get("page_size", 25, type=int),
             )
         except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(payload)
+
+    @app.get("/api/record/<path:table>")
+    def record_api(table: str) -> Response:
+        try:
+            key = json.loads(request.args.get("key", ""))
+            if not isinstance(key, dict):
+                raise ValueError("记录主键必须是 JSON 对象")
+            with _connect(database) as connection:
+                payload = _record_payload(connection, table, key)
+            payload["values"] = {
+                column: _json_value(value) for column, value in payload["values"].items()
+            }
+        except (KeyError, ValueError, json.JSONDecodeError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(payload)
+
+    @app.get("/api/related/<path:table>")
+    def related_api(table: str) -> Response:
+        try:
+            key = json.loads(request.args.get("key", ""))
+            if not isinstance(key, dict):
+                raise ValueError("记录主键必须是 JSON 对象")
+            relation_id = request.args.get("relation", "")
+            with _connect(database) as connection:
+                payload = _related_payload(
+                    connection,
+                    table,
+                    key,
+                    relation_id,
+                    request.args.get("page", 1, type=int),
+                    request.args.get("page_size", 25, type=int),
+                )
+            payload["rows"] = [
+                {column: _json_value(value) for column, value in row.items()}
+                for row in payload["rows"]
+            ]
+        except (KeyError, ValueError, json.JSONDecodeError, sqlite3.Error, StopIteration) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
 
