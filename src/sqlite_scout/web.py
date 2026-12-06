@@ -1,0 +1,273 @@
+"""本地只读 SQLite 浏览器。
+
+这个模块只依赖 Flask 和 Python 标准库。:func:`create_app` 返回一个可测试的
+Flask 应用，命令行入口可以直接调用 ``app.run`` 在本机启动网页。
+"""
+
+from __future__ import annotations
+
+import base64
+import csv
+import io
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from flask import Flask, Response, jsonify, render_template, request
+
+_QUERY_PREVIEW_LIMIT = 2000
+_CSV_CHUNK_SIZE = 500
+
+_READ_ONLY_START = re.compile(r"^(select|with|explain|values)\b", re.IGNORECASE)
+
+
+def _sqlite_uri(path: str | Path) -> str:
+    """生成 SQLite URI，确保连接以 ``mode=ro`` 打开。"""
+
+    absolute = Path(path).expanduser().resolve()
+    return f"file:{quote(str(absolute), safe='/')}?mode=ro"
+
+
+def _connect(path: str | Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(_sqlite_uri(path), uri=True, timeout=5)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _identifier(value: str) -> str:
+    """安全引用 SQLite 标识符（表名可能包含空格或引号）。"""
+
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _json_value(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, bytes):
+        return {"base64": base64.b64encode(value).decode("ascii")}
+    return str(value)
+
+
+def _strip_sql_comments(sql: str) -> str:
+    sql = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
+    sql = re.sub(r"--[^\r\n]*", " ", sql)
+    return sql.strip()
+
+
+def _read_only_authorizer(action: int, arg1: str | None, arg2: str | None, _db: str | None, _source: str | None) -> int:
+    """SQLite 层面的只读白名单，挡住查询语句中隐藏的写操作。"""
+
+    allowed = {
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_READ,
+        sqlite3.SQLITE_FUNCTION,
+        getattr(sqlite3, "SQLITE_RECURSIVE", -1),
+    }
+    if action == sqlite3.SQLITE_FUNCTION and (arg2 or arg1 or "").lower() in {"load_extension", "writefile"}:
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+
+
+def _validate_read_only(sql: str) -> str:
+    """只允许单条查询语句，并挡住可改变状态的 SQL。"""
+
+    cleaned = _strip_sql_comments(sql or "")
+    if not cleaned:
+        raise ValueError("请输入 SQL 查询。")
+
+    statement = cleaned
+    if not _READ_ONLY_START.match(statement):
+        raise ValueError("为保护源数据库，只允许 SELECT、WITH、EXPLAIN 或 VALUES 查询。")
+    return statement
+
+
+def _table_names(connection: sqlite3.Connection) -> list[dict[str, str]]:
+    rows = connection.execute(
+        """
+        SELECT name, type
+        FROM sqlite_master
+        WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
+        ORDER BY name COLLATE NOCASE
+        """
+    ).fetchall()
+    return [{"name": str(row[0]), "type": str(row[1])} for row in rows]
+
+
+def _ensure_table(connection: sqlite3.Connection, table: str) -> None:
+    exists = connection.execute(
+        """
+        SELECT 1 FROM sqlite_master
+        WHERE type IN ('table', 'view') AND name = ? AND name NOT LIKE 'sqlite_%'
+        """,
+        (table,),
+    ).fetchone()
+    if exists is None:
+        raise KeyError(f"找不到表：{table}")
+
+
+def _table_payload(path: str | Path, table: str, page: int, page_size: int) -> dict[str, Any]:
+    page = max(1, int(page))
+    page_size = min(100, max(1, int(page_size)))
+    with _connect(path) as connection:
+        _ensure_table(connection, table)
+        quoted = _identifier(table)
+        schema = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
+        total = int(connection.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
+        rows = connection.execute(
+            f"SELECT * FROM {quoted} LIMIT ? OFFSET ?", (page_size, (page - 1) * page_size)
+        ).fetchall()
+        columns = [column[1] for column in schema]
+        # 视图的 PRAGMA table_info 在少数 SQLite 版本可能为空，使用结果列兜底。
+        if not columns and rows:
+            columns = list(rows[0].keys())
+        fields = [
+            {
+                "name": str(column[1]),
+                "type": str(column[2] or "（未声明）"),
+                "notnull": bool(column[3]),
+                "pk": bool(column[5]),
+            }
+            for column in schema
+        ]
+        return {
+            "table": table,
+            "fields": fields,
+            "columns": columns,
+            "rows": [[_json_value(value) for value in row] for row in rows],
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+
+def _query_payload(path: str | Path, sql: str) -> dict[str, Any]:
+    statement = _validate_read_only(sql)
+    with _connect(path) as connection:
+        connection.set_authorizer(_read_only_authorizer)
+        cursor = connection.execute(statement)
+        columns = [description[0] for description in (cursor.description or [])]
+        if not columns:
+            raise ValueError("该语句没有可显示的查询结果。")
+        rows = cursor.fetchmany(_QUERY_PREVIEW_LIMIT + 1)
+        truncated = len(rows) > _QUERY_PREVIEW_LIMIT
+        if truncated:
+            rows = rows[:_QUERY_PREVIEW_LIMIT]
+        return {
+            "sql": statement,
+            "columns": columns,
+            "rows": [[_json_value(value) for value in row] for row in rows],
+            "count": len(rows),
+            "truncated": truncated,
+        }
+
+
+def _stream_csv_response(path: str | Path, sql: str) -> Response:
+    statement = _validate_read_only(sql)
+    connection = _connect(path)
+    connection.set_authorizer(_read_only_authorizer)
+    try:
+        cursor = connection.execute(statement)
+        columns = [description[0] for description in (cursor.description or [])]
+        if not columns:
+            raise ValueError("该语句没有可导出的查询结果。")
+    except Exception:
+        connection.close()
+        raise
+
+    def chunks():
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        try:
+            writer.writerow(columns)
+            yield "\ufeff" + output.getvalue()
+            while rows := cursor.fetchmany(_CSV_CHUNK_SIZE):
+                output.seek(0)
+                output.truncate(0)
+                writer.writerows(
+                    [[value.hex() if isinstance(value, bytes) else value for value in row] for row in rows]
+                )
+                yield output.getvalue()
+        finally:
+            connection.close()
+
+    response = Response(chunks(), mimetype="text/csv; charset=utf-8")
+    response.headers["Content-Disposition"] = "attachment; filename=sqlite-scout-query.csv"
+    return response
+
+
+def create_app(db_path: str | Path) -> Flask:
+    """创建绑定到 ``db_path`` 的只读网页应用。"""
+
+    database = Path(db_path).expanduser().resolve()
+    if not database.exists():
+        raise FileNotFoundError(f"数据库文件不存在：{database}")
+    # 提前验证可读性和 SQLite 格式，让 CLI 启动时就显示清晰错误。
+    with _connect(database) as connection:
+        connection.execute("SELECT 1").fetchone()
+
+    app = Flask(__name__, template_folder="templates", static_folder="static")
+    app.config["SQLITE_SCOUT_DB"] = str(database)
+
+    @app.get("/")
+    def index() -> str:
+        with _connect(database) as connection:
+            tables = _table_names(connection)
+        return render_template(
+            "index.html",
+            db_path=str(database),
+            tables=tables,
+        )
+
+    @app.get("/api/tables")
+    def tables_api() -> Response:
+        with _connect(database) as connection:
+            return jsonify({"tables": _table_names(connection)})
+
+    @app.get("/api/table/<path:table>")
+    def table_api(table: str) -> Response:
+        try:
+            payload = _table_payload(
+                database,
+                table,
+                request.args.get("page", 1, type=int),
+                request.args.get("page_size", 25, type=int),
+            )
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(payload)
+
+    @app.post("/api/query")
+    def query_api() -> Response:
+        body = request.get_json(silent=True) or {}
+        sql = body.get("sql", "") if isinstance(body, dict) else ""
+        try:
+            return jsonify(_query_payload(database, str(sql)))
+        except (ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.route("/query.csv", methods=["GET", "POST"])
+    def query_csv() -> Response:
+        sql = request.args.get("sql", "") if request.method == "GET" else (request.form.get("sql", ""))
+        if request.is_json:
+            body = request.get_json(silent=True) or {}
+            sql = body.get("sql", "") if isinstance(body, dict) else ""
+        try:
+            return _stream_csv_response(database, str(sql))
+        except (ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.errorhandler(404)
+    def not_found(_error: Any) -> tuple[Response, int]:
+        return jsonify({"error": "请求的页面不存在。"}), 404
+
+    return app
+
+
+def run_server(db_path: str | Path, host: str = "127.0.0.1", port: int = 8765) -> None:
+    """在本机启动网页服务，按 Ctrl+C 退出。"""
+
+    app = create_app(db_path)
+    app.run(host=host, port=port, debug=False, threaded=True)

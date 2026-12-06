@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQLite Scout · 本地数据库浏览器</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="brand">SQLite Scout</div>
+      <div class="subtitle">本地 SQLite 浏览、查询与导出</div>
+    </div>
+    <div class="readonly-badge">🔒 只读模式 · 不会修改源库</div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div class="side-title">数据库表 <span id="table-count">{{ tables|length }}</span></div>
+      <label class="search-label" for="table-search">搜索表名</label>
+      <input id="table-search" class="search" type="search" placeholder="输入表名…" autocomplete="off">
+      <div id="table-list" class="table-list">
+        {% for table in tables %}
+        <button class="table-item" data-table="{{ table.name }}" type="button">
+          <span>{{ table.name }}</span><small>{{ '视图' if table.type == 'view' else '表' }}</small>
+        </button>
+        {% else %}
+        <p class="empty">没有发现用户表。</p>
+        {% endfor %}
+      </div>
+      <div class="db-note">
+        <strong>当前文件</strong>
+        <code>{{ db_path }}</code>
+        <p>网页服务只读取这个文件。关闭终端中的服务即可退出。</p>
+      </div>
+    </aside>
+
+    <section class="content">
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+      <section id="table-panel" class="panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">表结构与数据</p>
+            <h1 id="table-title">选择左侧的表</h1>
+          </div>
+          <div id="pager" class="pager hidden">
+            <button id="prev-page" type="button" aria-label="上一页">‹</button>
+            <span id="page-label"></span>
+            <button id="next-page" type="button" aria-label="下一页">›</button>
+          </div>
+        </div>
+        <div id="schema" class="schema"></div>
+        <div class="data-wrap">
+          <table id="data-table" class="data-table">
+            <thead></thead>
+            <tbody><tr><td class="empty">选择一张表查看数据。</td></tr></tbody>
+          </table>
+        </div>
+        <div id="table-meta" class="table-meta"></div>
+      </section>
+
+      <section class="panel query-panel">
+        <div class="panel-heading query-heading">
+          <div>
+            <p class="eyebrow">只读 SQL</p>
+            <h2>执行查询并导出结果</h2>
+          </div>
+          <div class="query-actions">
+            <button id="run-query" class="primary" type="button">运行查询 <span>Ctrl ↵</span></button>
+            <button id="download-csv" type="button">下载 CSV</button>
+          </div>
+        </div>
+        <textarea id="sql-editor" spellcheck="false" aria-label="SQL 查询编辑器">SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;</textarea>
+        <div class="sample-row">
+          <span>查询样例：</span>
+          <button type="button" data-sql="SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;">列出所有表</button>
+          {% if tables|selectattr('name', 'equalto', 'customers')|list %}
+          <button type="button" data-sql="SELECT id, name, email FROM customers ORDER BY id LIMIT 20;">客户名单</button>
+          {% endif %}
+          {% if tables|selectattr('name', 'equalto', 'orders')|list %}
+          <button type="button" data-sql="SELECT status, COUNT(*) AS order_count, ROUND(SUM(total_amount), 2) AS total_amount FROM orders GROUP BY status ORDER BY order_count DESC;">订单状态汇总</button>
+          {% endif %}
+        </div>
+        <div id="query-result" class="query-result">
+          <div class="result-placeholder">运行一条 SELECT 查询，结果会显示在这里。</div>
+        </div>
+      </section>
+    </section>
+  </main>
+  <footer>SQLite Scout · 数据留在本机 · 关闭运行命令的终端即可退出</footer>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
