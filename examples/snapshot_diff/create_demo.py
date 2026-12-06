@@ -74,8 +74,8 @@ def create_database(path: Path, *, after: bool) -> None:
                     email TEXT NOT NULL
                 );
                 INSERT INTO customers VALUES
-                    (1, '林晓', 'lin@example.test'),
-                    (2, '陈默', 'chen@example.test');
+                    (1, '林晓', '林晓邮箱资料'),
+                    (2, '陈默', '陈默邮箱资料');
 
                 CREATE TABLE items (
                     id INTEGER PRIMARY KEY,
