@@ -49,6 +49,31 @@ python examples/related_rows/create_demo.py && sqlite-scout open examples/relate
 
 在网页中打开客户记录，再进入关联订单和订单明细；也可以从订单或明细记录查看反向引用。
 
+## 对比两个 SQLite 备份
+
+快照对比会以只读方式打开两个数据库，列出新增、删除的表和字段变化，并按主键比较记录，显示新增、删除和逐列修改。无主键的表不会尝试猜测记录对应关系；可以通过 `--key` 为指定表提供关联键。报告是可离线打开的 HTML 文件，修改记录的前后值可展开查看。
+
+仓库附带一组可直接运行的小型示例数据库，也可以随时重新生成：
+
+```bash
+python examples/snapshot_diff/create_demo.py
+python -m sqlite_scout.snapshot_diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --html diff.html
+```
+
+如果已安装命令行工具，也可以运行：
+
+```bash
+sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --html diff.html
+```
+
+只看指定表，或为无主键的表指定关联键：
+
+```bash
+python -m sqlite_scout.snapshot_diff before.db after.db --table events --key events=event_id --html diff.html
+```
+
+终端会显示变化摘要和报告位置；`diff.html` 不需要网络服务或浏览器扩展，直接用浏览器打开即可。整个过程不会修改输入数据库。
+
 ## 命令行查询与导出
 
 不启动网页也可以在终端执行查询：
@@ -68,6 +93,7 @@ sqlite-scout query examples/shop.sqlite \
 sqlite-scout --help
 sqlite-scout open --help
 sqlite-scout query --help
+sqlite-scout diff --help
 ```
 
 ## 从源码验证

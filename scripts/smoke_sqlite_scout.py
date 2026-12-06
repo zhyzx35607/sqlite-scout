@@ -168,6 +168,65 @@ def verify_related_rows(scout: Path, scratch: Path, environment: dict[str, str])
                 server.wait(timeout=5)
 
 
+def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: dict[str, str]) -> None:
+    before = ROOT / "examples/snapshot_diff/before.db"
+    after = ROOT / "examples/snapshot_diff/after.db"
+    original_hashes = [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)]
+    report = scratch / "snapshot-diff.html"
+    result = subprocess.run(
+        [str(python), "-m", "sqlite_scout.snapshot_diff", str(before), str(after), "--html", str(report)],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    for expected in ("新增表", "audit_log", "删除表", "legacy_notes", "字段变化", "+ 字段 city", "- 字段 email"):
+        assert expected in result.stdout, f"快照终端摘要缺少：{expected}"
+    html_report = report.read_text(encoding="utf-8")
+    assert "<details" in html_report and "金卡" in html_report and "林晓" in html_report, "HTML 未包含可展开的记录变化"
+    assert "字段不存在" in html_report, "已删除字段在新增记录中应显示为字段不存在"
+    assert "没有可用主键或关联键" in html_report and "库存商品 A" not in html_report, "无键表被错误地推测为记录变化"
+    assert "--key sync_items=字段[,字段...]" in html_report, "无键表没有提示如何指定关联键"
+
+    keyed_report = scratch / "snapshot-diff-keyed.html"
+    keyed = subprocess.run(
+        [
+            str(python), "-m", "sqlite_scout.snapshot_diff", str(before), str(after),
+            "--table", "sync_items", "--key", "sync_items=source_ref", "--html", str(keyed_report),
+        ],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    keyed_html = keyed_report.read_text(encoding="utf-8")
+    assert (
+        "erp-A" in keyed.stdout and "erp-B" in keyed.stdout and "erp-C" in keyed.stdout
+    ), "指定关联键没有识别增删改记录"
+    assert (
+        "erp-A" in keyed_html and "<td><pre>1</pre></td><td><pre>5</pre></td>" in keyed_html
+    ), "指定关联键报告没有展示前后值"
+    assert "order_lines" not in keyed_html, "表筛选仍展示了其他表"
+
+    cli_report = scratch / "snapshot-diff-cli.html"
+    cli_result = subprocess.run(
+        [str(scout), "diff", str(before), str(after), "--table", "order_lines", "--html", str(cli_report)],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert "order_id, line_no" in cli_report.read_text(encoding="utf-8"), "CLI 子命令没有比较复合主键表"
+    assert "order_lines" in cli_result.stdout
+    assert [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)] == original_hashes, "快照对比修改了源数据库"
+
+
 def main() -> int:
     # 临时目录留在仓库工作区内，虚拟环境位于 TMPDIR/venv，并在退出时清理。
     scratch = Path(tempfile.mkdtemp(prefix=".sqlite-scout-smoke-", dir=ROOT))
@@ -231,8 +290,9 @@ def main() -> int:
         assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "查询操作修改了源数据库"
 
         verify_related_rows(scout, scratch, environment)
+        verify_snapshot_diff(python, scout, scratch, environment)
 
-        print("通过：干净虚拟环境安装、网页查询与导出、复合外键双向浏览、空关联及源库只读检查。")
+        print("通过：干净虚拟环境安装、网页查询与导出、关联浏览、SQLite 快照对比、离线报告及源库只读检查。")
         return 0
     finally:
         if server is not None and server.poll() is None:
