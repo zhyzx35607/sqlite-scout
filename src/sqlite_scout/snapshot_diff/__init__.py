@@ -370,7 +370,7 @@ def _compare_rows(
                     "before": None,
                     "after": new_row.get(name),
                     "before_missing": False,
-                    "after_missing": False,
+                    "after_missing": name not in new_row,
                     "before_row_missing": True,
                     "after_row_missing": False,
                 }
