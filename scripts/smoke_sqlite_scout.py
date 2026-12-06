@@ -182,8 +182,18 @@ def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: 
         text=True,
         encoding="utf-8",
     )
-    for expected in ("新增表", "audit_log", "删除表", "legacy_notes", "字段变化", "+ 字段 city", "- 字段 email"):
+    for expected in (
+        "新增表",
+        "audit_log",
+        "删除表",
+        "legacy_notes",
+        "字段变化",
+        "+ 字段 city",
+        "- 字段 email",
+        "没有可用主键或关联键",
+    ):
         assert expected in result.stdout, f"快照终端摘要缺少：{expected}"
+    assert "库存商品 A" not in result.stdout, "无键表的记录不应出现在终端摘要中"
     html_report = report.read_text(encoding="utf-8")
     assert "<details" in html_report and "金卡" in html_report and "林晓" in html_report, "HTML 未包含可展开的记录变化"
     assert "字段不存在" in html_report, "已删除字段在新增记录中应显示为字段不存在"
@@ -222,9 +232,80 @@ def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: 
         text=True,
         encoding="utf-8",
     )
-    assert "order_id, line_no" in cli_report.read_text(encoding="utf-8"), "CLI 子命令没有比较复合主键表"
-    assert "order_lines" in cli_result.stdout
-    assert [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)] == original_hashes, "快照对比修改了源数据库"
+    cli_html = cli_report.read_text(encoding="utf-8")
+    assert "主键（order_id, line_no）" in cli_result.stdout, "CLI 摘要没有识别复合主键"
+    assert (
+        "修改 {order_id=100, line_no=1}：quantity：1 → 2" in cli_result.stdout
+    ), "CLI 摘要没有逐列显示主键记录变化"
+    assert (
+        "<td>quantity</td><td><pre>1</pre></td><td><pre>2</pre></td>" in cli_html
+        and "（记录不存在）" in cli_html
+    ), "CLI HTML 没有展示复合主键记录的逐列变化和增删记录"
+
+    cli_keyed_report = scratch / "snapshot-diff-cli-keyed.html"
+    cli_keyed = subprocess.run(
+        [
+            str(scout),
+            "diff",
+            str(before),
+            str(after),
+            "--table",
+            "sync_items",
+            "--key",
+            "sync_items=source_ref",
+            "--html",
+            str(cli_keyed_report),
+        ],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    cli_keyed_html = cli_keyed_report.read_text(encoding="utf-8")
+    assert (
+        "指定键（source_ref）" in cli_keyed.stdout
+        and "新增 {source_ref=\"erp-C\"}" in cli_keyed.stdout
+        and "删除 {source_ref=\"erp-B\"}" in cli_keyed.stdout
+        and "修改 {source_ref=\"erp-A\"}：quantity：1 → 5" in cli_keyed.stdout
+    ), "CLI 摘要没有按自选关联键逐列比较记录"
+    assert (
+        "<td>quantity</td><td><pre>1</pre></td><td><pre>5</pre></td>" in cli_keyed_html
+        and "erp-A" in cli_keyed_html
+        and "erp-B" in cli_keyed_html
+        and "erp-C" in cli_keyed_html
+    ), "CLI HTML 没有展示自选关联键的逐列变化和增删记录"
+
+    cli_unkeyed_report = scratch / "snapshot-diff-cli-unkeyed.html"
+    cli_unkeyed = subprocess.run(
+        [
+            str(scout),
+            "diff",
+            str(before),
+            str(after),
+            "--table",
+            "sync_items",
+            "--html",
+            str(cli_unkeyed_report),
+        ],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    cli_unkeyed_html = cli_unkeyed_report.read_text(encoding="utf-8")
+    assert (
+        "没有可用主键或关联键" in cli_unkeyed.stdout
+        and "库存商品 A" not in cli_unkeyed.stdout
+        and "没有可用主键或关联键" in cli_unkeyed_html
+        and "库存商品 A" not in cli_unkeyed_html
+    ), "CLI 没有按无键表规则跳过记录匹配"
+    assert [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)] == original_hashes, (
+        "快照对比修改了源数据库"
+    )
 
 
 def main() -> int:
