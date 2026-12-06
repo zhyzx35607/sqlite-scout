@@ -49,6 +49,8 @@ python examples/related_rows/create_demo.py && sqlite-scout open examples/relate
 
 在网页中打开客户记录，再进入关联订单和订单明细；也可以从订单或明细记录查看反向引用。
 
+真实浏览器交互、返回原分页和滚动位置以及只读连接检查记录见[外键关联浏览器验收](docs/related-rows-browser-acceptance.md)。
+
 ## 命令行查询与导出
 
 不启动网页也可以在终端执行查询：
