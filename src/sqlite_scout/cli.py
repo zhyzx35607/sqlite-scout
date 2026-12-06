@@ -62,6 +62,18 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("sql", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
     query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
     query.add_argument("--max-rows", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
+
+    diff = subparsers.add_parser("diff", help="对比两个 SQLite 数据库")
+    diff.add_argument("before", metavar="变化前数据库", help="变化前的数据库文件")
+    diff.add_argument("after", metavar="变化后数据库", help="变化后的数据库文件")
+    diff.add_argument("--html", metavar="文件", help="导出离线 HTML 报告")
+    diff.add_argument("--table", metavar="表", action="append", help="只比较指定表；可重复使用")
+    diff.add_argument(
+        "--key",
+        action="append",
+        metavar="表=字段[,字段...]",
+        help="为没有主键的表指定关联键；可重复使用",
+    )
     return parser
 
 
@@ -71,6 +83,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "query":
             return _query(args)
+        if args.command == "diff":
+            from .snapshot_diff import compare_databases, format_summary, write_html
+
+            result = compare_databases(args.before, args.after, tables=args.table, key_specs=args.key)
+            print(format_summary(result))
+            if args.html:
+                path = write_html(result, args.html)
+                print(f"\n已导出离线 HTML 报告：{path}")
+            return 0
         if args.command == "demo":
             database = Path(args.database) if args.database else Path("examples") / "shop.sqlite"
             path = create_demo_database(database)
