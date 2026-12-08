@@ -31,7 +31,7 @@ def _affinity(declared_type: str) -> str:
 
 def _require_table(connection: sqlite3.Connection, table: str) -> None:
     exists = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? AND name NOT GLOB 'sqlite_*'",
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE AND name NOT GLOB 'sqlite_*'",
         (table,),
     ).fetchone()
     if exists is None:

@@ -39,12 +39,16 @@ class DataProfileTests(unittest.TestCase):
         self.assertEqual(result["row_count"], 4)
         columns = {column["name"]: column for column in result["columns"]}
         self.assertEqual(columns["id"]["declared_type"], "INTEGER")
+        self.assertEqual(columns["id"]["affinity"], "INTEGER")
+        self.assertEqual(columns["id"]["observed_types"], ["integer"])
         self.assertEqual(columns["id"]["null_count"], 1)
         self.assertEqual(columns["id"]["null_ratio"], 0.25)
         self.assertEqual(columns["id"]["unique_count"], 2)
         self.assertEqual((columns["id"]["min_value"], columns["id"]["max_value"]), (1, 2))
+        self.assertEqual(columns["label"]["observed_types"], ["text"])
         self.assertEqual(columns["label"]["common_values"][0], {"value": "A", "count": 3})
         self.assertEqual(columns["amount"]["null_count"], 1)
+        self.assertEqual(columns["amount"]["observed_types"], ["real"])
         self.assertEqual((columns["amount"]["min_value"], columns["amount"]["max_value"]), (1.25, 3.5))
         self.assertEqual(columns[weird_column]["unique_count"], 2)
         self.assertEqual(
@@ -65,11 +69,11 @@ class DataProfileTests(unittest.TestCase):
         self.assertIsNone(columns["count"]["max_value"])
         self.assertEqual(columns["title"]["common_values"], [])
 
-    def test_table_starting_with_sqlite_but_without_reserved_prefix_is_supported(self) -> None:
+    def test_table_lookup_is_case_insensitive_and_allows_sqlite_prefix(self) -> None:
         self.connection.execute('CREATE TABLE "sqliteXfoo" (value TEXT)')
         self.connection.execute('INSERT INTO "sqliteXfoo" VALUES (\'可用\')')
 
-        result = profile_table(self.connection, "sqliteXfoo")
+        result = profile_table(self.connection, "SQLITEXFOO")
 
         self.assertEqual(result["row_count"], 1)
         self.assertEqual(result["columns"][0]["common_values"], [{"value": "可用", "count": 1}])

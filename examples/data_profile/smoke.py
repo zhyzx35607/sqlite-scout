@@ -8,7 +8,6 @@ import csv
 import hashlib
 import json
 import math
-import os
 import shutil
 import socket
 import subprocess
@@ -23,7 +22,7 @@ from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CREATE_DEMO = Path(__file__).resolve().with_name("create_demo.py")
+DEMO_DATABASE = Path(__file__).resolve().with_name("orders.sqlite")
 
 
 def request(url: str) -> tuple[int, Any, bytes]:
@@ -74,6 +73,12 @@ def verify_profile_csv(path: Path) -> None:
     rows = read_profile_csv(path)
     assert set(rows) == {"order_id", "region", "amount", "quantity", "status", "order_date", "note"}
     assert all(row["总行数"] == "8" for row in rows.values()), "每个字段的总行数应为8"
+    assert rows["order_id"]["实际类型"] == "integer"
+    assert rows["order_id"]["SQLite 亲和类型"] == "INTEGER"
+    assert rows["amount"]["实际类型"] == "real"
+    assert rows["amount"]["SQLite 亲和类型"] == "REAL"
+    assert rows["status"]["实际类型"] == "text"
+    assert rows["status"]["SQLite 亲和类型"] == "TEXT"
 
     region = rows["region"]
     assert region["空值数"] == "1" and region["唯一值数"] == "3"
@@ -119,6 +124,12 @@ def assert_api_profile(payload: dict[str, Any]) -> None:
     assert payload["table"] == "orders" and payload["row_count"] == 8
     columns = {column["name"]: column for column in payload["columns"]}
     assert set(columns) == {"order_id", "region", "amount", "quantity", "status", "order_date", "note"}
+    assert columns["order_id"]["affinity"] == "INTEGER"
+    assert columns["order_id"]["observed_types"] == ["integer"]
+    assert columns["amount"]["affinity"] == "REAL"
+    assert columns["amount"]["observed_types"] == ["real"]
+    assert columns["status"]["affinity"] == "TEXT"
+    assert columns["status"]["observed_types"] == ["text"]
 
     region = columns["region"]
     assert region["null_count"] == 1 and region["unique_count"] == 3
@@ -153,45 +164,23 @@ def verify_web_csv(content: bytes) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="安装并验证 SQLite 字段分析的 CLI 与本地网页。")
-    parser.add_argument(
-        "--reuse-installed-cli",
-        action="store_true",
-        help="复用 PATH 中已安装的 sqlite-scout，跳过创建虚拟环境和安装",
-    )
-    arguments = parser.parse_args()
+    parser = argparse.ArgumentParser(description="验证已安装的 SQLite 字段分析 CLI 与本地网页。")
+    parser.parse_args()
+    installed_cli = shutil.which("sqlite-scout")
+    if installed_cli is None:
+        parser.error("PATH 中未找到 sqlite-scout，请先安装本项目后再运行此冒烟脚本")
 
-    with tempfile.TemporaryDirectory(prefix="sqlite-scout-profile-") as temporary_directory:
+    with tempfile.TemporaryDirectory(prefix="sqlite-scout-profile-", dir=ROOT) as temporary_directory:
         scratch = Path(temporary_directory)
-        environment = os.environ.copy()
-        environment["TMPDIR"] = str(scratch)
-        environment["PIP_CACHE_DIR"] = str(scratch / "pip-cache")
-        if arguments.reuse_installed_cli:
-            installed_cli = shutil.which("sqlite-scout")
-            if installed_cli is None:
-                parser.error("PATH 中未找到 sqlite-scout")
-            executable = Path(installed_cli)
-        else:
-            venv = scratch / "venv"
-            python = venv / "bin" / "python"
-            executable = venv / "bin" / "sqlite-scout"
-            subprocess.run([sys.executable, "-m", "venv", str(venv)], cwd=ROOT, env=environment, check=True)
-            subprocess.run([str(python), "-m", "pip", "install", "."], cwd=ROOT, env=environment, check=True)
+        executable = Path(installed_cli)
 
-        database = scratch / "orders.sqlite"
-        subprocess.run(
-            [sys.executable, str(CREATE_DEMO), "--output", str(database)],
-            cwd=ROOT,
-            env=environment,
-            check=True,
-        )
+        database = DEMO_DATABASE
         original_digest = hashlib.sha256(database.read_bytes()).digest()
 
         cli_csv = scratch / "profile-cli.csv"
         subprocess.run(
             [executable, "profile", str(database), "--table", "orders", "--csv", str(cli_csv)],
             cwd=ROOT,
-            env=environment,
             check=True,
         )
         verify_profile_csv(cli_csv)
@@ -211,7 +200,6 @@ def main() -> int:
                     "--no-browser",
                 ],
                 cwd=ROOT,
-                env=environment,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
             )

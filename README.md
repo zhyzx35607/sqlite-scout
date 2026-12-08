@@ -1,6 +1,6 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具。安装后执行一条命令即可打开中文网页：查看表结构、预览分页数据、运行只读 SQL，并把结果下载为 CSV。数据库连接使用 SQLite 的只读模式，查询不会修改源文件；程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具。安装后执行一条命令即可打开中文网页：查看表结构、预览分页数据、分析字段分布、运行只读 SQL，并把结果下载为 CSV。数据库连接使用 SQLite 的只读模式，查询不会修改源文件；程序不需要账号、云服务或模型密钥。
 
 ## 安装与第一次运行
 
@@ -68,15 +68,16 @@ sqlite-scout filter examples/row_filter/orders.db orders \
 
 ## 字段分布与数据质量
 
-`profile` 可查看表行数及各字段的声明类型、SQLite 亲和类型、实际存储类型、空值数量与比例、唯一值数量、数值最小值和最大值，以及文本字段的常见值。命令行支持导出 CSV；本地网页的表详情页也提供“字段分析”入口，可按字段名搜索并下载 CSV。整个分析以只读方式访问数据库。
+`profile` 可查看表行数及各字段的声明类型、SQLite 亲和类型、实际存储类型、空值数量与比例、唯一值数量、数值最小值和最大值，以及出现频率最高的 10 个文本值。唯一值数量不计 `NULL`，数值范围仅统计实际存储为整数或实数的值。命令行支持导出 CSV；本地网页的表详情页也提供“字段分析”入口，可按字段名搜索并下载 CSV。整个分析以只读方式访问数据库。
 
-生成包含文本重复值、空值、整数和小数的示例数据库，并查看 `orders` 表：
+仓库已附带 `examples/data_profile/orders.sqlite` 示例数据库，包含整数、实数、文本、重复值和空值。查看 `orders` 表并导出 CSV：
 
 ```bash
-python examples/data_profile/create_demo.py
 sqlite-scout profile examples/data_profile/orders.sqlite --table orders
 sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv /tmp/orders-profile.csv
 ```
+
+运行 `python examples/data_profile/create_demo.py` 可重新生成该示例数据库。
 
 也可以在网页中查看字段概览：
 
@@ -84,7 +85,7 @@ sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv /t
 sqlite-scout open examples/data_profile/orders.sqlite
 ```
 
-打开 `orders` 表详情后选择“字段分析”，可搜索字段、查看统计并下载 CSV。仓库提供的真实命令冒烟脚本会安装后运行 CLI、启动本地网页，并核对字段统计、CSV 导出和源数据库未被修改：
+打开 `orders` 表详情后选择“字段分析”，可搜索字段、查看统计并下载 CSV。安装项目后，仓库提供的真实命令冒烟脚本会运行 CLI、启动本地网页，并核对字段统计、CSV 导出和源数据库未被修改：
 
 ```bash
 python examples/data_profile/smoke.py
@@ -241,6 +242,7 @@ sqlite-scout query-notebook run examples/query_notebook/orders.sqlite QUERY_ID \
 sqlite-scout --help
 sqlite-scout open --help
 sqlite-scout query --help
+sqlite-scout profile --help
 sqlite-scout diff --help
 ```
 
