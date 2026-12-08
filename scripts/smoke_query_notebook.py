@@ -101,7 +101,7 @@ def main() -> int:
     if scout is None:
         raise RuntimeError("请先安装项目，再运行查询笔记冒烟检查。")
 
-    scratch = Path(tempfile.mkdtemp(prefix=".query-notebook-smoke-", dir=ROOT))
+    scratch = Path(tempfile.mkdtemp(prefix="query-notebook-smoke-"))
     environment = os.environ.copy()
     environment["SQLITE_SCOUT_DATA_DIR"] = str(scratch / "query-notebook-data")
     environment["TMPDIR"] = str(scratch)
