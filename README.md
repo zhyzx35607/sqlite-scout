@@ -129,44 +129,7 @@ python examples/related_rows/create_demo.py && sqlite-scout open examples/relate
 
 示例包含客户、订单、订单明细和没有声明外键的旧系统订单。在网页中打开订单 5001，可沿外键进入客户林晓（上海），再从客户记录查看其 2 条关联订单；重新打开订单 5001 可查看 2 条订单明细。手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留。完整页面操作步骤与本轮浏览器实测记录见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。
 
-## 对比两个 SQLite 备份
-
-快照对比会以只读方式打开两个数据库，列出新增、删除的表和字段变化，并按主键比较记录，显示新增、删除和逐列修改。无主键的表不会尝试猜测记录对应关系；可以通过 `--key` 为指定表提供关联键。报告是可离线打开的 HTML 文件，修改记录的前后值可展开查看。
-
-仓库附带一组可直接运行的小型示例数据库，也可以随时重新生成：
-
-```bash
-python examples/snapshot_diff/create_demo.py
-python -m sqlite_scout.snapshot_diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --html diff.html
-```
-
-示例命令会在终端显示结构和记录摘要，例如：
-
-```text
-表：新增 1，删除 1，字段变化 1
-可比较记录变化：新增 4，删除 4，修改 3
-【字段变化】customers（行数：2 → 2）
-  + 字段 city：TEXT，非空
-  - 字段 email：TEXT，非空
-```
-
-打开生成的 `diff.html` 后，点击每条记录的摘要即可展开逐列的变化前后值；报告文件不依赖在线服务。
-
-如果已安装命令行工具，也可以运行：
-
-```bash
-sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --html diff.html
-```
-
-只看指定表，或为无主键的表指定关联键：
-
-```bash
-python -m sqlite_scout.snapshot_diff before.db after.db --table events --key events=event_id --html diff.html
-```
-
-终端会显示变化摘要和报告位置；`diff.html` 不需要网络服务或浏览器扩展，直接用浏览器打开即可。整个过程不会修改输入数据库。
-
-## 比较两个 SQLite 快照
+## 对比两个 SQLite 快照
 
 `diff` 以只读方式打开变化前后的数据库，选择同名表后默认按主键匹配记录，显示新增、删除和修改；没有主键时可指定一个或多个唯一字段。匹配字段在任一数据库中有重复值时，命令会报告具体重复值并停止比较，避免把不同记录误配。字段新增或删除会作为结构变化单独列出。可导出包含字段前后值的 CSV，也可生成可离线打开的 HTML 报告。
 
@@ -261,16 +224,11 @@ sqlite-scout diff --help
 
 ```bash
 python scripts/smoke_sqlite_scout.py
+python examples/data_profile/smoke.py
 python scripts/smoke_query_notebook.py
 ```
 
-查询笔记的真实网页与 CLI 验收会创建客户订单查询、重启网页服务、切换客户编号，并核对网页 CSV、CLI CSV 与源数据库：
-
-```bash
-python scripts/smoke_query_notebook.py
-```
-
-运行查询笔记冒烟前，请先按上文安装项目。项目的 GitHub Actions 会安装项目、执行编译检查，并运行上述查询笔记冒烟。
+字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果。GitHub Actions 会安装项目、检查 Python 语法、运行字段统计测试和上述端到端冒烟脚本。
 
 真实浏览器展开修改记录、切换差异筛选并下载 CSV 的验收记录见 [快照差异浏览器验收记录](docs/snapshot-diff-browser-acceptance.md)。
 

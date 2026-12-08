@@ -88,6 +88,21 @@ class DataProfileTests(unittest.TestCase):
         self.assertEqual(column["unique_count"], 2)
         self.assertEqual(column["common_values"], [{"value": "A", "count": 2}, {"value": "a", "count": 1}])
 
+    def test_dynamic_storage_types_keep_numeric_range_and_text_frequencies_separate(self) -> None:
+        self.connection.execute('CREATE TABLE "mixed" (value)')
+        self.connection.executemany(
+            'INSERT INTO "mixed" VALUES (?)',
+            [(1,), (1.5,), ("2",), ("2",), (b"x",), (None,)],
+        )
+
+        column = profile_table(self.connection, "mixed")["columns"][0]
+
+        self.assertEqual(column["observed_types"], ["integer", "real", "text", "blob"])
+        self.assertEqual(column["null_count"], 1)
+        self.assertEqual(column["unique_count"], 4)
+        self.assertEqual((column["min_value"], column["max_value"]), (1, 1.5))
+        self.assertEqual(column["common_values"], [{"value": "2", "count": 2}])
+
 
 if __name__ == "__main__":
     unittest.main()
