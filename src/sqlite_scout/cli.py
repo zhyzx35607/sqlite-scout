@@ -85,6 +85,25 @@ def build_parser() -> argparse.ArgumentParser:
     notebook = subparsers.add_parser("query-notebook", help="管理并运行已保存的参数查询")
     notebook_commands = notebook.add_subparsers(dest="notebook_command", required=True)
     notebook_commands.add_parser("list", help="列出已保存的查询")
+    notebook_create = notebook_commands.add_parser("create", help="创建具名参数查询")
+    notebook_create.add_argument("--name", required=True, metavar="名称", help="查询名称")
+    notebook_create.add_argument("--sql", required=True, metavar="SQL", help="只读 SQL 查询")
+    notebook_create.add_argument(
+        "--description", action="append", default=[], metavar="参数=说明",
+        help="填写命名参数的中文说明，可重复使用",
+    )
+    notebook_edit = notebook_commands.add_parser("edit", help="编辑已保存的查询")
+    notebook_edit.add_argument("query", metavar="查询名称或编号", help="要编辑的查询")
+    notebook_edit.add_argument("--name", required=True, metavar="名称", help="新的查询名称")
+    notebook_edit.add_argument("--sql", required=True, metavar="SQL", help="新的只读 SQL 查询")
+    notebook_edit.add_argument(
+        "--description", action="append", default=[], metavar="参数=说明",
+        help="填写命名参数的中文说明，可重复使用",
+    )
+    notebook_copy = notebook_commands.add_parser("copy", help="复制已保存的查询")
+    notebook_copy.add_argument("query", metavar="查询名称或编号", help="要复制的查询")
+    notebook_delete = notebook_commands.add_parser("delete", help="删除已保存的查询")
+    notebook_delete.add_argument("query", metavar="查询名称或编号", help="要删除的查询")
     notebook_run = notebook_commands.add_parser("run", help="填写参数并运行已保存的查询")
     notebook_run.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     notebook_run.add_argument("query", metavar="查询名称或编号", help="已保存查询的名称或编号")
@@ -284,15 +303,34 @@ def _query_notebook(args: argparse.Namespace) -> int:
             print(f"{query['name']}\t{query['id']}\t参数：{parameters}")
         return 0
 
-    query = next(
-        (
-            item for item in store.list()
-            if item["id"] == args.query or item["name"].casefold() == args.query.casefold()
-        ),
-        None,
-    )
+    if args.notebook_command == "create":
+        descriptions = _query_descriptions(args.description)
+        query = store.create(args.name, args.sql, descriptions)
+        print(f"已创建查询：{query['name']}\t{query['id']}")
+        return 0
+
+    query = store.find(args.query)
     if query is None:
         raise ValueError(f"找不到已保存的查询：{args.query}")
+
+    if args.notebook_command == "edit":
+        descriptions = _query_descriptions(args.description)
+        updated = store.update(query["id"], args.name, args.sql, descriptions)
+        if updated is None:
+            raise ValueError(f"找不到已保存的查询：{args.query}")
+        print(f"已更新查询：{updated['name']}\t{updated['id']}")
+        return 0
+    if args.notebook_command == "copy":
+        copied = store.copy(query["id"])
+        if copied is None:
+            raise ValueError(f"找不到已保存的查询：{args.query}")
+        print(f"已复制查询：{copied['name']}\t{copied['id']}")
+        return 0
+    if args.notebook_command == "delete":
+        store.delete(query["id"])
+        print(f"已删除查询：{query['name']}")
+        return 0
+
     parameters: dict[str, object] = {}
     for specification in args.param:
         if "=" not in specification:
@@ -317,6 +355,18 @@ def _query_notebook(args: argparse.Namespace) -> int:
             result = reader.run_query(query["sql"], max_rows=args.max_rows, parameters=parameters)
         print(format_table(result))
     return 0
+
+
+def _query_descriptions(specifications: Sequence[str]) -> dict[str, str]:
+    descriptions: dict[str, str] = {}
+    for specification in specifications:
+        if "=" not in specification:
+            raise ValueError(f"参数说明格式应为 名称=说明：{specification}")
+        name, description = specification.split("=", 1)
+        if not name or name in descriptions:
+            raise ValueError(f"参数名称为空或重复：{name}")
+        descriptions[name] = description
+    return descriptions
 
 
 def _filter(args: argparse.Namespace) -> int:
