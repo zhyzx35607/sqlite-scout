@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 
 def parameter_names(sql: str) -> list[str]:
@@ -86,6 +86,8 @@ def validate_parameters(sql: str, parameters: Mapping[str, Any] | None) -> dict[
     if parameters is None:
         values: dict[str, Any] = {}
     elif isinstance(parameters, Mapping):
+        if any(not isinstance(name, str) for name in parameters):
+            raise ValueError("查询参数名称必须是文本")
         values = dict(parameters)
     else:
         raise ValueError("查询参数必须是名称和值组成的对象")
@@ -200,20 +202,28 @@ class QueryNotebookStore:
                 "SELECT 1 FROM saved_queries WHERE name = ? COLLATE NOCASE", (name,)
             ).fetchone() is not None
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=5)
-        connection.row_factory = sqlite3.Row
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS saved_queries ("
-            "id TEXT PRIMARY KEY, "
-            "name TEXT NOT NULL COLLATE NOCASE UNIQUE, "
-            "sql TEXT NOT NULL, "
-            "parameter_descriptions TEXT NOT NULL, "
-            "created_at TEXT NOT NULL, "
-            "updated_at TEXT NOT NULL)"
-        )
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS saved_queries ("
+                "id TEXT PRIMARY KEY, "
+                "name TEXT NOT NULL COLLATE NOCASE UNIQUE, "
+                "sql TEXT NOT NULL, "
+                "parameter_descriptions TEXT NOT NULL, "
+                "created_at TEXT NOT NULL, "
+                "updated_at TEXT NOT NULL)"
+            )
+            yield connection
+            connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     @staticmethod
     def _validate_definition(

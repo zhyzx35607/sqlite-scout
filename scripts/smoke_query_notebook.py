@@ -135,7 +135,8 @@ def main() -> int:
         status, _, script = request(base_url + "/query-notebook/static/query_notebook.js")
         script_text = script.decode("utf-8")
         assert status == 200 and "navigator.clipboard.writeText" in script_text, "网页复制 SQL 操作未加载"
-        assert '"/query-notebook/api/query-notebook"' in script_text, "网页查询笔记脚本未加载"
+        assert 'data-api-root="/query-notebook/api/query-notebook"' in page_text, "网页查询笔记 API 地址未注入"
+        assert 'const API_ROOT = $(".layout").dataset.apiRoot;' in script_text, "网页查询笔记脚本未读取 API 地址"
 
         for command in ([scout, "--help"], [scout, "query-notebook", "--help"]):
             help_result = subprocess.run(command, cwd=ROOT, env=environment, check=True, capture_output=True, text=True)

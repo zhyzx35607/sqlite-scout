@@ -11,7 +11,7 @@
     <a class="brand" href="/">SQLite Scout</a>
     <a class="back-link" href="/">返回数据库浏览</a>
   </header>
-  <main class="layout">
+  <main class="layout" data-api-root="{{ url_for('query_notebook.list_queries') }}">
     <aside class="saved-panel">
       <div class="section-heading">
         <h1>查询笔记</h1>

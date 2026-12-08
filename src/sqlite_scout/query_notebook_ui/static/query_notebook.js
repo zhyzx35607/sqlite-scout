@@ -1,6 +1,6 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
-  const API_ROOT = "/query-notebook/api/query-notebook";
+  const API_ROOT = $(".layout").dataset.apiRoot;
   const queryList = $("#query-list");
   const form = $("#query-form");
   const nameInput = $("#query-name");
