@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    demo = subparsers.add_parser("demo", help="创建原创订单示例并打开网页")
+    demo = subparsers.add_parser("demo", help="创建订单示例数据库并打开网页")
     demo.add_argument("--database", "--path", dest="database", metavar="数据库", help="示例数据库路径（默认：examples/shop.sqlite）")
     demo.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
     demo.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")

@@ -12,7 +12,7 @@ source "${TMPDIR:-/tmp}/venv/bin/activate"
 python -m pip install .
 ```
 
-安装完成后运行原创订单示例：
+安装完成后打开订单示例：
 
 ```bash
 sqlite-scout demo
@@ -41,7 +41,7 @@ sqlite-scout open /path/to/your.sqlite
 
 ## 点选条件筛选订单
 
-生成原创订单示例并打开数据库：
+生成订单筛选示例数据库并打开：
 
 ```bash
 python examples/row_filter/create_demo.py
@@ -77,7 +77,7 @@ SQLite Scout 使用数据库中声明的外键展示关联入口。单列和复�
 python examples/related_rows/create_demo.py && sqlite-scout open examples/related_rows/shop.db
 ```
 
-示例包含客户、订单、订单明细和没有声明外键的旧系统订单。在网页中打开客户记录，可进入关联订单和旧系统订单；再从订单进入客户，或查看该订单的全部明细。手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留。完整页面操作步骤见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。
+示例包含客户、订单、订单明细和没有声明外键的旧系统订单。在网页中打开订单 5001，可沿外键进入客户林晓（上海），再从客户记录查看其 2 条关联订单；重新打开订单 5001 可查看 2 条订单明细。手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留。完整页面操作步骤与本轮浏览器实测记录见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。
 
 ## 对比两个 SQLite 备份
 
