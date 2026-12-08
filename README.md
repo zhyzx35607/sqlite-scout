@@ -173,6 +173,16 @@ python scripts/smoke_sqlite_scout.py
 
 项目的 GitHub Actions 也会执行安装、编译检查和该冒烟流程。
 
+分组汇总还提供独立的真实浏览器验收。先安装项目与 Playwright，再安装 Chromium：
+
+```bash
+python -m pip install . playwright
+python -m playwright install chromium
+python scripts/smoke_group_summary_browser.py
+```
+
+这项验收会在 Chromium 中实际打开订单表，生成并查看汇总与 SQL，验证升降序及完整 CSV 下载。最近一次结果见[分组汇总浏览器验收记录](docs/group-summary-browser-acceptance.md)。
+
 ## 开发约定
 
 运行时只需要 Python 标准库和项目声明的轻量网页依赖。示例数据库与临时文件均可删除后重新生成；源码仓库不提交虚拟环境、构建产物或用户数据库。
