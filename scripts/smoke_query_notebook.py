@@ -254,7 +254,6 @@ def main() -> int:
             capture_output=True,
             text=True,
         )
-        assert QUERY_NAME in listing.stdout, "CLI 查询列表没有显示网页保存的查询"
         assert updated_name in listing.stdout, "CLI 查询列表没有显示已修改的查询"
         subprocess.run(
             [

@@ -65,9 +65,50 @@ def _json_value(value: Any) -> Any:
 
 
 def _strip_sql_comments(sql: str) -> str:
-    sql = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
-    sql = re.sub(r"--[^\r\n]*", " ", sql)
-    return sql.strip()
+    """移除 SQL 注释，但保留字符串和引用标识符中的注释字符。"""
+    output: list[str] = []
+    index = 0
+    while index < len(sql):
+        char = sql[index]
+        following = sql[index + 1] if index + 1 < len(sql) else ""
+        if char == "-" and following == "-":
+            line_ends = [
+                position
+                for position in (sql.find("\n", index + 2), sql.find("\r", index + 2))
+                if position >= 0
+            ]
+            if not line_ends:
+                output.append(" ")
+                break
+            output.append(" ")
+            index = min(line_ends)
+            continue
+        if char == "/" and following == "*":
+            closing = sql.find("*/", index + 2)
+            if closing < 0:
+                output.append(" ")
+                break
+            output.append(" ")
+            index = closing + 2
+            continue
+        if char in ("'", '"', "`", "["):
+            closing = "]" if char == "[" else char
+            output.append(char)
+            index += 1
+            while index < len(sql):
+                quoted_char = sql[index]
+                output.append(quoted_char)
+                index += 1
+                if quoted_char == closing:
+                    if closing != "]" and index < len(sql) and sql[index] == closing:
+                        output.append(sql[index])
+                        index += 1
+                        continue
+                    break
+            continue
+        output.append(char)
+        index += 1
+    return "".join(output).strip()
 
 
 def _read_only_authorizer(action: int, arg1: str | None, arg2: str | None, _db: str | None, _source: str | None) -> int:
