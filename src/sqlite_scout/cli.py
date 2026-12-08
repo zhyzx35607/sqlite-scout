@@ -47,7 +47,7 @@ class ChineseArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = ChineseArgumentParser(
         prog="sqlite-scout",
-        description="本地只读 SQLite 浏览、查询、快照对比与 CSV 导出工具",
+        description="本地只读 SQLite 浏览、查询、字段分析、快照对比与 CSV 导出工具",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -69,10 +69,18 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
     query.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
 
-    profile = subparsers.add_parser("profile", help="查看 SQLite 表的字段分布和数据质量")
+    profile = subparsers.add_parser(
+        "profile",
+        help="查看 SQLite 表的字段分布和数据质量",
+        description="统计表行数，以及每个字段的类型、空值、唯一值、数值范围和文本常见值。",
+    )
     profile.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     profile.add_argument("--table", required=True, metavar="表", help="要分析的表名")
-    profile.add_argument("--csv", metavar="文件", help="将字段分析结果导出为 UTF-8 CSV")
+    profile.add_argument(
+        "--csv",
+        metavar="文件",
+        help="导出每字段一行的 UTF-8 CSV，包含空值、唯一值、范围和常见值统计",
+    )
 
     notebook = subparsers.add_parser("query-notebook", help="管理并运行已保存的参数查询")
     notebook_commands = notebook.add_subparsers(dest="notebook_command", required=True)

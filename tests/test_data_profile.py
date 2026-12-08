@@ -78,6 +78,16 @@ class DataProfileTests(unittest.TestCase):
         self.assertEqual(result["row_count"], 1)
         self.assertEqual(result["columns"][0]["common_values"], [{"value": "可用", "count": 1}])
 
+    def test_text_values_remain_distinct_when_column_uses_nocase_collation(self) -> None:
+        self.connection.execute('CREATE TABLE "labels" (value TEXT COLLATE NOCASE)')
+        self.connection.executemany('INSERT INTO "labels" VALUES (?)', [("A",), ("a",), ("A",)])
+
+        result = profile_table(self.connection, "labels")
+
+        column = result["columns"][0]
+        self.assertEqual(column["unique_count"], 2)
+        self.assertEqual(column["common_values"], [{"value": "A", "count": 2}, {"value": "a", "count": 1}])
+
 
 if __name__ == "__main__":
     unittest.main()

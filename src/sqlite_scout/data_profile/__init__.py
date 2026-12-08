@@ -61,7 +61,7 @@ def profile_table(connection: sqlite3.Connection, table: str) -> dict[str, Any]:
         aggregate = connection.execute(
             f"""SELECT
                     SUM({quoted_column} IS NULL),
-                    COUNT(DISTINCT {quoted_column}),
+                    COUNT(DISTINCT {quoted_column} COLLATE BINARY),
                     MIN(CASE WHEN typeof({quoted_column}) IN ('integer', 'real') THEN {quoted_column} END),
                     MAX(CASE WHEN typeof({quoted_column}) IN ('integer', 'real') THEN {quoted_column} END),
                     SUM(typeof({quoted_column}) = 'integer'),
@@ -84,7 +84,7 @@ def profile_table(connection: sqlite3.Connection, table: str) -> dict[str, Any]:
                     f"""SELECT {quoted_column}, COUNT(*)
                         FROM {quoted_table}
                         WHERE typeof({quoted_column}) = 'text'
-                        GROUP BY {quoted_column}
+                        GROUP BY {quoted_column} COLLATE BINARY
                         ORDER BY COUNT(*) DESC, {quoted_column} COLLATE BINARY ASC
                         LIMIT ?""",
                     (_COMMON_VALUE_LIMIT,),
