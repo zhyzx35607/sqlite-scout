@@ -14,6 +14,8 @@
   const queryResult = $("#query-result");
   const recordKeysByTable = new WeakMap();
   const viewHistory = [];
+  let manualFieldNames = [];
+  let manualRelatedFieldNames = [];
   let activeTable = null;
   let activePage = 1;
   let activePages = 1;
@@ -255,6 +257,7 @@
       currentView = { kind: "record", table, key, payload };
       renderRecord(currentView);
       showPanel("record");
+      await loadManualRelationChoices(table);
       showNotice("已加载记录详情。", "success");
       window.scrollTo(0, 0);
     } catch (error) {
@@ -274,10 +277,12 @@
     });
     $("#record-fields").innerHTML = fields.length ? fields.join("") : `<div class="empty">该记录没有可展示的字段。</div>`;
 
+    manualFieldNames = payload.columns || Object.keys(payload.values || {});
     const relationships = payload.relationships || [];
     $("#record-relations").innerHTML = relationships.length
       ? relationships.map((relationship, index) => {
         const incoming = relationship.direction === "in" || relationship.direction === "incoming";
+        const source = relationship.source === "manual" || relationship.source === "user" ? "用户指定" : "数据库外键";
         const mapping = (relationship.columns || []).map((column) => `${column.record_column} → ${column.related_column}`).join(" · ");
         const count = Number(relationship.count || 0);
         const countLabel = count === 0 ? "0 条记录" : `${count} 条记录`;
@@ -285,11 +290,79 @@
           <span class="relationship-direction">${incoming ? "引用当前记录" : "当前记录引用"}</span>
           <strong>${escapeHtml(relationship.table)}</strong>
           <small>${escapeHtml(mapping || relationship.label || "已声明的外键关系")}</small>
+          <span class="relationship-source ${source === "用户指定" ? "manual" : "database"}">${source}</span>
           <span class="relationship-count">${countLabel}</span>
           <span class="relationship-action">查看 ›</span>
         </button>`;
       }).join("")
-      : `<p class="empty relationship-empty">此记录没有已声明的外键关系。</p>`;
+      : `<p class="empty relationship-empty">此记录没有已发现的关联关系，可在下方手动配置。</p>`;
+  };
+
+  const fieldOptions = (fields, selected = "") => fields.map((field) =>
+    `<option value="${escapeHtml(field)}" ${field === selected ? "selected" : ""}>${escapeHtml(field)}</option>`
+  ).join("");
+
+  const addFieldPair = () => {
+    const container = $("#manual-field-pairs");
+    const left = `<select class="record-field-choice" aria-label="当前记录字段" required><option value="">当前记录字段…</option>${fieldOptions(manualFieldNames)}</select>`;
+    const right = `<select class="related-field-choice" aria-label="关联表字段" required><option value="">关联表字段…</option>${fieldOptions(manualRelatedFieldNames)}</select>`;
+    container.insertAdjacentHTML("beforeend", `<div class="manual-field-pair">${left}<span aria-hidden="true">→</span>${right}<button class="remove-field-pair" type="button" aria-label="移除字段对应">移除</button></div>`);
+  };
+
+  const loadManualRelationChoices = async (table) => {
+    const select = $("#manual-related-table");
+    const response = await fetch("/api/tables");
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "读取数据表失败");
+    const tables = (payload.tables || []).filter((item) => item.type === "table");
+    select.innerHTML = `<option value="">选择数据表…</option>${tables.map((item) => `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}</option>`).join("")}`;
+    select.value = "";
+    manualRelatedFieldNames = [];
+    $("#manual-field-pairs").innerHTML = "";
+    $("#manual-relation-form").dataset.table = table;
+  };
+
+  const loadRelatedTableFields = async (table) => {
+    manualRelatedFieldNames = [];
+    $("#manual-field-pairs").innerHTML = "";
+    if (!table) return;
+    const response = await fetch(`/api/table/${encodeURIComponent(table)}?page=1&page_size=1`);
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "读取关联表字段失败");
+    manualRelatedFieldNames = (payload.fields || []).map((field) => field.name);
+    if (manualFieldNames.length && manualRelatedFieldNames.length) addFieldPair();
+  };
+
+  const saveManualRelation = async (event) => {
+    event.preventDefault();
+    const table = $("#manual-relation-form").dataset.table;
+    const relatedTable = $("#manual-related-table").value;
+    const columns = [...document.querySelectorAll(".manual-field-pair")].map((pair) => ({
+      record_column: pair.querySelector(".record-field-choice").value,
+      related_column: pair.querySelector(".related-field-choice").value,
+    }));
+    if (!relatedTable || !columns.length || columns.some((column) => !column.record_column || !column.related_column)) {
+      showNotice("请选择关联表，并为每一行选择两个对应字段。", "error");
+      return;
+    }
+    try {
+      const response = await fetch("/api/related/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ table, related_table: relatedTable, columns }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "保存关联失败");
+      const refresh = await fetch(recordUrl(currentView.table, currentView.key));
+      const record = await refresh.json();
+      if (!refresh.ok) throw new Error(record.error || "读取记录详情失败");
+      currentView.payload = record;
+      renderRecord(currentView);
+      await loadManualRelationChoices(table);
+      showNotice("手动关联已保存在本机配置中。", "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
   };
 
   const relationDescription = (relationship) => {
@@ -347,6 +420,11 @@
     $("#related-prev-page").disabled = (payload.page || 1) <= 1;
     $("#related-next-page").disabled = (payload.page || 1) >= pages;
     $("#related-back").textContent = "返回记录详情";
+    const query = payload.query || {};
+    const parameters = query.parameters || [];
+    $("#related-query-details").textContent = query.sql
+      ? `${query.sql}\n\n绑定参数：${JSON.stringify(parameters)}`
+      : "此关系没有可显示的查询条件。";
   };
 
   const loadRelatedPage = async (page) => {
@@ -369,6 +447,7 @@
     } else if (currentView.kind === "record") {
       renderRecord(currentView);
       showPanel("record");
+      await loadManualRelationChoices(currentView.table);
       showNotice("已返回记录详情。", "success");
     } else if (currentView.kind === "related") {
       renderRelated(currentView);
@@ -493,6 +572,19 @@
     const relationship = currentView.payload.relationships[Number(button.dataset.relationIndex)];
     if (relationship) openRelated(relationship);
   });
+  $("#manual-related-table").addEventListener("change", async (event) => {
+    try {
+      await loadRelatedTableFields(event.target.value);
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  });
+  $("#add-field-pair").addEventListener("click", addFieldPair);
+  $("#manual-field-pairs").addEventListener("click", (event) => {
+    const remove = event.target.closest(".remove-field-pair");
+    if (remove) remove.closest(".manual-field-pair").remove();
+  });
+  $("#manual-relation-form").addEventListener("submit", saveManualRelation);
   $("#record-back").addEventListener("click", restorePreviousView);
   $("#related-back").addEventListener("click", restorePreviousView);
   $("#related-prev-page").addEventListener("click", () => currentView.kind === "related" && currentView.page > 1 && loadRelatedPage(currentView.page - 1));

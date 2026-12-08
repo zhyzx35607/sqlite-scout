@@ -52,8 +52,17 @@ CREATE TABLE order_items (
     unit_price REAL NOT NULL,
     PRIMARY KEY (order_id, line_no)
 );
+-- 旧系统迁移数据没有声明外键，用于演示手动配置关联字段。
+CREATE TABLE legacy_orders (
+    legacy_order_id INTEGER PRIMARY KEY,
+    legacy_customer_id INTEGER,
+    legacy_customer_region TEXT,
+    order_date TEXT NOT NULL,
+    description TEXT NOT NULL
+);
 CREATE INDEX idx_orders_customer ON orders(customer_id, customer_region);
 CREATE INDEX idx_order_items_order ON order_items(order_id);
+CREATE INDEX idx_legacy_orders_customer ON legacy_orders(legacy_customer_id, legacy_customer_region);
 """
 
 
@@ -92,6 +101,17 @@ def create_demo_database(destination: str | Path = DEFAULT_DATABASE) -> Path:
                 (5002, 1, "机械键盘", 1, 399.0),
                 (5003, 1, "阅读灯", 1, 219.0),
                 (5999, 1, "旅行收纳袋", 1, 59.0),
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO legacy_orders(legacy_order_id,legacy_customer_id,legacy_customer_region,order_date,description) "
+            "VALUES (?,?,?,?,?)",
+            [
+                (8001, 101, "上海", "2024-12-18", "旧系统订单 A"),
+                (8002, 101, "上海", "2024-12-20", "旧系统订单 B"),
+                (8003, 102, "杭州", "2024-12-22", "旧系统订单 C"),
+                (8998, None, None, "2024-12-28", "未填写客户"),
+                (8999, 999, "不存在的地区", "2024-12-29", "客户待核对"),
             ],
         )
     return path

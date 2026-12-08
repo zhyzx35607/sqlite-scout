@@ -1,29 +1,56 @@
-# 外键关联浏览真实浏览器验收记录
+# 外键及手动关联浏览验收
 
-日期 2026-12-06
+本文记录可重复的真实网页验收步骤。使用随仓库提供的客户、订单和订单明细数据库，启动项目自己的网页，在浏览器中操作页面；查询数量和字段映射均可在示例数据中核对。哈希值应在每次验收时现场比较，不沿用其他运行的固定值。
 
-## 执行环境与入口
+## 准备并启动网页
 
-- 项目安装到独立克隆的虚拟环境后，通过 CLI 命令 `./venv/bin/sqlite-scout open <临时演示库> --host 127.0.0.1 --port 48261 --no-browser` 启动服务。
-- 演示库由 `examples/related_rows/create_demo.py` 生成，网页入口为 `http://127.0.0.1:48261/`。
-- 使用 Playwright 驱动 Chromium 138.0.7204.0 打开页面，并通过页面按钮完成交互。为验收返回第二页位置，在临时测试库中额外插入了 30 个客户记录，仓库文件未改动。
+在项目根目录执行：
 
-## 页面验收结果
+```bash
+python examples/related_rows/create_demo.py
+sqlite-scout open examples/related_rows/shop.db --host 127.0.0.1 --port 48261 --no-browser
+```
 
-- 从客户林晓（101，上海）打开反向关联订单，页面显示 2 条记录，订单号为 5001、5002，复合外键映射显示 `customer_id → customer_id` 与 `region → customer_region`。
-- 从订单 5001 打开正向关联客户，页面返回林晓（上海），映射显示 `customer_id → customer_id` 与 `customer_region → region`。
-- 从订单 5001 查看反向引用明细，页面显示 2 条记录，包括轻量帆布包和木纹保温杯。
-- 客户 104 没有订单，关联页面显示 0 条记录和空结果提示。
-- 订单 5998 的 NULL 外键与订单 5999 指向不存在客户的外键均显示 0 条记录和空结果提示。
-- 从客户记录经订单、客户和明细的多层浏览后返回，原 customers 列表恢复为第 1 / 2 页，`window.scrollY` 从 45 恢复为 45。单独在第 2 / 2 页打开回位客户 225 再返回后，仍为第 2 / 2 页且 `window.scrollY` 从 45 恢复为 45。
+在浏览器打开终端显示的本机地址。另开一个终端，在启动网页前和退出网页后分别记录示例数据库哈希：
 
-## 只读检查
+```bash
+sha256sum examples/related_rows/shop.db
+```
 
-网页显示只读状态。`src/sqlite_scout/web.py` 中的 `_connect()` 使用 SQLite `mode=ro` 并设置 `PRAGMA query_only=ON`，记录详情和关联记录路由均通过该连接查询。完整页面操作前后数据库 SHA-256 相同，均为 `bbc7b551303c2439fd555e971e3c2afcebe78c5d220a8589e953058c06762f5a`。
+两次结果应一致。页面操作不应修改示例数据库文件；手动关系保存在本机配置中。
 
-## 协作与集成
+## 关联浏览与结果核对
 
-- 以 `b6105b4` 为基线创建两个独立完整克隆，均为非浅克隆。
-- 克隆 A 执行实际 Chromium 页面验收并提交本记录。克隆 B 独立运行既有冒烟脚本，复核关联路由复用只读连接，并扫描凭据特征与非示例邮箱。
-- 甲在主工作树统一集成验收记录和独立复核结果，并完成最终检查。未新增单元测试或防御性封装。
-- 协作共两轮。第一轮并行分派浏览器验收和独立复核，第二轮回传结果后由甲复核并集成。
+1. 在 `customers` 表打开林晓（`customer_id=101`、`region=上海`）。记录详情应显示数据库声明的复合外键关系。打开反向引用的 `orders`，应看到 2 条记录：订单 5001 和 5002。字段映射应同时包含 `customer_id → customer_id` 和 `region → customer_region`。
+2. 打开订单 5001 的详情，再打开其客户关联，应返回林晓（上海）。同一订单的反向引用 `order_items` 应有 2 条：轻量帆布包、木纹保温杯。订单 5002 对应 1 条明细，订单 5003 对应 1 条明细。
+3. 打开客户 102（周宁，杭州）的详情，其订单关联应有 1 条，即订单 5003。打开客户 104（无订单客户），订单列表应为空并显示 0 条记录。
+4. 打开订单 5998 和 5999。5998 的关联字段为 `NULL`；5999 的复合键没有对应客户。两者的客户关联均应返回 0 条记录，不应报错或显示不匹配的客户。
+5. 打开客户 101 的详情，在“手动配置关联”中选择 `legacy_orders`，添加两组字段对应：`customer_id → legacy_customer_id`、`region → legacy_customer_region`，然后保存。该关系应标记为“用户指定”，并返回旧系统订单 8001 和 8002。客户 102 应返回订单 8003。手动关系的方向、目标表和字段映射应与保存内容一致。
+6. 退出网页服务后，使用相同数据库重新启动服务并再次打开客户 101。刚才保存的手动关系应仍显示为“用户指定”，无需重配；再打开关联列表，仍应看到 8001 和 8002。
+7. 在关联列表中打开“查看实际查询条件”，检查条件字段和值与当前记录相符。用“返回记录详情”回到来源记录；翻页后也应能返回同一来源记录。
+
+## 分页检查
+
+示例数据保持精简。若需在网页中实际翻页，可在工作区内另建临时副本并给客户 101 增加订单，然后对副本启动网页：
+
+```bash
+cp examples/related_rows/shop.db examples/related_rows/shop-pagination.db
+python - <<'PY'
+import sqlite3
+
+path = "examples/related_rows/shop-pagination.db"
+with sqlite3.connect(path) as connection:
+    connection.executemany(
+        "INSERT INTO orders(order_id, customer_id, customer_region, order_date, status, total_amount) "
+        "VALUES (?, 101, '上海', '2025-04-01', '已完成', 1)",
+        [(order_id,) for order_id in range(6000, 6030)],
+    )
+PY
+sqlite-scout open examples/related_rows/shop-pagination.db --host 127.0.0.1 --port 48262 --no-browser
+```
+
+客户 101 的订单关联应共 32 条，分页控件应显示 2 页。打开第 2 页确认仍可查看订单，再返回来源客户。检查结束后删除 `shop-pagination.db`，勿将临时数据库提交到仓库。
+
+## 数据库结构说明
+
+`orders` 声明了指向 `customers(customer_id, region)` 的复合外键；`order_items` 声明了指向 `orders(order_id)` 的单列外键。`legacy_orders` 刻意没有外键，但包含匹配客户复合键的字段，用来演示手动指定关联。样例还包含无订单客户、空关联字段和目标记录不存在的订单，便于核对空结果处理。

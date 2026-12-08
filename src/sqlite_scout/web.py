@@ -24,6 +24,7 @@ from .related_rows import related_payload as _related_payload
 from .row_filter import build_select_query as _build_filter_query
 from .row_filter import query_rows as _query_filter_rows
 from .row_filter_ui import stream_csv as _stream_filter_csv
+from .related_rows import save_manual_relation as _save_manual_relation
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -315,7 +316,7 @@ def create_app(db_path: str | Path) -> Flask:
             if not isinstance(key, dict):
                 raise ValueError("记录主键必须是 JSON 对象")
             with _connect(database) as connection:
-                payload = _record_payload(connection, table, key)
+                payload = _record_payload(connection, table, key, db_path=database)
             payload["values"] = {
                 column: _json_value(value) for column, value in payload["values"].items()
             }
@@ -338,11 +339,16 @@ def create_app(db_path: str | Path) -> Flask:
                     relation_id,
                     request.args.get("page", 1, type=int),
                     request.args.get("page_size", 25, type=int),
+                    db_path=database,
                 )
             payload["rows"] = [
                 {column: _json_value(value) for column, value in row.items()}
                 for row in payload["rows"]
             ]
+            if payload.get("query"):
+                payload["query"]["parameters"] = [
+                    _json_value(value) for value in payload["query"].get("parameters", [])
+                ]
         except (KeyError, ValueError, json.JSONDecodeError, sqlite3.Error, StopIteration) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
@@ -380,6 +386,22 @@ def create_app(db_path: str | Path) -> Flask:
             if connection is not None:
                 connection.close()
             return jsonify({"error": str(exc)}), 400
+
+    @app.post("/api/related/config")
+    def save_related_config_api() -> Response:
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({"error": "关联配置格式无效。"}), 400
+        try:
+            table = str(body.get("table", ""))
+            related_table = str(body.get("related_table", ""))
+            columns = body.get("columns", [])
+            if not isinstance(columns, list):
+                raise ValueError("请至少选择一组字段对应关系。")
+            relation = _save_manual_relation(database, table, related_table, columns)
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"relation": relation})
 
     @app.post("/api/query")
     def query_api() -> Response:

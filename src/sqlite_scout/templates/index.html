@@ -106,9 +106,26 @@
         <dl id="record-fields" class="record-fields"></dl>
         <div class="relation-heading">
           <h3>关联记录</h3>
-          <span>外键关系</span>
+          <span>数据库外键与本机配置关系</span>
         </div>
         <div id="record-relations" class="relationship-list"></div>
+        <section class="manual-relation-box" aria-labelledby="manual-relation-title">
+          <div>
+            <h3 id="manual-relation-title">手动配置关联</h3>
+            <p>数据库没有声明外键时，选择关联表和字段对应关系。配置保存在本机，不写入数据库。</p>
+          </div>
+          <form id="manual-relation-form">
+            <label for="manual-related-table">关联表</label>
+            <select id="manual-related-table" required>
+              <option value="">选择数据表…</option>
+            </select>
+            <div id="manual-field-pairs" class="manual-field-pairs"></div>
+            <div class="manual-relation-actions">
+              <button id="add-field-pair" type="button">添加字段对应</button>
+              <button class="primary" type="submit">保存关联</button>
+            </div>
+          </form>
+        </section>
       </section>
 
       <section id="related-panel" class="panel hidden" aria-labelledby="related-title">
@@ -137,6 +154,10 @@
             <button id="related-next-page" type="button" aria-label="下一页">›</button>
           </div>
         </div>
+        <details class="related-query">
+          <summary>查看实际查询条件</summary>
+          <pre id="related-query-details"></pre>
+        </details>
       </section>
 
       <section id="query-panel" class="panel query-panel">

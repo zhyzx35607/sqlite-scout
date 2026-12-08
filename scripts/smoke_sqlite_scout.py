@@ -86,12 +86,15 @@ def verify_related_rows(scout: Path, scratch: Path, environment: dict[str, str])
             _, _, customer_bytes = request(f"{base_url}/api/record/customers?{customer_query}")
             customer = json.loads(customer_bytes)
             orders_relation = next(item for item in customer["relationships"] if item["direction"] == "incoming")
+            assert orders_relation["source"] == "database", "数据库外键来源标记不正确"
             assert orders_relation["count"] == 2, "复合外键的反向引用数量不正确"
             orders_query = urlencode(
                 {"key": json.dumps(customer_key, ensure_ascii=False), "relation": orders_relation["id"]}
             )
             _, _, orders_bytes = request(f"{base_url}/api/related/customers?{orders_query}")
             orders = json.loads(orders_bytes)
+            assert orders["query"]["parameters"] == [101, "上海", 25, 0], "关联查询没有返回实际绑定条件"
+            assert "LIMIT ? OFFSET ?" in orders["query"]["sql"], "关联查询没有显示分页条件"
             with sqlite3.connect(database) as connection:
                 expected_orders = {
                     row[0]
@@ -158,7 +161,60 @@ def verify_related_rows(scout: Path, scratch: Path, environment: dict[str, str])
                     (empty_key["customer_id"], empty_key["region"]),
                 ).fetchall()
             assert not empty_rows, "无订单客户的直接 SQL 结果应为空"
-            assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "关联浏览修改了源数据库"
+
+            status, _, saved_bytes = request(
+                f"{base_url}/api/related/config",
+                method="POST",
+                payload={
+                    "table": "customers",
+                    "related_table": "legacy_orders",
+                    "columns": [
+                        {"record_column": "customer_id", "related_column": "legacy_customer_id"},
+                        {"record_column": "region", "related_column": "legacy_customer_region"},
+                    ],
+                },
+            )
+            saved_relation = json.loads(saved_bytes)["relation"]
+            assert status == 200 and saved_relation["id"].startswith("manual:"), "没有保存用户指定关系"
+            manual_query = urlencode(
+                {
+                    "key": json.dumps(customer_key, ensure_ascii=False),
+                    "relation": saved_relation["id"],
+                    "page": 2,
+                    "page_size": 1,
+                }
+            )
+            _, _, manual_bytes = request(f"{base_url}/api/related/customers?{manual_query}")
+            manual = json.loads(manual_bytes)
+            assert manual["total"] == 2 and manual["rows"][0]["legacy_order_id"] == 8002
+            assert manual["query"]["parameters"] == [101, "上海", 1, 1], "手动关系查询条件或分页参数错误"
+
+            server.terminate()
+            server.wait(timeout=5)
+            restarted_port = free_port()
+            restarted_url = f"http://127.0.0.1:{restarted_port}"
+            restarted_log = scratch / "related-server-restarted.log"
+            with restarted_log.open("w", encoding="utf-8") as restarted_log_file:
+                server = subprocess.Popen(
+                    [str(scout), "open", str(database), "--host", "127.0.0.1", "--port", str(restarted_port), "--no-browser"],
+                    cwd=ROOT,
+                    env=environment,
+                    stdout=restarted_log_file,
+                    stderr=subprocess.STDOUT,
+                )
+                wait_for_server(server, restarted_url + "/", restarted_log)
+                reopen_customer_query = urlencode(
+                    {"key": json.dumps(customer_key, ensure_ascii=False)}
+                )
+                _, _, reopened_bytes = request(
+                    f"{restarted_url}/api/record/customers?{reopen_customer_query}"
+                )
+                reopened = json.loads(reopened_bytes)
+                reopened_relation = next(
+                    item for item in reopened["relationships"] if item["source"] == "manual"
+                )
+                assert reopened_relation["count"] == 2, "重启后没有恢复本地手动关系"
+                assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "关联浏览修改了源数据库"
         finally:
             server.terminate()
             try:
