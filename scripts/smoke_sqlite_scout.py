@@ -262,6 +262,26 @@ def verify_row_filter(scout: Path, scratch: Path, environment: dict[str, str]) -
                 server.wait(timeout=5)
 
 
+def verify_cli_help(scout: Path, environment: dict[str, str]) -> None:
+    checks = (
+        (["--help"], ("用法：", "选项：")),
+        (["demo", "--help"], ("数据库", "主机地址", "端口")),
+        (["open", "--help"], ("数据库", "主机地址", "端口")),
+        (["query", "--help"], ("数据库", "只读SQL", "最大行数")),
+        (["filter", "--help"], ("数据库", "表名", "页码", "每页行数")),
+        (["diff", "--help"], ("变化前数据库", "变化后数据库")),
+    )
+    for arguments, expected in checks:
+        result = subprocess.run(
+            [str(scout), *arguments], cwd=ROOT, env=environment,
+            check=True, capture_output=True, text=True, encoding="utf-8",
+        )
+        assert all(label in result.stdout for label in expected), f"命令行帮助缺少简体中文文案：{arguments}"
+        assert "usage:" not in result.stdout, f"命令行帮助仍显示英文标题：{arguments}"
+        for placeholder in (" database", " table", " sql ", " HOST", " PORT", " PAGE", " PAGE_SIZE", " MAX_ROWS"):
+            assert placeholder not in result.stdout, f"命令行帮助仍显示英文占位符 {placeholder}：{arguments}"
+
+
 def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: dict[str, str]) -> None:
     before = ROOT / "examples/snapshot_diff/before.db"
     after = ROOT / "examples/snapshot_diff/after.db"
@@ -420,6 +440,7 @@ def main() -> int:
     try:
         subprocess.run([sys.executable, "-m", "venv", str(venv)], cwd=ROOT, env=environment, check=True)
         subprocess.run([str(python), "-m", "pip", "install", "."], cwd=ROOT, env=environment, check=True)
+        verify_cli_help(scout, environment)
 
         port = free_port()
         log_file = log_path.open("w", encoding="utf-8")
@@ -435,7 +456,11 @@ def main() -> int:
         original_hash = hashlib.sha256(database.read_bytes()).digest()
 
         status, _, page = request(base_url + "/")
-        assert status == 200 and "只读模式" in page.decode("utf-8"), "网页没有显示只读状态"
+        html = page.decode("utf-8")
+        assert status == 200 and "只读模式" in html, "网页没有显示只读状态"
+        assert all(text in html for text in ("lang=\"zh-CN\"", "按条件筛选", "添加条件", "应用筛选")), (
+            "网页简体中文文案或语言标记不正确"
+        )
 
         status, _, tables_response = request(base_url + "/api/tables")
         tables = json.loads(tables_response.decode("utf-8"))["tables"]
