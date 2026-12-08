@@ -9,6 +9,7 @@
   const relatedPanel = $("#related-panel");
   const queryPanel = $("#query-panel");
   const groupSummaryPanel = $("#group-summary-panel");
+  const profilePanel = $("#profile-panel");
   const summaryGroup1 = $("#summary-group-1");
   const summaryGroup2 = $("#summary-group-2");
   const summaryMeasures = $("#summary-measures");
@@ -81,6 +82,73 @@
     schema.innerHTML = fields && fields.length
       ? fields.map((field) => `<div class="field"><span class="field-name">${escapeHtml(field.name)}</span><span class="field-type">${escapeHtml(field.type)}</span>${field.pk ? '<span class="field-key">主键</span>' : ""}</div>`).join("")
       : `<span class="schema-empty">该表没有可展示的字段信息。</span>`;
+  };
+
+  const renderProfile = (payload) => {
+    const columns = payload.columns || [];
+    const rows = columns.map((column) => {
+      const observedTypes = (column.observed_types || []).join("、") || "—";
+      const commonValues = (column.common_values || []).map((item) =>
+        `${valueText(item.value)}（${item.count}）`
+      ).join("、") || "—";
+      const nullPercent = (Number(column.null_ratio || 0) * 100).toFixed(1);
+      const minValue = column.min_value == null ? "—" : valueText(column.min_value);
+      const maxValue = column.max_value == null ? "—" : valueText(column.max_value);
+      return `<tr data-profile-field="${escapeAttribute(column.name)}">
+        <td>${escapeHtml(column.name)}</td>
+        <td>${escapeHtml(column.type || "未声明")}</td>
+        <td>${escapeHtml(observedTypes)}</td>
+        <td>${escapeHtml(column.null_count)}</td>
+        <td>${nullPercent}%</td>
+        <td>${escapeHtml(column.unique_count)}</td>
+        <td>${escapeHtml(minValue)}</td>
+        <td>${escapeHtml(maxValue)}</td>
+        <td>${escapeHtml(commonValues)}</td>
+      </tr>`;
+    }).join("");
+    const emptyRow = columns.length
+      ? '<tr id="profile-no-match" class="hidden"><td class="empty" colspan="9">没有匹配的字段。</td></tr>'
+      : '<tr><td class="empty" colspan="9">该表没有字段。</td></tr>';
+    $("#profile-table tbody").innerHTML = rows + emptyRow;
+    $("#profile-row-count").textContent = `共 ${payload.row_count} 行`;
+    $("#profile-search").value = "";
+  };
+
+  const loadProfile = async () => {
+    if (!activeTable) return;
+    const table = activeTable;
+    const openButton = $("#open-profile");
+    if (openButton.hidden) return;
+    profilePanel.classList.remove("hidden");
+    $("#profile-table tbody").innerHTML = '<tr><td class="empty" colspan="9">正在分析字段…</td></tr>';
+    $("#profile-search").value = "";
+    showNotice("正在分析字段…");
+    try {
+      const response = await fetch(`/api/profile/${encodeURIComponent(table)}`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "字段分析失败");
+      if (activeTable !== table) return;
+      renderProfile(payload);
+      showNotice("字段分析已完成。", "success");
+      profilePanel.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (error) {
+      if (activeTable !== table) return;
+      profilePanel.classList.add("hidden");
+      showNotice(error.message, "error");
+    }
+  };
+
+  const filterProfileFields = () => {
+    const needle = $("#profile-search").value.trim().toLowerCase();
+    const rows = [...$("#profile-table tbody").querySelectorAll("tr[data-profile-field]")];
+    let visible = 0;
+    rows.forEach((row) => {
+      const matches = row.dataset.profileField.toLowerCase().includes(needle);
+      row.hidden = !matches;
+      if (matches) visible += 1;
+    });
+    const noMatch = $("#profile-no-match");
+    if (noMatch) noMatch.classList.toggle("hidden", visible > 0 || !needle);
   };
 
   const markSummaryDirty = () => {
@@ -229,7 +297,16 @@
 
   const loadTable = async (table, page = 1) => {
     const tableChanged = activeTable !== table;
-    if (tableChanged) groupSummaryPanel.classList.add("hidden");
+    const tableButton = [...document.querySelectorAll(".table-item")].find((button) => button.dataset.table === table);
+    const profileAvailable = tableButton?.dataset.tableType === "table";
+    $("#open-profile").hidden = !profileAvailable;
+    if (tableChanged) {
+      groupSummaryPanel.classList.add("hidden");
+      profilePanel.classList.add("hidden");
+      $("#profile-table tbody").innerHTML = '<tr><td class="empty" colspan="9">选择字段分析以生成概览。</td></tr>';
+      $("#profile-row-count").textContent = "";
+      $("#profile-search").value = "";
+    }
     activeTable = table;
     activePage = page;
     filterMode = false;
@@ -698,6 +775,29 @@
     groupSummaryPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   });
   $("#close-group-summary").addEventListener("click", () => groupSummaryPanel.classList.add("hidden"));
+  $("#open-profile").addEventListener("click", loadProfile);
+  $("#close-profile").addEventListener("click", () => profilePanel.classList.add("hidden"));
+  $("#profile-search").addEventListener("input", filterProfileFields);
+  $("#download-profile").addEventListener("click", async () => {
+    if (!activeTable || $("#open-profile").hidden) return;
+    try {
+      const response = await fetch(`/profile.csv?table=${encodeURIComponent(activeTable)}`);
+      if (!response.ok) {
+        const payload = await response.json();
+        throw new Error(payload.error || "CSV 导出失败");
+      }
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = "sqlite-scout-profile.csv";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      showNotice("字段分析 CSV 已下载。", "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  });
   summaryGroup1.addEventListener("change", markSummaryDirty);
   summaryGroup2.addEventListener("change", markSummaryDirty);
   $("#add-summary-measure").addEventListener("click", addSummaryMeasure);

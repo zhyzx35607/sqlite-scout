@@ -140,7 +140,7 @@ def _table_columns(connection: sqlite3.Connection, table: str) -> list[str]:
         raise ValueError("无效的表名")
     exists = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') "
-        "AND name = ? AND name NOT LIKE 'sqlite_%'",
+        "AND name = ? AND name NOT GLOB 'sqlite_*'",
         (table,),
     ).fetchone()
     if exists is None:

@@ -280,7 +280,7 @@ def _open_database(path: Path) -> sqlite3.Connection:
 
 def _table_names(connection: sqlite3.Connection) -> list[str]:
     rows = connection.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name"
     ).fetchall()
     return [str(row[0]) for row in rows]
 

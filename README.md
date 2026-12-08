@@ -66,6 +66,30 @@ sqlite-scout filter examples/row_filter/orders.db orders \
 
 数值范围按 SQLite 数值比较规则执行。日期范围把字段值当作文本比较，不会自动解析或规范化日期；只有采用统一且可按字典序排序的格式（例如 `YYYY-MM-DD`）时，文本范围才等同于日期先后顺序。空值条件匹配 SQL `NULL`，不匹配空字符串。
 
+## 字段分布与数据质量
+
+`profile` 可查看表行数及各字段的声明类型、SQLite 亲和类型、实际存储类型、空值数量与比例、唯一值数量、数值最小值和最大值，以及文本字段的常见值。命令行支持导出 CSV；本地网页的表详情页也提供“字段分析”入口，可按字段名搜索并下载 CSV。整个分析以只读方式访问数据库。
+
+生成包含文本重复值、空值、整数和小数的示例数据库，并查看 `orders` 表：
+
+```bash
+python examples/data_profile/create_demo.py
+sqlite-scout profile examples/data_profile/orders.sqlite --table orders
+sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv /tmp/orders-profile.csv
+```
+
+也可以在网页中查看字段概览：
+
+```bash
+sqlite-scout open examples/data_profile/orders.sqlite
+```
+
+打开 `orders` 表详情后选择“字段分析”，可搜索字段、查看统计并下载 CSV。仓库提供的真实命令冒烟脚本会安装后运行 CLI、启动本地网页，并核对字段统计、CSV 导出和源数据库未被修改：
+
+```bash
+python examples/data_profile/smoke.py
+```
+
 ## 分组汇总
 
 在表详情中打开“分组汇总”，选择一个或两个分组字段，再选择记录数、指定字段的非空计数、合计或平均值。结果可按列排序、复制生成的只读 SQL，并下载完整汇总 CSV。分组字段的 `NULL` 会作为独立分组显示；记录数统计全部行，非空计数、合计和平均值按 SQLite 规则忽略聚合字段中的 `NULL`。

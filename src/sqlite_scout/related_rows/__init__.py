@@ -27,14 +27,14 @@ def _identifier(value: str) -> str:
 
 def _table_names(connection: sqlite3.Connection) -> list[str]:
     rows = connection.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name"
     ).fetchall()
     return [str(row[0]) for row in rows]
 
 
 def _require_table(connection: sqlite3.Connection, table: str) -> None:
     exists = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? AND name NOT LIKE 'sqlite_%'",
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? AND name NOT GLOB 'sqlite_*'",
         (table,),
     ).fetchone()
     if exists is None:

@@ -69,7 +69,7 @@ class SQLiteReader:
         pattern = f"%{search}%"
         cur = self.connection.execute(
             """SELECT name FROM sqlite_master
-               WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+               WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
                  AND lower(name) LIKE lower(?)
                ORDER BY name""",
             (pattern,),

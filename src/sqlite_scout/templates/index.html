@@ -26,7 +26,7 @@
       <input id="table-search" class="search" type="search" placeholder="输入表名…" autocomplete="off">
       <div id="table-list" class="table-list">
         {% for table in tables %}
-        <button class="table-item" data-table="{{ table.name }}" type="button">
+        <button class="table-item" data-table="{{ table.name }}" data-table-type="{{ table.type }}" type="button">
           <span>{{ table.name }}</span><small>{{ '视图' if table.type == 'view' else '表' }}</small>
         </button>
         {% else %}
@@ -49,6 +49,7 @@
             <h1 id="table-title">选择左侧的表</h1>
           </div>
           <div class="table-heading-actions">
+            <button id="open-profile" class="summary-open" type="button">字段分析</button>
             <button id="open-group-summary" class="summary-open" type="button">分组汇总</button>
             <div id="pager" class="pager hidden">
               <button id="prev-page" type="button" aria-label="上一页">‹</button>
@@ -121,6 +122,26 @@
               </div>
             </div>
             <textarea id="group-summary-sql" readonly aria-label="汇总对应的 SQL"></textarea>
+          </div>
+        </section>
+        <section id="profile-panel" class="profile-panel hidden" aria-labelledby="profile-title">
+          <div class="profile-heading">
+            <div>
+              <h2 id="profile-title">字段分析</h2>
+              <p id="profile-row-count"></p>
+            </div>
+            <div class="profile-actions">
+              <label for="profile-search">搜索字段</label>
+              <input id="profile-search" type="search" placeholder="输入字段名…" autocomplete="off">
+              <button id="download-profile" type="button">导出 CSV</button>
+              <button id="close-profile" class="back-button" type="button">收起</button>
+            </div>
+          </div>
+          <div class="data-wrap">
+            <table id="profile-table" class="data-table profile-table">
+              <thead><tr><th>字段</th><th>声明类型</th><th>实际存储类型</th><th>空值数</th><th>空值比例</th><th>唯一值数</th><th>最小值</th><th>最大值</th><th>文本常见值</th></tr></thead>
+              <tbody><tr><td class="empty" colspan="9">选择字段分析以生成概览。</td></tr></tbody>
+            </table>
           </div>
         </section>
         <div class="data-wrap">
@@ -213,10 +234,10 @@
             <button id="download-csv" type="button">下载 CSV</button>
           </div>
         </div>
-        <textarea id="sql-editor" spellcheck="false" aria-label="SQL 查询编辑器">SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;</textarea>
+        <textarea id="sql-editor" spellcheck="false" aria-label="SQL 查询编辑器">SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name;</textarea>
         <div class="sample-row">
           <span>查询样例：</span>
-          <button type="button" data-sql="SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;">列出所有表</button>
+          <button type="button" data-sql="SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name;">列出所有表</button>
           {% if tables|selectattr('name', 'equalto', 'customers')|list %}
           <button type="button" data-sql="SELECT * FROM customers LIMIT 20;">客户名单</button>
           {% endif %}

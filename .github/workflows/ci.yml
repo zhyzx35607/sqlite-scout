@@ -18,5 +18,7 @@ jobs:
         run: python -m compileall -q src scripts
       - name: 运行真实端到端冒烟
         run: python scripts/smoke_sqlite_scout.py
+      - name: 验证字段分布分析
+        run: python examples/data_profile/smoke.py
       - name: 检查具名参数查询笔记
         run: python scripts/smoke_query_notebook.py

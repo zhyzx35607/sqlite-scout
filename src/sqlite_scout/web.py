@@ -28,6 +28,7 @@ from .row_filter import query_rows as _query_filter_rows
 from .row_filter_ui import stream_csv as _stream_filter_csv
 from .related_rows import save_manual_relation as _save_manual_relation
 from .query_notebook import QueryNotebookStore
+from .data_profile import profile_table
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -101,7 +102,7 @@ def _table_names(connection: sqlite3.Connection) -> list[dict[str, str]]:
         """
         SELECT name, type
         FROM sqlite_master
-        WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
+        WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*'
         ORDER BY name COLLATE NOCASE
         """
     ).fetchall()
@@ -112,7 +113,7 @@ def _ensure_table(connection: sqlite3.Connection, table: str) -> None:
     exists = connection.execute(
         """
         SELECT 1 FROM sqlite_master
-        WHERE type IN ('table', 'view') AND name = ? AND name NOT LIKE 'sqlite_%'
+        WHERE type IN ('table', 'view') AND name = ? AND name NOT GLOB 'sqlite_*'
         """,
         (table,),
     ).fetchone()
@@ -129,7 +130,7 @@ def _table_payload(path: str | Path, table: str, page: int, page_size: int) -> d
         schema = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
         total = int(connection.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
         object_type = connection.execute(
-            "SELECT type FROM sqlite_master WHERE name = ? AND name NOT LIKE 'sqlite_%'", (table,)
+            "SELECT type FROM sqlite_master WHERE name = ? AND name NOT GLOB 'sqlite_*'", (table,)
         ).fetchone()[0]
         if object_type == "table":
             primary_key, rowid = _record_key_fields(connection, table)
@@ -174,6 +175,36 @@ def _table_payload(path: str | Path, table: str, page: int, page_size: int) -> d
             "total": total,
             "pages": max(1, (total + page_size - 1) // page_size),
         }
+
+
+def _profile_csv_response(payload: dict[str, Any]) -> Response:
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "字段名", "声明类型", "实际存储类型", "行数", "空值数", "空值比例",
+        "唯一值数量", "最小值", "最大值", "常见值", "出现次数",
+    ])
+    for column in payload["columns"]:
+        common_values = column.get("common_values") or [{}]
+        for common_value in common_values:
+            writer.writerow([
+                column.get("name", ""),
+                column.get("type", ""),
+                ", ".join(column.get("observed_types", [])),
+                payload.get("row_count", 0),
+                column.get("null_count", 0),
+                column.get("null_ratio", 0),
+                column.get("unique_count", 0),
+                column.get("min_value"),
+                column.get("max_value"),
+                common_value.get("value"),
+                common_value.get("count"),
+            ])
+    return Response(
+        "\ufeff" + output.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=sqlite-scout-profile.csv"},
+    )
 
 
 def _filter_options(body: Any) -> dict[str, Any]:
@@ -383,6 +414,37 @@ def create_app(db_path: str | Path) -> Flask:
         except (KeyError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
+
+    @app.get("/api/profile/<path:table>")
+    def profile_api(table: str) -> Response:
+        try:
+            with _connect(database) as connection:
+                payload = profile_table(connection, table)
+            payload["columns"] = [
+                {
+                    **column,
+                    "min_value": _json_value(column.get("min_value")),
+                    "max_value": _json_value(column.get("max_value")),
+                    "common_values": [
+                        {**item, "value": _json_value(item.get("value"))}
+                        for item in column.get("common_values", [])
+                    ],
+                }
+                for column in payload["columns"]
+            ]
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(payload)
+
+    @app.get("/profile.csv")
+    def profile_csv() -> Response:
+        table = request.args.get("table", "")
+        try:
+            with _connect(database) as connection:
+                payload = profile_table(connection, table)
+            return _profile_csv_response(payload)
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.post("/api/group-summary")
     def group_summary_api() -> Response:

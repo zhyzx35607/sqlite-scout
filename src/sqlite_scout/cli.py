@@ -16,6 +16,7 @@ from .examples import create_demo_database
 from .row_filter import build_select_query, export_csv, query_rows
 from .group_summary import run_group_summary
 from .query_notebook import QueryNotebookStore
+from .data_profile import profile_table
 
 DEFAULT_PORT = 8765
 
@@ -67,6 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("sql", metavar="只读SQL", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
     query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
     query.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
+
+    profile = subparsers.add_parser("profile", help="查看 SQLite 表的字段分布和数据质量")
+    profile.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    profile.add_argument("--table", required=True, metavar="表", help="要分析的表名")
+    profile.add_argument("--csv", metavar="文件", help="将字段分析结果导出为 UTF-8 CSV")
 
     notebook = subparsers.add_parser("query-notebook", help="管理并运行已保存的参数查询")
     notebook_commands = notebook.add_subparsers(dest="notebook_command", required=True)
@@ -138,6 +144,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "query":
             return _query(args)
+        if args.command == "profile":
+            return _profile(args)
         if args.command == "query-notebook":
             return _query_notebook(args)
         if args.command == "filter":
@@ -163,6 +171,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _open(path, args.host, args.port, args.no_browser)
         if args.command == "open":
             return _open(Path(args.database), args.host, args.port, args.no_browser)
+    except KeyError as exc:
+        print(f"错误：{exc.args[0]}", file=sys.stderr)
+        return 2
     except (DatabaseError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
@@ -178,6 +189,79 @@ def _query(args: argparse.Namespace) -> int:
     else:
         print(format_table(result))
     return 0
+
+
+def _profile(args: argparse.Namespace) -> int:
+    with SQLiteReader(args.database) as reader:
+        profile = profile_table(reader.connection, args.table)
+
+    rows = []
+    csv_rows = []
+    for column in profile["columns"]:
+        common_values = column["common_values"]
+        common_text = "、".join(
+            f"{_profile_value(item['value'])}（{item['count']}）" for item in common_values
+        ) or "—"
+        observed_types = "、".join(column["observed_types"]) or "—"
+        null_ratio = float(column["null_ratio"])
+        rows.append(
+            [
+                column["name"],
+                column["type"],
+                observed_types,
+                column["null_count"],
+                f"{null_ratio:.2%}",
+                column["unique_count"],
+                column["min_value"] if column["min_value"] is not None else "—",
+                column["max_value"] if column["max_value"] is not None else "—",
+                common_text,
+            ]
+        )
+        csv_rows.append(
+            [
+                profile["table"],
+                profile["row_count"],
+                column["name"],
+                column["type"],
+                column["affinity"],
+                observed_types,
+                column["null_count"],
+                null_ratio,
+                column["unique_count"],
+                column["min_value"],
+                column["max_value"],
+                json.dumps(common_values, ensure_ascii=False),
+            ]
+        )
+
+    print(f"表：{profile['table']}，总行数：{profile['row_count']}")
+    print(
+        format_table(
+            QueryResult(
+                ["字段", "声明类型", "实际类型", "空值数", "空值比例", "唯一值数", "最小值", "最大值", "常见值"],
+                rows,
+            )
+        )
+    )
+    if args.csv:
+        result_to_csv(
+            QueryResult(
+                [
+                    "表", "总行数", "字段", "声明类型", "SQLite 亲和类型", "实际类型",
+                    "空值数", "空值比例", "唯一值数", "最小值", "最大值", "常见值",
+                ],
+                csv_rows,
+            ),
+            args.csv,
+        )
+        print(f"已导出字段分析 CSV：{Path(args.csv).expanduser()}")
+    return 0
+
+
+def _profile_value(value: object) -> str:
+    if isinstance(value, bytes):
+        return value.hex()
+    return str(value)
 
 
 def _query_notebook(args: argparse.Namespace) -> int:
