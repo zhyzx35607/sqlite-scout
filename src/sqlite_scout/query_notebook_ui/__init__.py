@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from flask import Blueprint, Response, jsonify, render_template, request
 
@@ -80,7 +81,7 @@ def create_blueprint(
         try:
             body = request.get_json(silent=True) or {}
             if not isinstance(body, dict):
-                raise ValueError("查询参数格式无效。")
+                raise TypeError("查询参数格式无效。")
             parameters = _query_parameters(body.get("parameters", {}))
             page = _positive_integer(body.get("page", 1), "页码")
             page_size = _positive_integer(body.get("page_size", 100), "每页数量")
@@ -98,7 +99,7 @@ def create_blueprint(
         try:
             body = request.get_json(silent=True) or {}
             if not isinstance(body, dict):
-                raise ValueError("查询参数格式无效。")
+                raise TypeError("查询参数格式无效。")
             return csv_runner(query, _query_parameters(body.get("parameters", {})))
         except (TypeError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
@@ -108,7 +109,7 @@ def create_blueprint(
 
 def _query_fields(body: Any) -> tuple[str, str, dict[str, str]]:
     if not isinstance(body, dict):
-        raise ValueError("查询笔记格式无效。")
+        raise TypeError("查询笔记格式无效。")
     name = body.get("name")
     sql = body.get("sql")
     descriptions = body.get("parameter_descriptions", {})

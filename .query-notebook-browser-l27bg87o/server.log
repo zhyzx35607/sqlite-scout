@@ -1,0 +1,17 @@
+已只读打开数据库：/data/factory-workspaces/auto-20270503-sqlite-parameter-query-notebook/.query-notebook-browser-l27bg87o/orders.sqlite
+浏览器地址：http://127.0.0.1:52957/
+网页服务运行中，按 Ctrl+C 退出；源数据库不会被修改。
+ * Serving Flask app 'sqlite_scout.web'
+ * Debug mode: off
+[31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:52957
+[33mPress CTRL+C to quit[0m
+127.0.0.1 - - [08/Dec/2026 13:12:24] "GET /query-notebook/ HTTP/1.1" 200 -
+127.0.0.1 - - [08/Dec/2026 13:12:40] "GET /query-notebook/ HTTP/1.1" 200 -
+127.0.0.1 - - [08/Dec/2026 13:12:42] "GET /query-notebook/static/query_notebook.css HTTP/1.1" 200 -
+127.0.0.1 - - [08/Dec/2026 13:12:42] "GET /query-notebook/static/query_notebook.js HTTP/1.1" 200 -
+127.0.0.1 - - [08/Dec/2026 13:12:48] "GET /query-notebook/api/query-notebook HTTP/1.1" 200 -
+127.0.0.1 - - [08/Dec/2026 13:12:48] "[35m[1mPOST /query-notebook/api/query-notebook HTTP/1.1[0m" 201 -
+127.0.0.1 - - [08/Dec/2026 13:12:49] "GET /query-notebook/api/query-notebook HTTP/1.1" 200 -
+127.0.0.1 - - [08/Dec/2026 13:12:49] "GET /query-notebook/api/query-notebook/8262a0e994bb4e9d8f1b2b9486aeb248 HTTP/1.1" 200 -
+127.0.0.1 - - [08/Dec/2026 13:12:51] "PUT /query-notebook/api/query-notebook/8262a0e994bb4e9d8f1b2b9486aeb248 HTTP/1.1" 200 -

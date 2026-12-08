@@ -219,13 +219,15 @@
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     let descriptions;
+    const rawDescriptions = descriptionInput.value.trim();
     try {
-      descriptions = descriptionInput.value.trim() ? JSON.parse(descriptionInput.value) : {};
-      if (!descriptions || typeof descriptions !== "object" || Array.isArray(descriptions)) {
-        throw new Error("参数说明必须是 JSON 对象。");
-      }
-    } catch (error) {
-      showNotice(error.message || "参数说明 JSON 格式无效。", "error");
+      descriptions = rawDescriptions ? JSON.parse(rawDescriptions) : {};
+    } catch (_error) {
+      showNotice("参数说明 JSON 格式无效。", "error");
+      return;
+    }
+    if (!descriptions || typeof descriptions !== "object" || Array.isArray(descriptions)) {
+      showNotice("参数说明必须是 JSON 对象。", "error");
       return;
     }
     const body = { name: nameInput.value, sql: sqlInput.value, parameter_descriptions: descriptions };

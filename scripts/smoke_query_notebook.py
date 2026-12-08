@@ -19,7 +19,6 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-
 ROOT = Path(__file__).resolve().parents[1]
 DEMO_SCRIPT = ROOT / "examples/query_notebook/create_demo.py"
 QUERY_FILE = ROOT / "examples/query_notebook/customer_orders.sql"
@@ -309,6 +308,7 @@ def main() -> int:
         assert status == 400 and write_response, "网页执行器没有拒绝修改数据库的 SQL"
         cli_write = subprocess.run(
             [scout, "query-notebook", "run", str(database), write_id],
+            check=False,
             cwd=ROOT,
             env=environment,
             capture_output=True,
