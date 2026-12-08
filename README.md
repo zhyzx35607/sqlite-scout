@@ -220,7 +220,7 @@ sqlite-scout diff --help
 
 ## 从源码验证
 
-仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能与 CLI：
+仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能、CLI 和查询笔记的重启持久化：
 
 ```bash
 python scripts/smoke_sqlite_scout.py
