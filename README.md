@@ -60,6 +60,18 @@ python examples/snapshot_diff/create_demo.py
 python -m sqlite_scout.snapshot_diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --html diff.html
 ```
 
+示例命令会在终端显示结构和记录摘要，例如：
+
+```text
+表：新增 1，删除 1，字段变化 1
+可比较记录变化：新增 4，删除 4，修改 3
+【字段变化】customers（行数：2 → 2）
+  + 字段 city：TEXT，非空
+  - 字段 email：TEXT，非空
+```
+
+打开生成的 `diff.html` 后，点击每条记录的摘要即可展开逐列的变化前后值；报告文件不依赖在线服务。
+
 如果已安装命令行工具，也可以运行：
 
 ```bash
