@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 import threading
 import time
@@ -9,8 +10,9 @@ import webbrowser
 from pathlib import Path
 from typing import Sequence
 
-from .db import DatabaseError, SQLiteReader, format_table, result_to_csv
+from .db import DatabaseError, QueryResult, SQLiteReader, format_table, result_to_csv
 from .examples import create_demo_database
+from .row_filter import build_select_query, export_csv, query_rows
 
 DEFAULT_PORT = 8765
 
@@ -63,6 +65,22 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
     query.add_argument("--max-rows", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
 
+    row_filter = subparsers.add_parser("filter", help="按字段条件筛选表并导出 CSV")
+    row_filter.add_argument("database", help="SQLite 数据库路径")
+    row_filter.add_argument("table", help="要筛选的表名")
+    row_filter.add_argument("--equals", action="append", metavar="字段=值", help="添加等于条件；可重复")
+    row_filter.add_argument("--contains", action="append", metavar="字段=文本", help="添加包含条件；可重复")
+    row_filter.add_argument("--range", action="append", metavar="字段=下限,上限", help="添加数值范围条件，边界可留空")
+    row_filter.add_argument("--date-range", action="append", metavar="字段=起始,结束", help="添加日期文本范围，按文本顺序比较，边界可留空")
+    row_filter.add_argument("--null", action="append", metavar="字段", help="筛选空值；可重复")
+    row_filter.add_argument("--not-null", action="append", metavar="字段", help="筛选非空值；可重复")
+    row_filter.add_argument("--columns", metavar="字段,字段", help="选择展示字段，默认显示全部字段")
+    row_filter.add_argument("--sort", metavar="字段", help="按字段排序，默认升序")
+    row_filter.add_argument("--desc", action="store_true", help="排序时使用降序")
+    row_filter.add_argument("--page", type=int, default=1, help="显示页码（默认：1）")
+    row_filter.add_argument("--page-size", type=int, default=25, help="每页显示行数（默认：25）")
+    row_filter.add_argument("--csv", metavar="文件", help="导出全部筛选结果为 UTF-8 CSV，不受分页限制")
+
     diff = subparsers.add_parser("diff", help="对比两个 SQLite 数据库")
     diff.add_argument("before", metavar="变化前数据库", help="变化前的数据库文件")
     diff.add_argument("after", metavar="变化后数据库", help="变化后的数据库文件")
@@ -83,6 +101,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "query":
             return _query(args)
+        if args.command == "filter":
+            return _filter(args)
         if args.command == "diff":
             from .snapshot_diff import compare_databases, format_summary, write_html
 
@@ -99,7 +119,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _open(path, args.host, args.port, args.no_browser)
         if args.command == "open":
             return _open(Path(args.database), args.host, args.port, args.no_browser)
-    except (DatabaseError, OSError, RuntimeError) as exc:
+    except (DatabaseError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     return 0
@@ -114,6 +134,90 @@ def _query(args: argparse.Namespace) -> int:
     else:
         print(format_table(result))
     return 0
+
+
+def _filter(args: argparse.Namespace) -> int:
+    conditions = _filter_conditions(args)
+    columns = [column.strip() for column in args.columns.split(",")] if args.columns else None
+    with SQLiteReader(args.database) as reader:
+        if args.csv:
+            sql, params = build_select_query(
+                reader.connection,
+                args.table,
+                conditions,
+                columns,
+                args.sort,
+                args.desc,
+            )
+            exported = export_csv(
+                reader.connection,
+                args.csv,
+                args.table,
+                conditions,
+                columns,
+                args.sort,
+                args.desc,
+            )
+            print(f"筛选 SQL：{sql}")
+            print(f"参数：{params}")
+            print(f"已导出完整筛选结果 {exported} 行到：{Path(args.csv).expanduser()}")
+            return 0
+
+        result = query_rows(
+            reader.connection,
+            args.table,
+            conditions,
+            columns,
+            args.sort,
+            args.desc,
+            args.page,
+            args.page_size,
+        )
+    print(f"筛选 SQL：{result['sql']}")
+    print(f"参数：{result['params']}")
+    print(
+        f"符合条件 {result['total']} 行，当前第 {result['page']}/{result['pages']} 页，"
+        f"显示 {len(result['rows'])} 行。"
+    )
+    print(format_table(QueryResult(result["columns"], result["rows"])))
+    return 0
+
+
+def _filter_conditions(args: argparse.Namespace) -> list[dict[str, object]]:
+    conditions: list[dict[str, object]] = []
+    for operation, specifications in (("eq", args.equals), ("contains", args.contains)):
+        for specification in specifications or []:
+            field, value = _split_field_value(specification)
+            conditions.append({"field": field, "op": operation, "value": value})
+    for operation, specifications in (("range", args.range), ("date_range", args.date_range)):
+        for specification in specifications or []:
+            field, bounds = _split_field_value(specification)
+            if "," not in bounds:
+                raise ValueError(f"范围条件格式应为“字段=下限,上限”：{specification}")
+            minimum, maximum = bounds.split(",", 1)
+            conditions.append(
+                {
+                    "field": field,
+                    "op": operation,
+                    "min": minimum or None,
+                    "max": maximum or None,
+                }
+            )
+    for operation, fields in (("is_null", args.null), ("not_null", args.not_null)):
+        for field in fields or []:
+            if not field.strip():
+                raise ValueError("筛选字段名不能为空")
+            conditions.append({"field": field.strip(), "op": operation})
+    return conditions
+
+
+def _split_field_value(specification: str) -> tuple[str, str]:
+    if "=" not in specification:
+        raise ValueError(f"筛选条件格式应为“字段=值”：{specification}")
+    field, value = specification.split("=", 1)
+    if not field.strip():
+        raise ValueError("筛选字段名不能为空")
+    return field.strip(), value
 
 
 def _open(database: Path, host: str, port: int, no_browser: bool) -> int:

@@ -21,6 +21,9 @@ from flask import Flask, Response, jsonify, render_template, request
 from .related_rows import record_payload as _record_payload
 from .related_rows import record_key_fields as _record_key_fields
 from .related_rows import related_payload as _related_payload
+from .row_filter import build_select_query as _build_filter_query
+from .row_filter import query_rows as _query_filter_rows
+from .row_filter_ui import stream_csv as _stream_filter_csv
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -169,6 +172,43 @@ def _table_payload(path: str | Path, table: str, page: int, page_size: int) -> d
         }
 
 
+def _filter_options(body: Any) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise ValueError("筛选请求格式错误")
+    table = body.get("table")
+    filters = body.get("filters", [])
+    columns = body.get("columns")
+    sort_by = body.get("sort_by")
+    descending = body.get("descending", False)
+    page = body.get("page", 1)
+    page_size = body.get("page_size", 25)
+    if not isinstance(table, str) or not table:
+        raise ValueError("请选择要筛选的数据表")
+    if not isinstance(filters, list):
+        raise ValueError("筛选条件格式错误")
+    if columns is not None and (
+        not isinstance(columns, list) or any(not isinstance(column, str) for column in columns)
+    ):
+        raise ValueError("展示字段格式错误")
+    if sort_by is not None and not isinstance(sort_by, str):
+        raise ValueError("排序字段格式错误")
+    if not isinstance(descending, bool):
+        raise ValueError("排序方向格式错误")
+    if not isinstance(page, int) or isinstance(page, bool):
+        raise ValueError("页码格式错误")
+    if not isinstance(page_size, int) or isinstance(page_size, bool):
+        raise ValueError("每页数量格式错误")
+    return {
+        "table": table,
+        "filters": filters,
+        "columns": columns,
+        "sort_by": sort_by,
+        "descending": descending,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
 def _query_payload(path: str | Path, sql: str) -> dict[str, Any]:
     statement = _validate_read_only(sql)
     with _connect(path) as connection:
@@ -306,6 +346,40 @@ def create_app(db_path: str | Path) -> Flask:
         except (KeyError, ValueError, json.JSONDecodeError, sqlite3.Error, StopIteration) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
+
+    @app.post("/api/filter")
+    def row_filter_api() -> Response:
+        try:
+            options = _filter_options(request.get_json(silent=True))
+            with _connect(database) as connection:
+                payload = _query_filter_rows(connection, **options)
+            payload["rows"] = [
+                [_json_value(value) for value in row] for row in payload["rows"]
+            ]
+            payload["params"] = [_json_value(value) for value in payload["params"]]
+        except (TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(payload)
+
+    @app.post("/filter.csv")
+    def row_filter_csv() -> Response:
+        connection: sqlite3.Connection | None = None
+        try:
+            options = _filter_options(request.get_json(silent=True))
+            connection = _connect(database)
+            sql, params = _build_filter_query(
+                connection,
+                options["table"],
+                options["filters"],
+                options["columns"],
+                options["sort_by"],
+                options["descending"],
+            )
+            return _stream_filter_csv(connection, sql, params)
+        except (TypeError, ValueError, sqlite3.Error) as exc:
+            if connection is not None:
+                connection.close()
+            return jsonify({"error": str(exc)}), 400
 
     @app.post("/api/query")
     def query_api() -> Response:

@@ -168,6 +168,100 @@ def verify_related_rows(scout: Path, scratch: Path, environment: dict[str, str])
                 server.wait(timeout=5)
 
 
+def verify_row_filter(scout: Path, scratch: Path, environment: dict[str, str]) -> None:
+    database = scratch / "row-filter-orders.db"
+    subprocess.run(
+        [sys.executable, str(ROOT / "examples/row_filter/create_demo.py"), "--output", str(database)],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+    )
+    original_hash = hashlib.sha256(database.read_bytes()).digest()
+    filters = [
+        {"field": "customer_name", "op": "contains", "value": "林"},
+        {"field": "amount", "op": "range", "min": "200", "max": "600"},
+        {"field": "remark", "op": "is_null"},
+    ]
+    columns = ["order_id", "customer_name", "amount", "remark"]
+    page_size = 5
+    port = free_port()
+    log_path = scratch / "row-filter-server.log"
+    with log_path.open("w", encoding="utf-8") as log_file:
+        server = subprocess.Popen(
+            [str(scout), "open", str(database), "--host", "127.0.0.1", "--port", str(port), "--no-browser"],
+            cwd=ROOT,
+            env=environment,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        base_url = f"http://127.0.0.1:{port}"
+        request_body = {
+            "table": "orders",
+            "filters": filters,
+            "columns": columns,
+            "sort_by": "amount",
+            "descending": False,
+            "page_size": page_size,
+        }
+        try:
+            wait_for_server(server, base_url + "/", log_path)
+            with sqlite3.connect(database) as connection:
+                expected_rows = connection.execute(
+                    """SELECT order_id, customer_name, amount, remark FROM orders
+                       WHERE instr(customer_name, ?) > 0 AND amount >= ? AND amount <= ?
+                         AND remark IS NULL
+                       ORDER BY amount ASC""",
+                    ("林", 200, 600),
+                ).fetchall()
+            assert len(expected_rows) == 32, "示例订单的组合筛选基准数量不正确"
+
+            request_body["page"] = 2
+            status, _, page_bytes = request(base_url + "/api/filter", method="POST", payload=request_body)
+            page = json.loads(page_bytes.decode("utf-8"))
+            expected_page = expected_rows[page_size : page_size * 2]
+            assert status == 200 and page["total"] == len(expected_rows), "网页筛选总数与 SQLite 直接查询不一致"
+            assert page["rows"] == [list(row) for row in expected_page], "网页筛选翻页或排序结果不正确"
+            assert page["page"] == 2 and page["pages"] == 7, "网页筛选分页信息不正确"
+            assert "?" in page["sql"] and page["params"], "网页未返回参数化 SQL 与实际参数"
+
+            status, headers, csv_bytes = request(base_url + "/filter.csv", method="POST", payload=request_body)
+            exported_rows = list(csv.reader(io.StringIO(csv_bytes.decode("utf-8-sig"))))
+            assert status == 200 and "text/csv" in headers.get("Content-Type", ""), "网页筛选没有返回 CSV"
+            assert len(exported_rows) == len(expected_rows) + 1, "网页 CSV 只导出了当前页或总数不正确"
+            assert exported_rows[0] == columns, "网页 CSV 展示列顺序不正确"
+            assert exported_rows[1:] == [["" if value is None else str(value) for value in row] for row in expected_rows], (
+                "网页 CSV 与 SQLite 直接查询结果不一致"
+            )
+
+            cli_base = [
+                str(scout), "filter", str(database), "orders",
+                "--contains", "customer_name=林", "--range", "amount=200,600", "--null", "remark",
+                "--columns", ",".join(columns), "--sort", "amount", "--page-size", str(page_size),
+            ]
+            cli_page = subprocess.run(
+                cli_base + ["--page", "2"], cwd=ROOT, env=environment,
+                check=True, capture_output=True, text=True, encoding="utf-8",
+            )
+            assert all(str(row[0]) in cli_page.stdout for row in expected_page), "CLI 筛选页与网页结果不一致"
+
+            cli_csv_path = scratch / "row-filter-cli.csv"
+            subprocess.run(
+                cli_base + ["--csv", str(cli_csv_path)], cwd=ROOT, env=environment, check=True,
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            with cli_csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
+                cli_csv_rows = list(csv.reader(csv_file))
+            assert cli_csv_rows == exported_rows, "CLI 与网页筛选 CSV 不一致"
+            assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "网页或 CLI 筛选修改了源数据库"
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+
+
 def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: dict[str, str]) -> None:
     before = ROOT / "examples/snapshot_diff/before.db"
     after = ROOT / "examples/snapshot_diff/after.db"
@@ -370,10 +464,11 @@ def main() -> int:
         assert cli_rows == downloaded_rows, "CLI CSV 与预期结果不一致"
         assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "查询操作修改了源数据库"
 
+        verify_row_filter(scout, scratch, environment)
         verify_related_rows(scout, scratch, environment)
         verify_snapshot_diff(python, scout, scratch, environment)
 
-        print("通过：干净虚拟环境安装、网页查询与导出、关联浏览、SQLite 快照对比、离线报告及源库只读检查。")
+        print("通过：干净虚拟环境安装、网页查询与导出、可视化筛选及 CLI/CSV 对照、关联浏览、快照对比和源库只读检查。")
         return 0
     finally:
         if server is not None and server.poll() is None:

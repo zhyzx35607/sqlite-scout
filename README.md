@@ -30,12 +30,40 @@ sqlite-scout open /path/to/your.sqlite
 
 - 按名称搜索表和视图，查看字段名、类型、是否为空及主键；
 - 分页预览数据，避免一次加载整张大表；
+- 在表详情中按等于、包含、数值范围、日期文本范围及空值筛选记录，多个条件取交集；
+- 选择结果列、排序和分页，查看带参数的实际 SQL，并将全部匹配记录导出为 CSV；
 - 在记录详情中打开外键指向的记录，也可查看引用当前记录的记录；
 - 在 SQL 编辑器中执行只读查询，结果显示在页面中；
 - 一键下载当前查询结果 CSV；
 - 页面和终端都会明确提示数据库以只读方式打开。
 
 服务只监听本机。终端显示地址和退出方式；关闭终端中的进程即可停止网页。
+
+## 点选条件筛选订单
+
+生成原创订单示例并打开数据库：
+
+```bash
+python examples/row_filter/create_demo.py
+sqlite-scout open examples/row_filter/orders.db
+```
+
+打开 `orders` 表后，选择 `customer_name`，比较方式选“包含”并输入 `林`；再为 `amount` 添加 `200` 到 `600` 的范围条件，为 `remark` 添加“为空”条件。首版多个条件取交集。结果可以选择展示列、按字段升序或降序，并逐页浏览。面板会显示查询 SQL 和绑定参数，下载 CSV 时会导出所有匹配记录，不受当前页限制。
+
+也可以用同一组条件执行命令行筛选，或直接导出完整结果：
+
+```bash
+sqlite-scout filter examples/row_filter/orders.db orders \
+  --contains customer_name=林 --range amount=200,600 --null remark \
+  --columns order_id,customer_name,amount,remark --sort amount --page 2 --page-size 25
+
+sqlite-scout filter examples/row_filter/orders.db orders \
+  --contains customer_name=林 --range amount=200,600 --null remark \
+  --columns order_id,customer_name,amount,remark --sort amount \
+  --csv 筛选订单.csv
+```
+
+数值范围按 SQLite 数值比较规则执行。日期范围把字段值当作文本比较，不会自动解析或规范化日期；只有采用统一且可按字典序排序的格式（例如 `YYYY-MM-DD`）时，文本范围才等同于日期先后顺序。空值条件匹配 SQL `NULL`，不匹配空字符串。
 
 ## 浏览外键关联
 
@@ -106,6 +134,7 @@ sqlite-scout --help
 sqlite-scout open --help
 sqlite-scout query --help
 sqlite-scout diff --help
+sqlite-scout filter --help
 ```
 
 ## 从源码验证

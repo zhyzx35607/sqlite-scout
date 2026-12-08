@@ -51,6 +51,36 @@
           </div>
         </div>
         <div id="schema" class="schema"></div>
+        <section id="row-filter" class="row-filter" aria-labelledby="row-filter-title">
+          <div class="filter-heading">
+            <div>
+              <h2 id="row-filter-title">按条件筛选</h2>
+              <p>多个条件取交集。日期范围按文本字典顺序比较，建议使用 YYYY-MM-DD 格式。</p>
+            </div>
+            <button id="add-filter-condition" type="button">添加条件</button>
+          </div>
+          <div id="filter-conditions" class="filter-conditions"></div>
+          <div class="filter-options">
+            <fieldset>
+              <legend>展示列</legend>
+              <div id="filter-columns" class="filter-columns"></div>
+            </fieldset>
+            <div class="filter-sort">
+              <label for="filter-sort-column">排序字段</label>
+              <select id="filter-sort-column"><option value="">保持原顺序</option></select>
+              <label for="filter-sort-direction">顺序</label>
+              <select id="filter-sort-direction">
+                <option value="asc">升序</option>
+                <option value="desc">降序</option>
+              </select>
+            </div>
+          </div>
+          <div class="filter-actions">
+            <button id="apply-row-filter" class="primary" type="button">应用筛选</button>
+            <button id="reset-row-filter" type="button">清除条件</button>
+            <button id="download-filter-csv" type="button">导出全部结果 CSV</button>
+          </div>
+        </section>
         <div class="data-wrap">
           <table id="data-table" class="data-table">
             <thead></thead>
@@ -58,6 +88,11 @@
           </table>
         </div>
         <div id="table-meta" class="table-meta"></div>
+        <details id="filter-sql" class="filter-sql hidden">
+          <summary>查看本页实际执行的 SQL 与参数</summary>
+          <pre id="filter-sql-text"></pre>
+          <pre id="filter-sql-params"></pre>
+        </details>
       </section>
 
       <section id="record-panel" class="panel hidden" aria-labelledby="record-title">

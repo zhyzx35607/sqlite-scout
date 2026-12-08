@@ -17,6 +17,8 @@
   let activeTable = null;
   let activePage = 1;
   let activePages = 1;
+  let filterMode = false;
+  let filterFields = [];
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
 
@@ -25,6 +27,8 @@
     node.textContent = value == null ? "" : String(value);
     return node.innerHTML;
   };
+
+  const escapeAttribute = (value) => escapeHtml(value).replaceAll('"', "&quot;");
 
   const valueText = (value) => {
     if (value === null || value === undefined) return "NULL";
@@ -46,19 +50,21 @@
 
   const cellValue = (row, column, index) => Array.isArray(row) ? row[index] : row[column];
 
-  const renderDataTable = (table, columns, rows, recordKeys, emptyMessage) => {
-    table.querySelector("thead").innerHTML = `<tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}<th class="record-action-heading">记录</th></tr>`;
+  const renderDataTable = (table, columns, rows, recordKeys, emptyMessage, showRecordActions = true) => {
+    const actionHeading = showRecordActions ? '<th class="record-action-heading">记录</th>' : "";
+    table.querySelector("thead").innerHTML = `<tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}${actionHeading}</tr>`;
     const keys = Array.isArray(recordKeys) ? recordKeys : [];
     recordKeysByTable.set(table, keys);
     table.querySelector("tbody").innerHTML = rows.length
       ? rows.map((row, rowIndex) => {
-        const action = keys[rowIndex]
+        const action = !showRecordActions ? "" : keys[rowIndex]
           ? `<button class="record-link" type="button" data-record-index="${rowIndex}">查看</button>`
           : `<span class="record-unavailable" aria-label="该行没有主键">—</span>`;
         const cells = columns.map((column, index) => `<td>${escapeHtml(valueText(cellValue(row, column, index)))}</td>`).join("");
-        return `<tr>${cells}<td class="record-action">${action}</td></tr>`;
+        const actionCell = showRecordActions ? `<td class="record-action">${action}</td>` : "";
+        return `<tr>${cells}${actionCell}</tr>`;
       }).join("")
-      : `<tr><td class="empty" colspan="${Math.max(columns.length + 1, 1)}">${escapeHtml(emptyMessage)}</td></tr>`;
+      : `<tr><td class="empty" colspan="${Math.max(columns.length + Number(showRecordActions), 1)}">${escapeHtml(emptyMessage)}</td></tr>`;
   };
 
   const renderSchema = (fields) => {
@@ -70,6 +76,7 @@
   const loadTable = async (table, page = 1) => {
     activeTable = table;
     activePage = page;
+    filterMode = false;
     currentView = { kind: "table", table, page };
     showPanel("table");
     title.textContent = table;
@@ -79,6 +86,8 @@
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "读取表失败");
       renderSchema(payload.fields);
+      configureRowFilter(payload.columns || (payload.fields || []).map((field) => field.name));
+      $("#filter-sql").classList.add("hidden");
       renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys, "这一页没有数据。");
       activePages = payload.pages || 1;
       $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
@@ -88,6 +97,144 @@
       $("#table-meta").textContent = `共 ${payload.total} 行 · 每页 ${payload.page_size} 行`;
       showNotice("已加载，数据库保持只读。", "success");
       document.querySelectorAll(".table-item").forEach((button) => button.classList.toggle("active", button.dataset.table === table));
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
+  const operatorOptions = [
+    ["eq", "等于"],
+    ["contains", "包含"],
+    ["range", "数值范围"],
+    ["date_range", "日期文本范围"],
+    ["is_null", "为空"],
+    ["not_null", "不为空"],
+  ];
+
+  const configureRowFilter = (columns) => {
+    filterFields = columns;
+    const options = columns.map((column) => `<option value="${escapeAttribute(column)}">${escapeHtml(column)}</option>`).join("");
+    $("#filter-conditions").innerHTML = "";
+    $("#filter-columns").innerHTML = columns.map((column) => `<label><input type="checkbox" value="${escapeAttribute(column)}" checked><span>${escapeHtml(column)}</span></label>`).join("");
+    $("#filter-sort-column").innerHTML = `<option value="">保持原顺序</option>${options}`;
+    addFilterCondition();
+  };
+
+  const renderConditionValues = (row) => {
+    const operation = row.querySelector(".filter-operation").value;
+    const values = row.querySelector(".condition-values");
+    const pair = operation === "range" || operation === "date_range";
+    if (operation === "is_null" || operation === "not_null") {
+      values.innerHTML = `<span class="no-value">此条件不需要填写内容</span>`;
+    } else if (pair) {
+      const type = operation === "range" ? "number" : "text";
+      const step = operation === "range" ? ' step="any"' : "";
+      const placeholders = operation === "range" ? ["最小值", "最大值"] : ["开始日期", "结束日期"];
+      values.innerHTML = `<input class="condition-min" type="${type}"${step} placeholder="${placeholders[0]}"><input class="condition-max" type="${type}"${step} placeholder="${placeholders[1]}">`;
+    } else {
+      const placeholder = operation === "contains" ? "包含文本" : "匹配值";
+      values.innerHTML = `<input class="condition-value" type="text" placeholder="${placeholder}">`;
+    }
+  };
+
+  const addFilterCondition = () => {
+    if (!filterFields.length) return;
+    const row = document.createElement("div");
+    row.className = "filter-condition";
+    const fieldOptions = filterFields.map((field) => `<option value="${escapeAttribute(field)}">${escapeHtml(field)}</option>`).join("");
+    const operationOptions = operatorOptions.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+    row.innerHTML = `<select class="filter-field" aria-label="筛选字段">${fieldOptions}</select><select class="filter-operation" aria-label="比较方式">${operationOptions}</select><div class="condition-values"></div><button class="remove-condition" type="button" aria-label="移除此条件">移除</button>`;
+    $("#filter-conditions").append(row);
+    renderConditionValues(row);
+  };
+
+  const readRowFilter = (page) => {
+    const filters = [];
+    for (const row of $("#filter-conditions").querySelectorAll(".filter-condition")) {
+      const field = row.querySelector(".filter-field").value;
+      const op = row.querySelector(".filter-operation").value;
+      const filter = { field, op };
+      if (op === "range" || op === "date_range") {
+        const min = row.querySelector(".condition-min").value.trim();
+        const max = row.querySelector(".condition-max").value.trim();
+        if (!min || !max) throw new Error("范围条件需要同时填写起始值和结束值。");
+        filter.min = min;
+        filter.max = max;
+      } else if (op !== "is_null" && op !== "not_null") {
+        const value = row.querySelector(".condition-value").value;
+        if (!value.trim()) throw new Error("请填写筛选条件的匹配值。");
+        filter.value = value;
+      }
+      filters.push(filter);
+    }
+    const columns = Array.from($("#filter-columns").querySelectorAll("input:checked"), (input) => input.value);
+    if (!columns.length) throw new Error("请至少选择一个展示列。");
+    return {
+      table: activeTable,
+      filters,
+      columns,
+      sort_by: $("#filter-sort-column").value || null,
+      descending: $("#filter-sort-direction").value === "desc",
+      page,
+      page_size: 25,
+    };
+  };
+
+  const showFilterSql = (payload) => {
+    $("#filter-sql-text").textContent = payload.sql || "";
+    $("#filter-sql-params").textContent = `参数：${JSON.stringify(payload.params || [])}`;
+    $("#filter-sql").classList.remove("hidden");
+  };
+
+  const fetchFilteredRows = async (page = 1) => {
+    const body = readRowFilter(page);
+    showNotice("正在按条件筛选…");
+    const response = await fetch("/api/filter", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "筛选失败");
+    filterMode = true;
+    activePage = payload.page;
+    activePages = payload.pages;
+    renderDataTable(dataTable, payload.columns || [], payload.rows || [], [], "没有符合条件的记录。", false);
+    $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
+    $("#pager").classList.toggle("hidden", activePages <= 1);
+    $("#prev-page").disabled = payload.page <= 1;
+    $("#next-page").disabled = payload.page >= activePages;
+    $("#table-meta").textContent = `符合条件 ${payload.total} 行 · 每页 ${payload.page_size} 行`;
+    showFilterSql(payload);
+    showNotice(`筛选完成，共 ${payload.total} 行。`, "success");
+  };
+
+  const downloadFilteredCsv = async () => {
+    let body;
+    try {
+      body = readRowFilter(activePage);
+    } catch (error) {
+      showNotice(error.message, "error");
+      return;
+    }
+    showNotice("正在导出全部筛选结果…");
+    try {
+      const response = await fetch("/filter.csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || "CSV 导出失败");
+      }
+      const blob = await response.blob();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "sqlite-scout-filter.csv";
+      link.click();
+      URL.revokeObjectURL(link.href);
+      showNotice("全部筛选结果已导出为 CSV。", "success");
     } catch (error) {
       showNotice(error.message, "error");
     }
@@ -312,8 +459,32 @@
     viewHistory.length = 0;
     loadTable(button.dataset.table);
   }));
-  $("#prev-page").addEventListener("click", () => activeTable && activePage > 1 && loadTable(activeTable, activePage - 1));
-  $("#next-page").addEventListener("click", () => activeTable && activePage < activePages && loadTable(activeTable, activePage + 1));
+  $("#prev-page").addEventListener("click", () => {
+    if (!activeTable || activePage <= 1) return;
+    if (filterMode) fetchFilteredRows(activePage - 1).catch((error) => showNotice(error.message, "error"));
+    else loadTable(activeTable, activePage - 1);
+  });
+  $("#next-page").addEventListener("click", () => {
+    if (!activeTable || activePage >= activePages) return;
+    if (filterMode) fetchFilteredRows(activePage + 1).catch((error) => showNotice(error.message, "error"));
+    else loadTable(activeTable, activePage + 1);
+  });
+  $("#add-filter-condition").addEventListener("click", addFilterCondition);
+  $("#filter-conditions").addEventListener("change", (event) => {
+    if (event.target.matches(".filter-operation")) renderConditionValues(event.target.closest(".filter-condition"));
+  });
+  $("#filter-conditions").addEventListener("click", (event) => {
+    if (event.target.matches(".remove-condition")) event.target.closest(".filter-condition").remove();
+  });
+  $("#apply-row-filter").addEventListener("click", () => fetchFilteredRows(1).catch((error) => showNotice(error.message, "error")));
+  $("#reset-row-filter").addEventListener("click", () => {
+    $("#filter-conditions").innerHTML = "";
+    $("#filter-sort-column").value = "";
+    $("#filter-sort-direction").value = "asc";
+    $("#filter-columns").querySelectorAll("input").forEach((input) => { input.checked = true; });
+    if (activeTable) fetchFilteredRows(1).catch((error) => showNotice(error.message, "error"));
+  });
+  $("#download-filter-csv").addEventListener("click", downloadFilteredCsv);
   dataTable.querySelector("tbody").addEventListener("click", (event) => openTableRow(dataTable, event));
   recordTable.querySelector("tbody").addEventListener("click", (event) => openTableRow(recordTable, event));
   $("#record-relations").addEventListener("click", (event) => {
