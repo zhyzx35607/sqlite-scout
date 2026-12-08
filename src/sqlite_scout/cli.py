@@ -64,7 +64,46 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     query.add_argument("sql", metavar="只读SQL", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
     query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
-    query.add_argument("--max-rows", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
+    query.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
+
+    row_filter = subparsers.add_parser("filter", help="按字段条件筛选表并导出 CSV")
+    row_filter.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    row_filter.add_argument("table", metavar="表名", help="要筛选的表名")
+    row_filter.add_argument("--equals", action="append", metavar="字段=值", help="添加等于条件；可重复")
+    row_filter.add_argument("--contains", action="append", metavar="字段=文本", help="添加包含条件；可重复")
+    row_filter.add_argument("--range", action="append", metavar="字段=下限,上限", help="添加数值范围条件，边界可留空")
+    row_filter.add_argument("--date-range", action="append", metavar="字段=起始,结束", help="添加日期文本范围，按文本顺序比较，边界可留空")
+    row_filter.add_argument("--null", action="append", metavar="字段", help="筛选空值；可重复")
+    row_filter.add_argument("--not-null", action="append", metavar="字段", help="筛选非空值；可重复")
+    row_filter.add_argument("--columns", metavar="字段,字段", help="选择展示字段，默认显示全部字段")
+    row_filter.add_argument("--sort", metavar="字段", help="按字段排序，默认升序")
+    row_filter.add_argument("--desc", action="store_true", help="排序时使用降序")
+    row_filter.add_argument("--page", metavar="页码", type=int, default=1, help="显示页码（默认：1）")
+    row_filter.add_argument("--page-size", metavar="每页行数", type=int, default=25, help="每页显示行数（默认：25）")
+    row_filter.add_argument("--csv", metavar="文件", help="导出全部筛选结果为 UTF-8 CSV，不受分页限制")
+
+    summarize = subparsers.add_parser("summarize", help="按字段分组统计表格并导出 CSV")
+    summarize.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    summarize.add_argument("table", metavar="表名", help="要汇总的表名")
+    summarize.add_argument(
+        "--group-by", action="append", required=True, metavar="字段",
+        help="分组字段，可重复一次以按两个字段分组",
+    )
+    summarize.add_argument("--count", action="store_true", help="统计每组记录数")
+    summarize.add_argument(
+        "--count-non-null", action="append", default=[], metavar="字段",
+        help="统计字段非空数量，可重复使用",
+    )
+    summarize.add_argument(
+        "--sum", dest="sum_fields", action="append", default=[], metavar="字段",
+        help="计算字段合计，可重复使用",
+    )
+    summarize.add_argument(
+        "--avg", dest="avg_fields", action="append", default=[], metavar="字段",
+        help="计算字段平均值，可重复使用",
+    )
+    summarize.add_argument("--csv", metavar="文件", help="导出完整汇总结果为 CSV")
+    summarize.add_argument("--show-sql", action="store_true", help="同时显示生成并执行的 SQL")
 
     diff = subparsers.add_parser("diff", help="只读比较两个 SQLite 数据库并导出差异")
     diff.add_argument("before", metavar="变化前数据库", help="变化前的数据库文件")
@@ -87,6 +126,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "query":
             return _query(args)
+        if args.command == "filter":
+            return _filter(args)
+        if args.command == "summarize":
+            return _summarize(args, parser)
         if args.command == "diff":
             from .snapshot_diff import compare_databases, format_summary, write_csv, write_html
 
