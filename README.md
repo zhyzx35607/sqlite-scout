@@ -65,6 +65,30 @@ sqlite-scout filter examples/row_filter/orders.db orders \
 
 数值范围按 SQLite 数值比较规则执行。日期范围把字段值当作文本比较，不会自动解析或规范化日期；只有采用统一且可按字典序排序的格式（例如 `YYYY-MM-DD`）时，文本范围才等同于日期先后顺序。空值条件匹配 SQL `NULL`，不匹配空字符串。
 
+## 分组汇总
+
+在表详情中打开“分组汇总”，选择一个或两个分组字段，再选择记录数、指定字段的非空计数、合计或平均值。结果可按列排序、复制生成的只读 SQL，并下载完整汇总 CSV。分组字段的 `NULL` 会作为独立分组显示；记录数统计全部行，非空计数、合计和平均值按 SQLite 规则忽略聚合字段中的 `NULL`。
+
+仓库提供可重复生成的原创订单数据库，包含多个地区、多种商品，以及缺失的地区、商品和金额：
+
+```bash
+python3 examples/group_summary/create_demo.py
+sqlite-scout open examples/group_summary/orders.db
+```
+
+在网页中打开 `orders` 表的详情，选择 `region` 和 `product` 分组，再统计订单数、金额合计和金额平均值。空地区与空商品也会出现在汇总结果中。
+
+同一汇总也可以从命令行生成，并将完整结果导出为 CSV：
+
+```bash
+sqlite-scout summarize examples/group_summary/orders.db orders \
+  --group-by region --group-by product \
+  --count --sum amount --avg amount \
+  --csv /tmp/orders-summary.csv --show-sql
+```
+
+使用 `--count-non-null amount` 可统计金额非空的订单数。网页与 CLI 展示的 SQL 都可以直接执行并用于核对汇总结果。
+
 ## 浏览外键关联
 
 SQLite Scout 使用数据库中声明的外键展示关联入口。单列和复合外键都可以直接打开匹配记录列表，列表会显示目标表与匹配数量。在详情中也可以查看哪些记录引用当前记录。空外键或没有匹配目标记录时，关联结果为空。列表支持分页、返回来源记录，并可展开查看实际查询条件。

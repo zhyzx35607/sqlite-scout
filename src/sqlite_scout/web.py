@@ -18,6 +18,8 @@ from urllib.parse import quote
 
 from flask import Flask, Response, jsonify, render_template, request
 
+from .db import DatabaseError
+from .group_summary import run_group_summary
 from .related_rows import record_payload as _record_payload
 from .related_rows import record_key_fields as _record_key_fields
 from .related_rows import related_payload as _related_payload
@@ -265,6 +267,36 @@ def _stream_csv_response(path: str | Path, sql: str) -> Response:
     return response
 
 
+def _group_summary_csv_response(result: Any) -> Response:
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(result.columns)
+    writer.writerows(
+        [value.hex() if isinstance(value, bytes) else value for value in row]
+        for row in result.rows
+    )
+    response = Response("\ufeff" + output.getvalue(), mimetype="text/csv; charset=utf-8")
+    response.headers["Content-Disposition"] = "attachment; filename=sqlite-scout-group-summary.csv"
+    return response
+
+
+def _group_summary_request(body: Any) -> tuple[str, list[str], list[dict[str, str]]]:
+    if not isinstance(body, dict):
+        raise ValueError("汇总请求格式无效。")
+    table = body.get("table", "")
+    group_by = body.get("group_by", [])
+    metrics = body.get("metrics", [])
+    if not isinstance(table, str) or not isinstance(group_by, list) or not isinstance(metrics, list):
+        raise ValueError("汇总请求中的表名、分组字段或统计项格式无效。")
+    return table, group_by, metrics
+
+
+def _group_summary_sql(database: Path, body: Any) -> tuple[str, Any]:
+    table, group_by, metrics = _group_summary_request(body)
+    with _connect(database) as connection:
+        return run_group_summary(connection, table, group_by, metrics)
+
+
 def create_app(db_path: str | Path) -> Flask:
     """创建绑定到 ``db_path`` 的只读网页应用。"""
 
@@ -308,6 +340,27 @@ def create_app(db_path: str | Path) -> Flask:
         except (KeyError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
+
+    @app.post("/api/group-summary")
+    def group_summary_api() -> Response:
+        try:
+            sql, result = _group_summary_sql(database, request.get_json(silent=True))
+        except (DatabaseError, KeyError, TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({
+            "sql": sql,
+            "columns": result.columns,
+            "rows": [[_json_value(value) for value in row] for row in result.rows],
+            "count": len(result.rows),
+        })
+
+    @app.post("/api/group-summary/csv")
+    def group_summary_csv() -> Response:
+        try:
+            _sql, result = _group_summary_sql(database, request.get_json(silent=True))
+            return _group_summary_csv_response(result)
+        except (DatabaseError, KeyError, TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.get("/api/record/<path:table>")
     def record_api(table: str) -> Response:

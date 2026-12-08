@@ -478,6 +478,109 @@ def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: 
     )
 
 
+def verify_group_summary(scout: Path, scratch: Path, environment: dict[str, str]) -> None:
+    database = ROOT / "examples/group_summary/orders.db"
+    csv_path = scratch / "group-summary-cli.csv"
+    original_hash = hashlib.sha256(database.read_bytes()).digest()
+    request_body = {
+        "table": "orders",
+        "group_by": ["region", "product"],
+        "metrics": [
+            {"operation": "count"},
+            {"operation": "count_non_null", "field": "amount"},
+            {"operation": "sum", "field": "amount"},
+            {"operation": "avg", "field": "amount"},
+        ],
+    }
+
+    cli = subprocess.run(
+        [
+            str(scout), "summarize", str(database), "orders",
+            "--group-by", "region", "--group-by", "product",
+            "--count", "--count-non-null", "amount", "--sum", "amount", "--avg", "amount",
+            "--show-sql", "--csv", str(csv_path),
+        ],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    generated_sql = cli.stdout.splitlines()[0]
+    assert generated_sql.lower().startswith("select "), "CLI 没有展示生成的汇总 SQL"
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
+        cli_csv = list(csv.reader(csv_file))
+    with sqlite3.connect(database) as connection:
+        cursor = connection.execute(generated_sql)
+        sql_columns = [column[0] for column in cursor.description]
+        sql_rows = [list(row) for row in cursor.fetchall()]
+    assert cli_csv == [sql_columns] + [
+        ["" if value is None else str(value) for value in row] for row in sql_rows
+    ], "CLI CSV 与直接执行展示的 SQL 不一致"
+
+    expected = {
+        (None, None): (1, 1, 100, 100.0),
+        (None, "笔记本"): (2, 1, 1000, 1000.0),
+        ("华东", "咖啡机"): (2, 1, 300, 300.0),
+        ("华东", "笔记本"): (2, 2, 2000, 1000.0),
+        ("华北", None): (1, 1, 50, 50.0),
+        ("华北", "键盘"): (1, 1, 200, 200.0),
+        ("华南", "咖啡机"): (2, 2, 1000, 500.0),
+        ("华南", "笔记本"): (1, 1, 1500, 1500.0),
+    }
+    sql_result = {
+        (row[0], row[1]): tuple(row[2:])
+        for row in sql_rows
+    }
+    assert sql_result == expected, "地区与商品的订单数、非空计数、合计或平均值不正确"
+
+    port = free_port()
+    log_path = scratch / "group-summary-server.log"
+    with log_path.open("w", encoding="utf-8") as log_file:
+        server = subprocess.Popen(
+            [str(scout), "open", str(database), "--host", "127.0.0.1", "--port", str(port), "--no-browser"],
+            cwd=ROOT,
+            env=environment,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        base_url = f"http://127.0.0.1:{port}"
+        try:
+            wait_for_server(server, base_url + "/", log_path)
+            status, _, page = request(base_url + "/")
+            page_text = page.decode("utf-8")
+            assert status == 200 and "分组汇总" in page_text, "网页表详情没有分组汇总入口"
+            status, _, script = request(base_url + "/static/app.js")
+            assert status == 200 and b"group-summary" in script, "网页没有加载分组汇总交互代码"
+
+            status, _, response = request(
+                base_url + "/api/group-summary", method="POST", payload=request_body
+            )
+            summary = json.loads(response.decode("utf-8"))
+            assert status == 200 and summary["sql"] == generated_sql, "网页汇总 SQL 与 CLI 不一致"
+            assert summary["columns"] == sql_columns and summary["rows"] == sql_rows, "网页汇总与 CLI 生成的 SQL 不一致"
+            assert summary["count"] == len(expected), "网页汇总分组数量不正确"
+
+            status, headers, download = request(
+                base_url + "/api/group-summary/csv", method="POST", payload=request_body
+            )
+            web_csv = list(csv.reader(io.StringIO(download.decode("utf-8-sig"))))
+            assert status == 200 and "text/csv" in headers.get("Content-Type", ""), "网页没有返回汇总 CSV"
+            assert web_csv == cli_csv, "网页 CSV 与 CLI CSV 不一致"
+            assert web_csv == [sql_columns] + [
+                ["" if value is None else str(value) for value in row] for row in sql_rows
+            ], "网页 CSV 与直接执行展示的 SQL 不一致"
+            assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "分组汇总修改了源数据库"
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+
+
 def main() -> int:
     # 临时目录留在仓库工作区内，虚拟环境位于 TMPDIR/venv，并在退出时清理。
     scratch = Path(tempfile.mkdtemp(prefix=".sqlite-scout-smoke-", dir=ROOT))
@@ -548,8 +651,9 @@ def main() -> int:
         verify_row_filter(scout, scratch, environment)
         verify_related_rows(scout, scratch, environment)
         verify_snapshot_diff(python, scout, scratch, environment)
+        verify_group_summary(scout, scratch, environment)
 
-        print("通过：干净虚拟环境安装、网页查询与导出、可视化筛选及 CLI/CSV 对照、关联浏览、快照对比和源库只读检查。")
+        print("通过：干净虚拟环境安装、网页查询与导出、可视化筛选、分组汇总、关联浏览、快照对比和源库只读检查。")
         return 0
     finally:
         if server is not None and server.poll() is None:

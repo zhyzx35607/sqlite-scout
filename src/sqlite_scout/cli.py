@@ -13,6 +13,7 @@ from typing import Sequence
 from .db import DatabaseError, QueryResult, SQLiteReader, format_table, result_to_csv
 from .examples import create_demo_database
 from .row_filter import build_select_query, export_csv, query_rows
+from .group_summary import run_group_summary
 
 DEFAULT_PORT = 8765
 
@@ -81,6 +82,29 @@ def build_parser() -> argparse.ArgumentParser:
     row_filter.add_argument("--page-size", metavar="每页行数", type=int, default=25, help="每页显示行数（默认：25）")
     row_filter.add_argument("--csv", metavar="文件", help="导出全部筛选结果为 UTF-8 CSV，不受分页限制")
 
+    summarize = subparsers.add_parser("summarize", help="按字段分组统计表格并导出 CSV")
+    summarize.add_argument("database", help="SQLite 数据库路径")
+    summarize.add_argument("table", help="要汇总的表名")
+    summarize.add_argument(
+        "--group-by", action="append", required=True, metavar="字段",
+        help="分组字段，可重复一次以按两个字段分组",
+    )
+    summarize.add_argument("--count", action="store_true", help="统计每组记录数")
+    summarize.add_argument(
+        "--count-non-null", action="append", default=[], metavar="字段",
+        help="统计字段非空数量，可重复使用",
+    )
+    summarize.add_argument(
+        "--sum", dest="sum_fields", action="append", default=[], metavar="字段",
+        help="计算字段合计，可重复使用",
+    )
+    summarize.add_argument(
+        "--avg", dest="avg_fields", action="append", default=[], metavar="字段",
+        help="计算字段平均值，可重复使用",
+    )
+    summarize.add_argument("--csv", metavar="文件", help="导出完整汇总结果为 CSV")
+    summarize.add_argument("--show-sql", action="store_true", help="同时显示生成并执行的 SQL")
+
     diff = subparsers.add_parser("diff", help="对比两个 SQLite 数据库")
     diff.add_argument("before", metavar="变化前数据库", help="变化前的数据库文件")
     diff.add_argument("after", metavar="变化后数据库", help="变化后的数据库文件")
@@ -103,6 +127,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _query(args)
         if args.command == "filter":
             return _filter(args)
+        if args.command == "summarize":
+            return _summarize(args, parser)
         if args.command == "diff":
             from .snapshot_diff import compare_databases, format_summary, write_html
 
@@ -218,6 +244,27 @@ def _split_field_value(specification: str) -> tuple[str, str]:
     if not field.strip():
         raise ValueError("筛选字段名不能为空")
     return field.strip(), value
+
+
+def _summarize(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    metrics: list[dict[str, str]] = []
+    if args.count:
+        metrics.append({"operation": "count"})
+    metrics.extend({"operation": "count_non_null", "field": field} for field in args.count_non_null)
+    metrics.extend({"operation": "sum", "field": field} for field in args.sum_fields)
+    metrics.extend({"operation": "avg", "field": field} for field in args.avg_fields)
+    if not metrics:
+        parser.error("summarize 至少需要 --count、--count-non-null、--sum 或 --avg")
+    with SQLiteReader(args.database) as reader:
+        sql, result = run_group_summary(reader.connection, args.table, args.group_by, metrics)
+    if args.show_sql:
+        print(sql)
+    if args.csv:
+        result_to_csv(result, args.csv)
+        print(f"已导出完整汇总结果（{len(result.rows)} 行）到：{Path(args.csv).expanduser()}")
+    else:
+        print(format_table(result))
+    return 0
 
 
 def _open(database: Path, host: str, port: int, no_browser: bool) -> int:

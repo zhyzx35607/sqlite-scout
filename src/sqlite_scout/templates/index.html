@@ -44,10 +44,13 @@
             <p class="eyebrow">表结构与数据</p>
             <h1 id="table-title">选择左侧的表</h1>
           </div>
-          <div id="pager" class="pager hidden">
-            <button id="prev-page" type="button" aria-label="上一页">‹</button>
-            <span id="page-label"></span>
-            <button id="next-page" type="button" aria-label="下一页">›</button>
+          <div class="table-heading-actions">
+            <button id="open-group-summary" class="summary-open" type="button">分组汇总</button>
+            <div id="pager" class="pager hidden">
+              <button id="prev-page" type="button" aria-label="上一页">‹</button>
+              <span id="page-label"></span>
+              <button id="next-page" type="button" aria-label="下一页">›</button>
+            </div>
           </div>
         </div>
         <div id="schema" class="schema"></div>
@@ -79,6 +82,41 @@
             <button id="apply-row-filter" class="primary" type="button">应用筛选</button>
             <button id="reset-row-filter" type="button">清除条件</button>
             <button id="download-filter-csv" type="button">导出全部结果 CSV</button>
+          </div>
+        </section>
+        <section id="group-summary-panel" class="group-summary hidden" aria-labelledby="group-summary-title">
+          <div class="group-summary-heading">
+            <div>
+              <h2 id="group-summary-title">分组汇总</h2>
+              <p>按一至两个字段分组，空值会保留为独立分组。</p>
+            </div>
+            <button id="close-group-summary" class="back-button" type="button">收起</button>
+          </div>
+          <div class="summary-fields">
+            <label>分组字段 1<select id="summary-group-1"></select></label>
+            <label>分组字段 2（可选）<select id="summary-group-2"></select></label>
+          </div>
+          <div class="summary-measure-heading">
+            <strong>统计项</strong>
+            <button id="add-summary-measure" type="button">添加统计项</button>
+          </div>
+          <div id="summary-measures" class="summary-measures"></div>
+          <div class="summary-actions">
+            <button id="run-group-summary" class="primary" type="button">生成汇总</button>
+            <button id="download-group-summary" type="button" disabled>下载完整 CSV</button>
+          </div>
+          <div id="group-summary-results" class="group-summary-results">
+            <div class="result-placeholder">选择分组字段和统计项后生成汇总。</div>
+          </div>
+          <div id="group-summary-sql-wrap" class="group-summary-sql hidden">
+            <div class="summary-sql-heading">
+              <strong>对应 SQL</strong>
+              <div>
+                <button id="copy-group-summary-sql" type="button">复制 SQL</button>
+                <button id="open-group-summary-sql" type="button">在查询器中打开</button>
+              </div>
+            </div>
+            <textarea id="group-summary-sql" readonly aria-label="汇总对应的 SQL"></textarea>
           </div>
         </section>
         <div class="data-wrap">

@@ -8,6 +8,10 @@
   const recordPanel = $("#record-panel");
   const relatedPanel = $("#related-panel");
   const queryPanel = $("#query-panel");
+  const groupSummaryPanel = $("#group-summary-panel");
+  const summaryGroup1 = $("#summary-group-1");
+  const summaryGroup2 = $("#summary-group-2");
+  const summaryMeasures = $("#summary-measures");
   const recordTable = $("#related-table");
   const notice = $("#notice");
   const editor = $("#sql-editor");
@@ -23,6 +27,10 @@
   let filterFields = [];
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
+  let latestGroupSummaryRequest = null;
+  let latestGroupSummarySql = "";
+  let latestGroupSummaryPayload = null;
+  let summarySort = { column: -1, direction: 1 };
 
   const escapeHtml = (value) => {
     const node = document.createElement("span");
@@ -75,7 +83,153 @@
       : `<span class="schema-empty">该表没有可展示的字段信息。</span>`;
   };
 
+  const markSummaryDirty = () => {
+    latestGroupSummaryRequest = null;
+    latestGroupSummarySql = "";
+    latestGroupSummaryPayload = null;
+    $("#download-group-summary").disabled = true;
+    $("#group-summary-results").innerHTML = '<div class="result-placeholder">设置已更改，请重新生成汇总。</div>';
+    $("#group-summary-sql-wrap").classList.add("hidden");
+  };
+
+  const updateMeasureRow = (row) => {
+    const operation = row.querySelector(".summary-operation").value;
+    row.querySelector(".summary-measure-field").classList.toggle("hidden", operation === "count");
+    const removeButtons = summaryMeasures.querySelectorAll(".remove-summary-measure");
+    removeButtons.forEach((button) => { button.disabled = removeButtons.length === 1; });
+  };
+
+  const addSummaryMeasure = () => {
+    const row = document.createElement("div");
+    row.className = "summary-measure-row";
+    const fields = [...document.querySelectorAll("#schema .field-name")].map((element) => element.textContent);
+    const fieldOptions = fields.map((field) => `<option value="${escapeHtml(field)}">${escapeHtml(field)}</option>`).join("");
+    row.innerHTML = `<label>统计方式<select class="summary-operation"><option value="count">记录数</option><option value="count_non_null">非空计数</option><option value="sum">合计</option><option value="avg">平均值</option></select></label><label class="summary-measure-field">统计字段<select class="summary-field"><option value="">选择字段</option>${fieldOptions}</select></label><button class="remove-summary-measure" type="button" aria-label="移除统计项">移除</button>`;
+    summaryMeasures.append(row);
+    updateMeasureRow(row);
+    row.querySelector(".summary-operation").addEventListener("change", () => {
+      updateMeasureRow(row);
+      markSummaryDirty();
+    });
+    row.querySelector(".summary-field").addEventListener("change", markSummaryDirty);
+    row.querySelector(".remove-summary-measure").addEventListener("click", () => {
+      row.remove();
+      updateMeasureRow(summaryMeasures.querySelector(".summary-measure-row"));
+      markSummaryDirty();
+    });
+    markSummaryDirty();
+  };
+
+  const fillGroupFields = (fields) => {
+    const options = fields.map((field) => `<option value="${escapeHtml(field.name)}">${escapeHtml(field.name)}</option>`).join("");
+    summaryGroup1.innerHTML = `<option value="">选择字段</option>${options}`;
+    summaryGroup2.innerHTML = `<option value="">不添加第二个字段</option>${options}`;
+    summaryGroup1.value = fields.length ? fields[0].name : "";
+    summaryGroup2.value = "";
+    summaryMeasures.innerHTML = "";
+    addSummaryMeasure();
+    markSummaryDirty();
+  };
+
+  const collectSummaryRequest = () => {
+    const groupBy = [summaryGroup1.value, summaryGroup2.value].filter(Boolean);
+    if (!groupBy.length) throw new Error("请选择至少一个分组字段。");
+    if (new Set(groupBy).size !== groupBy.length) throw new Error("两个分组字段不能重复。");
+    const metrics = [...summaryMeasures.querySelectorAll(".summary-measure-row")].map((row) => {
+      const operation = row.querySelector(".summary-operation").value;
+      const metric = { operation };
+      if (operation !== "count") {
+        metric.field = row.querySelector(".summary-field").value;
+        if (!metric.field) throw new Error("请为非空计数、合计或平均值选择统计字段。");
+      }
+      return metric;
+    });
+    if (!metrics.length) throw new Error("请至少添加一项统计。");
+    return { table: activeTable, group_by: groupBy, metrics };
+  };
+
+  const sortedSummaryRows = (rows) => {
+    if (summarySort.column < 0) return rows;
+    return [...rows].sort((left, right) => {
+      const first = left[summarySort.column];
+      const second = right[summarySort.column];
+      if (first == null) return second == null ? 0 : 1;
+      if (second == null) return -1;
+      if (typeof first === "number" && typeof second === "number") return (first - second) * summarySort.direction;
+      return String(first).localeCompare(String(second), "zh-CN", { numeric: true, sensitivity: "base" }) * summarySort.direction;
+    });
+  };
+
+  const renderGroupSummary = (payload) => {
+    const columns = payload.columns || [];
+    const rows = payload.rows || [];
+    const headers = columns.map((column, index) => {
+      const arrow = summarySort.column === index ? (summarySort.direction === 1 ? " ↑" : " ↓") : "";
+      return `<th><button class="summary-sort" type="button" data-summary-sort="${index}">${escapeHtml(column)}${arrow}</button></th>`;
+    }).join("");
+    const body = sortedSummaryRows(rows).map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(valueText(value))}</td>`).join("")}</tr>`).join("");
+    $("#group-summary-results").innerHTML = `<div class="result-title">返回 ${payload.count || 0} 个分组 · 点击列名排序</div><div class="data-wrap"><table class="data-table summary-table"><thead><tr>${headers}</tr></thead><tbody>${body || `<tr><td class="empty" colspan="${Math.max(columns.length, 1)}">没有匹配的数据。</td></tr>`}</tbody></table></div>`;
+    $("#group-summary-sql").value = payload.sql || "";
+    $("#group-summary-sql-wrap").classList.remove("hidden");
+  };
+
+  const runGroupSummary = async () => {
+    let summaryRequest;
+    try {
+      summaryRequest = collectSummaryRequest();
+    } catch (error) {
+      showNotice(error.message, "error");
+      return;
+    }
+    showNotice("正在生成分组汇总…");
+    try {
+      const response = await fetch("/api/group-summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(summaryRequest),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "生成汇总失败");
+      latestGroupSummaryRequest = summaryRequest;
+      latestGroupSummarySql = payload.sql || "";
+      latestGroupSummaryPayload = payload;
+      summarySort = { column: -1, direction: 1 };
+      renderGroupSummary(payload);
+      $("#download-group-summary").disabled = false;
+      showNotice(`汇总完成，得到 ${payload.count || 0} 个分组。`, "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
+  const downloadGroupSummary = async () => {
+    if (!latestGroupSummaryRequest) return;
+    try {
+      const response = await fetch("/api/group-summary/csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(latestGroupSummaryRequest),
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || "CSV 导出失败");
+      }
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = "sqlite-scout-group-summary.csv";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      showNotice("完整汇总 CSV 已下载。", "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
   const loadTable = async (table, page = 1) => {
+    const tableChanged = activeTable !== table;
+    if (tableChanged) groupSummaryPanel.classList.add("hidden");
     activeTable = table;
     activePage = page;
     filterMode = false;
@@ -90,6 +244,7 @@
       renderSchema(payload.fields);
       configureRowFilter(payload.columns || (payload.fields || []).map((field) => field.name));
       $("#filter-sql").classList.add("hidden");
+      if (tableChanged) fillGroupFields(payload.fields || []);
       renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys, "这一页没有数据。");
       activePages = payload.pages || 1;
       $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
@@ -538,6 +693,46 @@
     viewHistory.length = 0;
     loadTable(button.dataset.table);
   }));
+  $("#open-group-summary").addEventListener("click", () => {
+    groupSummaryPanel.classList.remove("hidden");
+    groupSummaryPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("#close-group-summary").addEventListener("click", () => groupSummaryPanel.classList.add("hidden"));
+  summaryGroup1.addEventListener("change", markSummaryDirty);
+  summaryGroup2.addEventListener("change", markSummaryDirty);
+  $("#add-summary-measure").addEventListener("click", addSummaryMeasure);
+  $("#run-group-summary").addEventListener("click", runGroupSummary);
+  $("#download-group-summary").addEventListener("click", downloadGroupSummary);
+  $("#group-summary-results").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-summary-sort]");
+    if (!button) return;
+    const column = Number(button.dataset.summarySort);
+    summarySort = {
+      column,
+      direction: summarySort.column === column ? -summarySort.direction : 1,
+    };
+    if (latestGroupSummaryPayload) renderGroupSummary(latestGroupSummaryPayload);
+  });
+  $("#copy-group-summary-sql").addEventListener("click", async () => {
+    const sqlField = $("#group-summary-sql");
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(latestGroupSummarySql);
+      } else {
+        sqlField.focus();
+        sqlField.select();
+        if (!document.execCommand("copy")) throw new Error("无法复制 SQL");
+      }
+      showNotice("SQL 已复制。", "success");
+    } catch (error) {
+      showNotice("复制失败，请手动选择并复制 SQL。", "error");
+    }
+  });
+  $("#open-group-summary-sql").addEventListener("click", () => {
+    editor.value = latestGroupSummarySql;
+    queryPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+    editor.focus();
+  });
   $("#prev-page").addEventListener("click", () => {
     if (!activeTable || activePage <= 1) return;
     if (filterMode) fetchFilteredRows(activePage - 1).catch((error) => showNotice(error.message, "error"));
