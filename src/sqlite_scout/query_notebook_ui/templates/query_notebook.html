@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>查询笔记 · SQLite Scout</title>
+  <link rel="stylesheet" href="{{ url_for('query_notebook.static', filename='query_notebook.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">SQLite Scout</a>
+    <a class="back-link" href="/">返回数据库浏览</a>
+  </header>
+  <main class="layout">
+    <aside class="saved-panel">
+      <div class="section-heading">
+        <h1>查询笔记</h1>
+        <button id="new-query" type="button">新建查询</button>
+      </div>
+      <p class="muted">保存常用只读 SQL，填写参数即可重复运行。</p>
+      <ul id="query-list" class="query-list" aria-label="已保存的查询"></ul>
+      <p id="list-empty" class="empty hidden">还没有保存的查询。</p>
+    </aside>
+
+    <section class="main-panel">
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+      <section class="editor-card" aria-labelledby="editor-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">本机保存 · 源数据库只读</p>
+            <h2 id="editor-title">新建查询</h2>
+          </div>
+          <div id="saved-actions" class="actions hidden">
+            <button id="copy-query" type="button">复制查询</button>
+            <button id="delete-query" class="danger" type="button">删除</button>
+          </div>
+        </div>
+        <form id="query-form">
+          <label for="query-name">查询名称</label>
+          <input id="query-name" type="text" maxlength="120" required placeholder="例如：客户订单">
+          <label for="query-sql">只读 SQL</label>
+          <textarea id="query-sql" spellcheck="false" required placeholder="SELECT order_id, order_date, total&#10;FROM orders&#10;WHERE customer_id = :customer_id&#10;ORDER BY order_date;"></textarea>
+          <label for="parameter-descriptions">参数中文说明</label>
+          <textarea id="parameter-descriptions" class="description-editor" spellcheck="false" placeholder='{"customer_id": "客户编号"}'></textarea>
+          <p class="hint">使用 JSON 填写参数名和中文说明。参数名对应 SQL 中的 :name、@name 或 $name，不需要填写前缀。</p>
+          <div class="form-actions">
+            <button id="save-query" class="primary" type="submit">保存查询</button>
+            <button id="cancel-edit" type="button">清空</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="run-card" class="run-card hidden" aria-labelledby="run-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">填写参数</p>
+            <h2 id="run-title">运行查询</h2>
+          </div>
+          <div class="actions">
+            <button id="copy-sql" type="button">复制 SQL</button>
+            <button id="run-query" class="primary" type="button">运行查询</button>
+            <button id="download-csv" type="button">下载 CSV</button>
+          </div>
+        </div>
+        <div id="parameter-fields" class="parameter-fields"></div>
+        <details class="sql-details">
+          <summary>查看 SQL</summary>
+          <pre id="saved-sql"></pre>
+        </details>
+        <div class="result-heading">
+          <h3>查询结果</h3>
+          <div id="pager" class="pager hidden">
+            <button id="previous-page" type="button" aria-label="上一页">上一页</button>
+            <span id="page-label"></span>
+            <button id="next-page" type="button" aria-label="下一页">下一页</button>
+          </div>
+        </div>
+        <div id="query-result" class="query-result"><p class="empty">保存或选择一条查询后即可运行。</p></div>
+      </section>
+    </section>
+  </main>
+  <script src="{{ url_for('query_notebook.static', filename='query_notebook.js') }}" defer></script>
+</body>
+</html>

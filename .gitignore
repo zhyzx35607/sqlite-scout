@@ -4,5 +4,6 @@ __pycache__/
 build/
 dist/
 examples/*.sqlite
+examples/query_notebook/orders.sqlite
 examples/related_rows/*.db
 .tmp/

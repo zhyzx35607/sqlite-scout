@@ -10,8 +10,10 @@ import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 from urllib.parse import quote
+
+from .query_notebook import validate_parameters
 
 
 class DatabaseError(RuntimeError):
@@ -106,8 +108,13 @@ class SQLiteReader:
             raise DatabaseError(f"读取数据失败：{exc}") from exc
         return QueryResult([str(col[0]) for col in (cur.description or [])], rows)
 
-    def run_query(self, sql: str, max_rows: int = 1000) -> QueryResult:
-        """执行只读 SQL，最多读取 max_rows 行。"""
+    def run_query(
+        self,
+        sql: str,
+        max_rows: int = 1000,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> QueryResult:
+        """执行只读 SQL，最多读取 max_rows 行，可选绑定命名参数。"""
         statement = sql.strip()
         if not statement:
             raise DatabaseError("请输入 SQL 查询")
@@ -116,7 +123,7 @@ class SQLiteReader:
         if max_rows < 1:
             raise DatabaseError("结果行数限制必须大于 0")
         try:
-            cur = self.connection.execute(statement)
+            cur = execute_read_only_query(self.connection, statement, parameters)
             rows = [list(row) for row in cur.fetchmany(max_rows + 1)]
         except sqlite3.Error as exc:
             raise DatabaseError(f"SQL 执行失败：{exc}") from exc
@@ -133,6 +140,45 @@ class SQLiteReader:
             raise DatabaseError("无效的表名")
         # sqlite_master 中的表名可以包含空格和中文，但不能包含 NUL。
         return '"' + value.replace('"', '""') + '"'
+
+
+def execute_read_only_query(
+    connection: sqlite3.Connection,
+    sql: str,
+    parameters: Mapping[str, Any] | None = None,
+) -> sqlite3.Cursor:
+    """校验只读查询并使用命名参数映射执行，返回 SQLite 游标。"""
+    statement = sql.strip()
+    if not statement:
+        raise ValueError("请输入 SQL 查询")
+    if not _READ_SQL.match(statement):
+        raise ValueError("仅支持只读查询（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
+    bound_parameters = validate_parameters(statement, parameters)
+    return connection.execute(statement, bound_parameters)
+
+
+def export_query_csv(
+    connection: sqlite3.Connection,
+    sql: str,
+    destination: str | Path,
+    parameters: Mapping[str, Any] | None = None,
+) -> int:
+    """分块执行只读查询并导出完整 CSV，返回写入的数据行数。"""
+    cursor = execute_read_only_query(connection, sql, parameters)
+    columns = [str(column[0]) for column in (cursor.description or [])]
+    if not columns:
+        raise ValueError("该语句没有可导出的查询结果。")
+
+    path = Path(destination).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    row_count = 0
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(columns)
+        while rows := cursor.fetchmany(500):
+            writer.writerows(rows)
+            row_count += len(rows)
+    return row_count
 
 
 def result_to_csv(result: QueryResult, destination: str | Path | None = None) -> str | None:

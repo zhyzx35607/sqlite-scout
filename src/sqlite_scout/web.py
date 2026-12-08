@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 from flask import Flask, Response, jsonify, render_template, request
 
-from .db import DatabaseError
+from .db import DatabaseError, execute_read_only_query
 from .group_summary import run_group_summary
 from .related_rows import record_payload as _record_payload
 from .related_rows import record_key_fields as _record_key_fields
@@ -27,6 +27,7 @@ from .row_filter import build_select_query as _build_filter_query
 from .row_filter import query_rows as _query_filter_rows
 from .row_filter_ui import stream_csv as _stream_filter_csv
 from .related_rows import save_manual_relation as _save_manual_relation
+from .query_notebook import QueryNotebookStore
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -233,12 +234,16 @@ def _query_payload(path: str | Path, sql: str) -> dict[str, Any]:
         }
 
 
-def _stream_csv_response(path: str | Path, sql: str) -> Response:
+def _stream_csv_response(
+    path: str | Path,
+    sql: str,
+    parameters: dict[str, Any] | None = None,
+) -> Response:
     statement = _validate_read_only(sql)
     connection = _connect(path)
     connection.set_authorizer(_read_only_authorizer)
     try:
-        cursor = connection.execute(statement)
+        cursor = execute_read_only_query(connection, statement, parameters or {})
         columns = [description[0] for description in (cursor.description or [])]
         if not columns:
             raise ValueError("该语句没有可导出的查询结果。")
@@ -313,8 +318,43 @@ def create_app(db_path: str | Path) -> Flask:
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.config["SQLITE_SCOUT_DB"] = str(database)
     from .snapshot_diff_ui import create_blueprint
+    from .query_notebook_ui import create_blueprint as create_query_notebook_blueprint
 
     app.register_blueprint(create_blueprint(), url_prefix="/snapshot-diff")
+
+    def run_notebook_query(
+        query: dict[str, Any], parameters: dict[str, Any], page: int, page_size: int
+    ) -> dict[str, Any]:
+        statement = _validate_read_only(query["sql"])
+        with _connect(database) as connection:
+            connection.set_authorizer(_read_only_authorizer)
+            cursor = execute_read_only_query(connection, statement, parameters)
+            columns = [description[0] for description in (cursor.description or [])]
+            if not columns:
+                raise ValueError("该语句没有可显示的查询结果。")
+            rows = cursor.fetchmany(_QUERY_PREVIEW_LIMIT + 1)
+        truncated = len(rows) > _QUERY_PREVIEW_LIMIT
+        rows = rows[:_QUERY_PREVIEW_LIMIT]
+        pages = max(1, (len(rows) + page_size - 1) // page_size)
+        page = min(page, pages)
+        start = (page - 1) * page_size
+        page_rows = rows[start : start + page_size]
+        return {
+            "columns": columns,
+            "rows": [[_json_value(value) for value in row] for row in page_rows],
+            "count": len(page_rows),
+            "page": page,
+            "pages": pages,
+            "truncated": truncated,
+        }
+
+    def export_notebook_query(query: dict[str, Any], parameters: dict[str, Any]) -> Response:
+        return _stream_csv_response(database, query["sql"], parameters)
+
+    app.register_blueprint(
+        create_query_notebook_blueprint(QueryNotebookStore(), run_notebook_query, export_notebook_query),
+        url_prefix="/query-notebook",
+    )
 
     @app.get("/")
     def index() -> str:
@@ -471,11 +511,17 @@ def create_app(db_path: str | Path) -> Flask:
     @app.route("/query.csv", methods=["GET", "POST"])
     def query_csv() -> Response:
         sql = request.args.get("sql", "") if request.method == "GET" else (request.form.get("sql", ""))
+        parameters: dict[str, Any] = {}
         if request.is_json:
             body = request.get_json(silent=True) or {}
-            sql = body.get("sql", "") if isinstance(body, dict) else ""
+            if isinstance(body, dict):
+                sql = body.get("sql", "")
+                supplied = body.get("parameters", {})
+                if not isinstance(supplied, dict):
+                    return jsonify({"error": "查询参数格式无效。"}), 400
+                parameters = supplied
         try:
-            return _stream_csv_response(database, str(sql))
+            return _stream_csv_response(database, str(sql), parameters)
         except (ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 

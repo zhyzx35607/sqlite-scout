@@ -35,6 +35,7 @@ sqlite-scout open /path/to/your.sqlite
 - 在记录详情中打开外键指向的记录，也可查看引用当前记录的记录；
 - 在 SQL 编辑器中执行只读查询，结果显示在页面中；
 - 一键下载当前查询结果 CSV；
+- 保存具名 SQL 查询及命名参数说明，再次打开时填写参数即可运行并下载结果；
 - 页面和终端都会明确提示数据库以只读方式打开。
 
 服务只监听本机。终端显示地址和退出方式；关闭终端中的进程即可停止网页。
@@ -183,6 +184,32 @@ sqlite-scout query examples/shop.sqlite \
 ```
 
 普通输出是易读的终端表格；指定 `--csv` 后会写入 UTF-8 CSV 文件，并在终端报告导出路径。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。
+
+## 保存常用参数查询
+
+查询笔记适合重复运行的只读 SQL。命名参数使用 SQLite 的 `:参数名` 写法，网页会为每个参数生成输入项，并将输入值作为绑定参数传给 SQLite。参数值不会拼接进 SQL 文本。
+
+生成并打开客户订单示例数据库：
+
+```bash
+python examples/query_notebook/create_demo.py
+sqlite-scout open examples/query_notebook/orders.sqlite
+```
+
+打开网页导航中的“查询笔记”（`/query-notebook/`），新建“客户日期范围内的订单”，粘贴 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql)，并为 `customer_id`、`start_date`、`end_date` 分别填写客户编号、起始日期和截止日期的中文说明。保存后输入客户编号 `101` 可查看林晓的订单，改为 `102` 则返回周宁的订单。日期使用统一的 `YYYY-MM-DD` 格式。
+
+关闭并重新运行 `sqlite-scout open` 后，查询仍保存在 SQLite Scout 自己的本地数据中。查询笔记不会写入示例数据库或正在查看的数据库。网页结果支持分页、复制 SQL 和下载 CSV。也可从 CLI 列出已保存查询，并按 ID 和参数运行；重复的 `--param` 用于提供多个命名参数：
+
+```bash
+sqlite-scout query-notebook list
+sqlite-scout query-notebook run examples/query_notebook/orders.sqlite QUERY_ID \
+  --param customer_id=102 \
+  --param start_date=2025-03-01 \
+  --param end_date=2025-03-31 \
+  --csv /tmp/zhou-orders.csv
+```
+
+将 `QUERY_ID` 替换为列表中显示的查询 ID。查询笔记保存在本机应用数据目录，可通过 `SQLITE_SCOUT_DATA_DIR` 指定该目录。参数绑定与网页使用同一只读查询实现。
 
 查看所有参数：
 
