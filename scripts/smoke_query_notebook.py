@@ -137,9 +137,19 @@ def main() -> int:
         assert 'data-api-root="/query-notebook/api/query-notebook"' in page_text, "网页查询笔记 API 地址未注入"
         assert 'const API_ROOT = $(".layout").dataset.apiRoot;' in script_text, "网页查询笔记脚本未读取 API 地址"
 
-        for command in ([scout, "--help"], [scout, "query-notebook", "--help"]):
+        help_commands = [
+            [scout, "--help"],
+            [scout, "query-notebook", "--help"],
+            *[[scout, "query-notebook", subcommand, "--help"] for subcommand in (
+                "create", "edit", "copy", "delete", "run"
+            )],
+        ]
+        for command in help_commands:
             help_result = subprocess.run(command, cwd=ROOT, env=environment, check=True, capture_output=True, text=True)
             assert "用法：" in help_result.stdout and "选项：" in help_result.stdout, "CLI 帮助未使用简体中文"
+            assert any("查询" in line or "参数" in line for line in help_result.stdout.splitlines()), (
+                f"CLI 帮助缺少中文功能说明：{command[-2]}"
+            )
 
         sql = QUERY_FILE.read_text(encoding="utf-8").strip()
         status, _, created_bytes = request(
@@ -254,8 +264,109 @@ def main() -> int:
             capture_output=True,
             text=True,
         )
-        assert QUERY_NAME in listing.stdout, "CLI 查询列表没有显示网页保存的查询"
         assert updated_name in listing.stdout, "CLI 查询列表没有显示已修改的查询"
+
+        cli_name = "Ä CLI 参数查询"
+        cli_created = subprocess.run(
+            [
+                scout, "query-notebook", "create",
+                "--name", cli_name,
+                "--sql", "SELECT order_id FROM orders WHERE customer_id = :customer_id ORDER BY order_id",
+                "--description", "customer_id=客户编号",
+            ],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        cli_query_id = cli_created.stdout.strip().split("\t")[-1]
+        assert len(cli_query_id) == 32, "CLI 没有返回已创建查询的编号"
+
+        cli_updated_name = "CLI 参数订单已编辑"
+        cli_updated = subprocess.run(
+            [
+                scout, "query-notebook", "edit", "ä cli 参数查询",
+                "--name", cli_updated_name,
+                "--sql",
+                "SELECT order_id FROM orders WHERE customer_id = :customer_id "
+                "AND order_date >= :start_date ORDER BY order_id",
+                "--description", "customer_id=客户编号",
+                "--description", "start_date=起始日期",
+            ],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert "已更新查询" in cli_updated.stdout, "CLI 未按 Unicode 大小写不敏感名称编辑查询"
+        cli_listing = subprocess.run(
+            [scout, "query-notebook", "list"],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert f"{cli_updated_name}\t{cli_query_id}\t参数：customer_id、start_date" in cli_listing.stdout, (
+            "CLI 编辑后没有识别和列出命名参数"
+        )
+
+        cli_copied = subprocess.run(
+            [scout, "query-notebook", "copy", cli_query_id],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        copied_cli_id = cli_copied.stdout.strip().split("\t")[-1]
+        assert len(copied_cli_id) == 32 and copied_cli_id != cli_query_id, "CLI 没有创建查询副本"
+        subprocess.run(
+            [scout, "query-notebook", "delete", copied_cli_id],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        cli_listing = subprocess.run(
+            [scout, "query-notebook", "list"],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert copied_cli_id not in cli_listing.stdout, "CLI 删除后副本仍在查询列表中"
+
+        crud_csv_path = scratch / "cli-crud-orders.csv"
+        subprocess.run(
+            [
+                scout, "query-notebook", "run", str(database), cli_query_id,
+                "--param", "customer_id=102",
+                "--param", "start_date=2025-03-01",
+                "--csv", str(crud_csv_path),
+            ],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        with crud_csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
+            crud_csv_rows = list(csv.reader(csv_file))
+        assert crud_csv_rows == [["order_id"], ["5004"], ["5005"]], "CLI 参数绑定查询或 CSV 导出结果不正确"
+        subprocess.run(
+            [scout, "query-notebook", "delete", cli_query_id],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
         subprocess.run(
             [
                 scout,

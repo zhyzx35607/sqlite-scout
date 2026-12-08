@@ -15,9 +15,9 @@ sqlite-scout open examples/query_notebook/orders.sqlite
 | `start_date` | 起始日期，格式为 `YYYY-MM-DD` |
 | `end_date` | 截止日期，格式为 `YYYY-MM-DD` |
 
-保存后将日期范围设为 `2025-03-01` 至 `2025-04-30`。客户编号 `101` 返回林晓的 3 笔订单，改为 `102` 返回周宁的 2 笔订单。日期按 SQLite 文本顺序比较，因此示例统一使用 `YYYY-MM-DD` 格式。结果支持分页、复制 SQL 和下载 CSV。
+保存后将日期范围设为 `2025-03-01` 至 `2025-04-30`。客户编号 `101` 返回林晓的 3 笔订单（5001、5002、5003），改为 `102` 返回周宁的 2 笔订单（5004、5005）。日期按 SQLite 文本顺序比较，因此示例统一使用 `YYYY-MM-DD` 格式。结果支持分页、复制 SQL 和下载完整 CSV。
 
-关闭网页服务，再次运行 `sqlite-scout open examples/query_notebook/orders.sqlite`，已保存的查询仍会出现在查询笔记列表中。查询定义保存在 SQLite Scout 的本地数据目录，不会写入 `orders.sqlite`。CLI 也能列出并运行同一条查询。先从列表中复制查询 ID，再用另一个客户编号运行并导出 CSV：
+按 `Ctrl+C` 关闭网页服务，再次运行 `sqlite-scout open examples/query_notebook/orders.sqlite`，已保存的查询仍会出现在查询笔记列表中。查询定义保存在 SQLite Scout 的本地数据目录，不会写入 `orders.sqlite`。CLI 也能列出并运行同一条查询。先从列表中复制查询 ID，再用另一个客户编号运行并导出 CSV：
 
 ```bash
 sqlite-scout query-notebook list

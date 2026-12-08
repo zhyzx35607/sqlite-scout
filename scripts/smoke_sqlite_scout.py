@@ -702,6 +702,7 @@ def main() -> int:
     # 临时目录留在仓库工作区内，虚拟环境使用 TMPDIR/venv。
     temporary_root = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     scratch = Path(tempfile.mkdtemp(prefix=".sqlite-scout-smoke-", dir=ROOT))
+    temp_root = Path(os.environ.get("TMPDIR", tempfile.gettempdir()))
     environment = os.environ.copy()
     environment["TMPDIR"] = str(scratch)
     environment["PIP_CACHE_DIR"] = str(scratch / "pip-cache")

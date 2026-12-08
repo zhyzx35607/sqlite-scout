@@ -140,6 +140,17 @@ class QueryNotebookStore:
             ).fetchone()
         return self._record(row) if row else None
 
+    def find(self, reference: str) -> dict[str, Any] | None:
+        """按编号或 Unicode 大小写不敏感的名称查找查询。"""
+        query = self.get(reference)
+        if query is not None:
+            return query
+        folded_reference = reference.casefold()
+        return next(
+            (item for item in self.list() if item["name"].casefold() == folded_reference),
+            None,
+        )
+
     def create(
         self,
         name: str,
