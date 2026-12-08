@@ -16,6 +16,9 @@ body { margin: 0; color: var(--ink); background: #edf2f6; font-size: 14px; }
 button, input, textarea { font: inherit; }
 button { color: inherit; }
 .topbar { height: 68px; display: flex; align-items: center; justify-content: space-between; padding: 0 30px; background: #fff; border-bottom: 1px solid var(--line); }
+.topbar-actions { display: flex; align-items: center; gap: 14px; }
+.snapshot-link { color: var(--blue); font-size: 12px; font-weight: 650; text-decoration: none; }
+.snapshot-link:hover { text-decoration: underline; }
 .brand { font-size: 18px; font-weight: 750; letter-spacing: -.03em; }
 .subtitle { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .readonly-badge { padding: 8px 12px; border: 1px solid #cce8d8; border-radius: 999px; color: #226545; background: #f2fbf6; font-size: 12px; font-weight: 650; }

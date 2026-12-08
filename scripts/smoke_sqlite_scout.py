@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Optional
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 
@@ -168,13 +168,14 @@ def verify_related_rows(scout: Path, scratch: Path, environment: dict[str, str])
                 server.wait(timeout=5)
 
 
-def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: dict[str, str]) -> None:
+def verify_snapshot_diff(scout: Path, scratch: Path, environment: dict[str, str]) -> None:
     before = ROOT / "examples/snapshot_diff/before.db"
     after = ROOT / "examples/snapshot_diff/after.db"
     original_hashes = [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)]
+    csv_path = scratch / "orders-diff.csv"
     report = scratch / "snapshot-diff.html"
     result = subprocess.run(
-        [str(python), "-m", "sqlite_scout.snapshot_diff", str(before), str(after), "--html", str(report)],
+        [str(scout), "diff", str(before), str(after), "--table", "orders", "--csv", str(csv_path), "--html", str(report)],
         cwd=ROOT,
         env=environment,
         check=True,
@@ -182,20 +183,27 @@ def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: 
         text=True,
         encoding="utf-8",
     )
-    for expected in ("新增表", "audit_log", "删除表", "legacy_notes", "字段变化", "+ 字段 city", "- 字段 email"):
-        assert expected in result.stdout, f"快照终端摘要缺少：{expected}"
+    assert "新增 2，删除 1，修改 2" in result.stdout, "订单差异数量不正确"
+    assert "orders" in result.stdout, "CLI 没有比较订单表"
     html_report = report.read_text(encoding="utf-8")
-    assert "<details" in html_report and "金卡" in html_report and "林晓" in html_report, "HTML 未包含可展开的记录变化"
-    assert "字段不存在" in html_report, "已删除字段在新增记录中应显示为字段不存在"
-    assert "没有可用主键或关联键" in html_report and "库存商品 A" not in html_report, "无键表被错误地推测为记录变化"
-    assert "--key sync_items=字段[,字段...]" in html_report, "无键表没有提示如何指定关联键"
+    assert (
+        "<details" in html_report and "已付款" in html_report and "待付款" in html_report
+        and "新增字段" in html_report and "删除字段" in html_report
+    ), "HTML 未包含逐行前后值或独立字段结构变化"
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
+        rows = list(csv.DictReader(csv_file))
+    assert rows and {"表", "变化类型", "匹配键", "字段", "变化前", "变化后"} <= set(rows[0]), "差异 CSV 列不完整"
+    assert len({row["匹配键"] for row in rows if row["变化类型"] == "新增"}) == 2, "CSV 新增记录数量不正确"
+    assert len({row["匹配键"] for row in rows if row["变化类型"] == "删除"}) == 1, "CSV 删除记录数量不正确"
+    assert len({row["匹配键"] for row in rows if row["变化类型"] == "修改"}) == 2, "CSV 修改记录数量不正确"
+    assert sum(row["变化类型"] == "修改" for row in rows) == 3, "CSV 修改字段行数不正确"
+    assert any(row["字段"] == "status" and row["变化前"] == "待付款" and row["变化后"] == "已付款" for row in rows), "CSV 缺少订单状态前后值"
+    assert any(row["字段"] == "total_cents" and row["变化前"] == "8800" and row["变化后"] == "9200" for row in rows), "CSV 缺少订单金额前后值"
+    assert any(row["变化类型"] == "新增字段" and row["字段"] == "channel" for row in rows), "CSV 没有单独列出新增字段"
+    assert any(row["变化类型"] == "删除字段" and row["字段"] == "legacy_note" for row in rows), "CSV 没有单独列出删除字段"
 
-    keyed_report = scratch / "snapshot-diff-keyed.html"
     keyed = subprocess.run(
-        [
-            str(python), "-m", "sqlite_scout.snapshot_diff", str(before), str(after),
-            "--table", "sync_items", "--key", "sync_items=source_ref", "--html", str(keyed_report),
-        ],
+        [str(scout), "diff", str(before), str(after), "--table", "orders", "--key", "orders=customer"],
         cwd=ROOT,
         env=environment,
         check=True,
@@ -203,28 +211,78 @@ def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: 
         text=True,
         encoding="utf-8",
     )
-    keyed_html = keyed_report.read_text(encoding="utf-8")
-    assert (
-        "erp-A" in keyed.stdout and "erp-B" in keyed.stdout and "erp-C" in keyed.stdout
-    ), "指定关联键没有识别增删改记录"
-    assert (
-        "erp-A" in keyed_html and "<td><pre>1</pre></td><td><pre>5</pre></td>" in keyed_html
-    ), "指定关联键报告没有展示前后值"
-    assert "order_lines" not in keyed_html, "表筛选仍展示了其他表"
-
-    cli_report = scratch / "snapshot-diff-cli.html"
-    cli_result = subprocess.run(
-        [str(scout), "diff", str(before), str(after), "--table", "order_lines", "--html", str(cli_report)],
-        cwd=ROOT,
-        env=environment,
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    assert "order_id, line_no" in cli_report.read_text(encoding="utf-8"), "CLI 子命令没有比较复合主键表"
-    assert "order_lines" in cli_result.stdout
+    assert "关联键：指定键（customer）" in keyed.stdout, "CLI 没有应用用户指定的唯一匹配字段"
     assert [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)] == original_hashes, "快照对比修改了源数据库"
+
+
+def post_multipart(url: str, fields: dict[str, str], files: dict[str, Path]):
+    boundary = "----sqlite-scout-smoke-boundary"
+    chunks = []
+    for name, value in fields.items():
+        chunks.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode()
+        )
+    for name, path in files.items():
+        chunks.extend(
+            [
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{path.name}\"\r\n".encode(),
+                b"Content-Type: application/octet-stream\r\n\r\n",
+                path.read_bytes(),
+                b"\r\n",
+            ]
+        )
+    chunks.append(f"--{boundary}--\r\n".encode())
+    request = Request(
+        url,
+        data=b"".join(chunks),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read())
+    except HTTPError as response:
+        return response.code, json.loads(response.read())
+
+
+def verify_snapshot_diff_web(base_url: str, scratch: Path) -> None:
+    before = ROOT / "examples/snapshot_diff/before.db"
+    after = ROOT / "examples/snapshot_diff/after.db"
+    original_hashes = [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)]
+    status, _, page = request(base_url + "/snapshot-diff/")
+    assert status == 200 and "逐行查看两份数据库的变化" in page.decode("utf-8"), "已安装网页没有提供快照对比入口"
+
+    files = {"before": before, "after": after}
+    status, inspected = post_multipart(base_url + "/snapshot-diff/api/inspect", {}, files)
+    table = next(item for item in inspected["tables"] if item["name"] == "orders")
+    assert status == 200 and table["before_count"] == 4 and table["after_count"] == 5, "网页没有读取两份订单快照"
+    status, result = post_multipart(
+        base_url + "/snapshot-diff/api/compare",
+        {"table": "orders", "mode": "primary", "keys": ""},
+        files,
+    )
+    assert status == 200 and result["counts"] == {"新增": 2, "删除": 1, "修改": 2}, "网页差异摘要不正确"
+    assert {item["status"] for item in result["column_changes"]} == {"新增字段", "删除字段"}, "网页没有单独展示结构字段变化"
+    changed = next(record for record in result["records"] if record["status"] == "修改")
+    assert any(
+        item["column"] == "status" and item["before"] == "待付款" and item["after"] == "已付款"
+        for item in changed["changes"]
+    ), "网页差异没有提供字段前后值"
+
+    duplicate = scratch / "duplicate-before.db"
+    shutil.copyfile(before, duplicate)
+    with sqlite3.connect(duplicate) as connection:
+        connection.execute(
+            "INSERT INTO orders (order_id, customer, status, total_cents) VALUES (?, ?, ?, ?)",
+            (1007, "林晓", "待发货", 1000),
+        )
+    status, payload = post_multipart(
+        base_url + "/snapshot-diff/api/compare",
+        {"table": "orders", "mode": "custom", "keys": "customer"},
+        {"before": duplicate, "after": after},
+    )
+    assert status == 400 and "林晓" in payload["error"] and "重复值" in payload["error"], "网页未指出不唯一字段的具体重复值"
+    assert [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)] == original_hashes, "网页差异比较修改了源数据库"
 
 
 def main() -> int:
@@ -290,9 +348,10 @@ def main() -> int:
         assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "查询操作修改了源数据库"
 
         verify_related_rows(scout, scratch, environment)
-        verify_snapshot_diff(python, scout, scratch, environment)
+        verify_snapshot_diff(scout, scratch, environment)
+        verify_snapshot_diff_web(base_url, scratch)
 
-        print("通过：干净虚拟环境安装、网页查询与导出、关联浏览、SQLite 快照对比、离线报告及源库只读检查。")
+        print("通过：干净虚拟环境安装、网页查询与快照对比、关联浏览、CSV/HTML 导出及源库只读检查。")
         return 0
     finally:
         if server is not None and server.poll() is None:

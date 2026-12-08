@@ -49,30 +49,36 @@ python examples/related_rows/create_demo.py && sqlite-scout open examples/relate
 
 在网页中打开客户记录，再进入关联订单和订单明细；也可以从订单或明细记录查看反向引用。
 
-## 对比两个 SQLite 备份
+## 比较两个 SQLite 快照
 
-快照对比会以只读方式打开两个数据库，列出新增、删除的表和字段变化，并按主键比较记录，显示新增、删除和逐列修改。无主键的表不会尝试猜测记录对应关系；可以通过 `--key` 为指定表提供关联键。报告是可离线打开的 HTML 文件，修改记录的前后值可展开查看。
+`diff` 以只读方式打开变化前后的数据库，选择同名表后默认按主键匹配记录，显示新增、删除和修改；没有主键时可指定一个或多个唯一字段。匹配字段在任一数据库中有重复值时，命令会报告具体重复值并停止比较，避免把不同记录误配。字段新增或删除会作为结构变化单独列出。可导出包含字段前后值的 CSV，也可生成可离线打开的 HTML 报告。
 
-仓库附带一组可直接运行的小型示例数据库，也可以随时重新生成：
+仓库提供两份原创订单数据库。重新生成后，示例中的 `orders` 表有两条新增、一条删除和两条修改记录；变化前后的字段增减会单独列出，不计入逐行修改：
 
 ```bash
 python examples/snapshot_diff/create_demo.py
-python -m sqlite_scout.snapshot_diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --html diff.html
+sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --csv /tmp/orders-diff.csv
 ```
 
-如果已安装命令行工具，也可以运行：
+CSV 使用 UTF-8 编码，每个发生变化的字段各占一行，包含变化类型、匹配键、字段名及前后值。也可以输出离线 HTML：
 
 ```bash
-sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --html diff.html
+sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --html /tmp/orders-diff.html
 ```
 
-只看指定表，或为无主键的表指定关联键：
+如需显式指定匹配字段（包括没有主键的表），使用 `表名=字段`；复合键用逗号分隔：
 
 ```bash
-python -m sqlite_scout.snapshot_diff before.db after.db --table events --key events=event_id --html diff.html
+sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --key orders=order_id --csv /tmp/orders-diff.csv
 ```
 
-终端会显示变化摘要和报告位置；`diff.html` 不需要网络服务或浏览器扩展，直接用浏览器打开即可。整个过程不会修改输入数据库。
+也可以打开本地网页，在导航中选择“快照对比”，访问 `http://127.0.0.1:8765/snapshot-diff/`，选择两份数据库、表和匹配字段后查看可筛选、分页的记录差异并下载 CSV：
+
+```bash
+sqlite-scout open examples/snapshot_diff/before.db
+```
+
+网页和命令行比较都只读输入数据库，不会生成迁移或写回数据。
 
 ## 命令行查询与导出
 
@@ -105,6 +111,8 @@ python scripts/smoke_sqlite_scout.py
 ```
 
 项目的 GitHub Actions 也会执行安装、编译检查和该冒烟流程。
+
+真实浏览器展开修改记录、切换差异筛选并下载 CSV 的验收记录见 [快照差异浏览器验收记录](docs/snapshot-diff-browser-acceptance.md)。
 
 ## 开发约定
 

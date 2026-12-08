@@ -239,6 +239,9 @@ def create_app(db_path: str | Path) -> Flask:
 
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.config["SQLITE_SCOUT_DB"] = str(database)
+    from .snapshot_diff_ui import create_blueprint
+
+    app.register_blueprint(create_blueprint(), url_prefix="/snapshot-diff")
 
     @app.get("/")
     def index() -> str:

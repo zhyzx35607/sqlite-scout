@@ -41,7 +41,7 @@ class ChineseArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = ChineseArgumentParser(
         prog="sqlite-scout",
-        description="本地只读 SQLite 浏览、查询与 CSV 导出工具",
+        description="本地只读 SQLite 浏览、查询、快照对比与 CSV 导出工具",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -63,16 +63,17 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
     query.add_argument("--max-rows", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
 
-    diff = subparsers.add_parser("diff", help="对比两个 SQLite 数据库")
+    diff = subparsers.add_parser("diff", help="只读比较两个 SQLite 数据库并导出差异")
     diff.add_argument("before", metavar="变化前数据库", help="变化前的数据库文件")
     diff.add_argument("after", metavar="变化后数据库", help="变化后的数据库文件")
+    diff.add_argument("--csv", metavar="文件", help="导出逐字段前后值 CSV（UTF-8）")
     diff.add_argument("--html", metavar="文件", help="导出离线 HTML 报告")
     diff.add_argument("--table", metavar="表", action="append", help="只比较指定表；可重复使用")
     diff.add_argument(
         "--key",
         action="append",
         metavar="表=字段[,字段...]",
-        help="为没有主键的表指定关联键；可重复使用",
+        help="为表指定唯一关联字段（可为复合键）；可重复使用",
     )
     return parser
 
@@ -84,10 +85,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "query":
             return _query(args)
         if args.command == "diff":
-            from .snapshot_diff import compare_databases, format_summary, write_html
+            from .snapshot_diff import compare_databases, format_summary, write_csv, write_html
 
             result = compare_databases(args.before, args.after, tables=args.table, key_specs=args.key)
             print(format_summary(result))
+            if args.csv:
+                path = write_csv(result, args.csv)
+                print(f"\n已导出差异 CSV：{path}")
             if args.html:
                 path = write_html(result, args.html)
                 print(f"\n已导出离线 HTML 报告：{path}")

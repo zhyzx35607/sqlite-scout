@@ -1,6 +1,7 @@
 """比较两个 SQLite 快照，并生成可离线查看的 HTML 报告。"""
 from __future__ import annotations
 
+import csv
 import html
 import json
 import sqlite3
@@ -11,6 +12,29 @@ from typing import Any, Sequence
 
 class SnapshotDiffError(RuntimeError):
     """可直接展示给用户的快照对比错误。"""
+
+
+def describe_database(database: str | Path) -> dict[str, Any]:
+    """返回可供选择表和匹配字段使用的数据库元信息。"""
+    path = Path(database).expanduser().resolve()
+    connection = _open_database(path)
+    try:
+        tables = []
+        for name in _table_names(connection):
+            columns = _table_columns(connection, name)
+            tables.append(
+                {
+                    "name": name,
+                    "columns": columns,
+                    "primary_key": _primary_key(columns),
+                    "count": _row_count(connection, name),
+                }
+            )
+        return {"path": str(path), "tables": tables}
+    except sqlite3.Error as exc:
+        raise SnapshotDiffError(f"读取数据库失败：{exc}") from exc
+    finally:
+        connection.close()
 
 
 def compare_databases(
@@ -67,6 +91,7 @@ def compare_databases(
             )
             record_changes: list[dict[str, Any]] = []
             data_note = ""
+            duplicate_values: list[dict[str, str]] = []
             if not key_columns:
                 data_note = key_problem or (
                     "没有可用主键或关联键；本表只展示结构和行数。"
@@ -75,14 +100,14 @@ def compare_databases(
             else:
                 old_rows = _read_rows(before_db, name) if old_exists else []
                 new_rows = _read_rows(after_db, name) if new_exists else []
-                old_index, problem = _index_rows(old_rows, key_columns, name)
+                old_index, problem, duplicate_values = _index_rows(old_rows, key_columns, name)
                 if problem:
-                    data_note = problem
+                    data_note = f"变化前{problem}"
                     key_columns = []
                 else:
-                    new_index, problem = _index_rows(new_rows, key_columns, name)
+                    new_index, problem, duplicate_values = _index_rows(new_rows, key_columns, name)
                     if problem:
-                        data_note = problem
+                        data_note = f"变化后{problem}"
                         key_columns = []
                     else:
                         record_changes = _compare_rows(
@@ -106,6 +131,8 @@ def compare_databases(
                     "after_count": new_count,
                     "key_columns": key_columns,
                     "key_source": key_source,
+                    "key_problem": data_note,
+                    "duplicate_values": duplicate_values,
                     "data_note": data_note,
                     "records": record_changes,
                 }
@@ -191,6 +218,44 @@ details{{border-top:1px solid #e4e9ee;padding:.55rem 0}}summary{{cursor:pointer}
 {''.join(sections) if sections else '<p>没有可比较的表。</p>'}
 <p class="muted">报告在本地生成，不连接网络；原数据库以只读模式打开。</p></body></html>"""
     path.write_text(document, encoding="utf-8")
+    return path
+
+
+def write_csv(result: dict[str, Any], destination: str | Path) -> Path:
+    """导出逐字段差异；表结构变化使用独立行标识。"""
+    path = Path(destination).expanduser().resolve()
+    input_paths = {Path(result["before"]).resolve(), Path(result["after"]).resolve()}
+    if path in input_paths:
+        raise SnapshotDiffError("CSV 路径不能覆盖变化前或变化后的数据库文件。")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["表", "变化类型", "匹配键", "字段", "变化前", "变化后"])
+        for table in result["tables"]:
+            for change in table["column_changes"]:
+                writer.writerow(
+                    [
+                        table["name"],
+                        change["status"],
+                        "",
+                        change["name"],
+                        _column_text(change["before"]) if change["before"] else "",
+                        _column_text(change["after"]) if change["after"] else "",
+                    ]
+                )
+            for record in table["records"]:
+                key = json.dumps(record["key"], ensure_ascii=False, sort_keys=True, default=_json_value)
+                for change in record["changes"]:
+                    writer.writerow(
+                        [
+                            table["name"],
+                            record["status"],
+                            key,
+                            change["column"],
+                            _csv_value(change["before"], change["before_missing"], change["before_row_missing"]),
+                            _csv_value(change["after"], change["after_missing"], change["after_row_missing"]),
+                        ]
+                    )
     return path
 
 
@@ -298,16 +363,34 @@ def _choose_key(
 
 def _index_rows(
     rows: list[dict[str, Any]], key_columns: list[str], table: str
-) -> tuple[dict[tuple[Any, ...], dict[str, Any]], str]:
+) -> tuple[dict[tuple[Any, ...], dict[str, Any]], str, list[dict[str, str]]]:
     indexed: dict[tuple[Any, ...], dict[str, Any]] = {}
+    duplicates: set[tuple[Any, ...]] = set()
+    null_keys: set[tuple[Any, ...]] = set()
     for row in rows:
         values = tuple(row[column] for column in key_columns)
         if any(value is None for value in values):
-            return {}, f"表 {table} 的关联键含 NULL，无法唯一对应记录。"
+            null_keys.add(values)
         if values in indexed:
-            return {}, f"表 {table} 的关联键有重复值，无法唯一对应记录。"
-        indexed[values] = row
-    return indexed, ""
+            duplicates.add(values)
+        else:
+            indexed[values] = row
+    duplicate_values = [
+        {column: _plain_value(value) for column, value in zip(key_columns, key)}
+        for key in sorted(duplicates, key=_key_sort)
+    ]
+    problems = []
+    if null_keys:
+        samples = "、".join(_key_text(dict(zip(key_columns, key))) for key in sorted(null_keys, key=_key_sort)[:20])
+        suffix = f"；另有 {len(null_keys) - 20} 个" if len(null_keys) > 20 else ""
+        problems.append(f"关联键含 NULL（{samples}{suffix}），无法唯一对应记录")
+    if duplicates:
+        samples = "、".join(_key_text(dict(zip(key_columns, key))) for key in sorted(duplicates, key=_key_sort)[:20])
+        suffix = f"；另有 {len(duplicates) - 20} 个" if len(duplicates) > 20 else ""
+        problems.append(f"关联键有重复值：{samples}{suffix}，请更换匹配字段")
+    if problems:
+        return {}, f"表 {table} 的" + "；".join(problems) + "。", duplicate_values[:20]
+    return indexed, "", []
 
 
 def _column_changes(
@@ -355,9 +438,24 @@ def _compare_rows(
     after_columns: list[dict[str, Any]],
     key_columns: list[str],
 ) -> list[dict[str, Any]]:
-    names = list(dict.fromkeys(
-        [column["name"] for column in after_columns] + [column["name"] for column in before_columns]
-    ))
+    # 字段新增或删除单独列在 schema 变化中，不要把它们误算成每条记录的值修改。
+    common_columns = {column["name"] for column in before_columns} & {
+        column["name"] for column in after_columns
+    }
+    names = [
+        name
+        for name in dict.fromkeys(
+            [column["name"] for column in after_columns]
+            + [column["name"] for column in before_columns]
+        )
+        if name in common_columns
+    ]
+    row_names = list(
+        dict.fromkeys(
+            [column["name"] for column in after_columns]
+            + [column["name"] for column in before_columns]
+        )
+    )
     result = []
     for key in sorted(set(before) | set(after), key=_key_sort):
         old_row = before.get(key)
@@ -374,7 +472,7 @@ def _compare_rows(
                     "before_row_missing": True,
                     "after_row_missing": False,
                 }
-                for name in names
+                for name in row_names
             ]
         elif new_row is None:
             status = "删除"
@@ -388,7 +486,7 @@ def _compare_rows(
                     "before_row_missing": False,
                     "after_row_missing": True,
                 }
-                for name in names
+                for name in row_names
             ]
         else:
             changes = []
@@ -468,6 +566,28 @@ def _value_text(value: Any, missing: bool = False, row_missing: bool = False) ->
         return "X'" + value.hex() + "'"
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def _csv_value(value: Any, missing: bool, row_missing: bool) -> str:
+    if row_missing:
+        return "（记录不存在）"
+    if missing:
+        return "（字段不存在）"
+    return _plain_value(value)
+
+
+def _plain_value(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bytes):
+        return "X'" + value.hex() + "'"
+    return str(value)
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, bytes):
+        return "X'" + value.hex() + "'"
     return str(value)
 
 
