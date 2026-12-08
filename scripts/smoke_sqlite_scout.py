@@ -699,12 +699,13 @@ def verify_snapshot_diff_web(base_url: str, scratch: Path) -> None:
 
 
 def main() -> int:
-    # 临时目录留在仓库工作区内，虚拟环境位于 TMPDIR/venv，并在退出时清理。
+    # 临时目录留在仓库工作区内，虚拟环境使用 TMPDIR/venv。
+    temporary_root = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     scratch = Path(tempfile.mkdtemp(prefix=".sqlite-scout-smoke-", dir=ROOT))
     environment = os.environ.copy()
     environment["TMPDIR"] = str(scratch)
     environment["PIP_CACHE_DIR"] = str(scratch / "pip-cache")
-    venv = scratch / "venv"
+    venv = temporary_root / "venv"
     python = venv / "bin" / "python"
     scout = venv / "bin" / "sqlite-scout"
     database = scratch / "shop.sqlite"
@@ -714,7 +715,7 @@ def main() -> int:
     log_file = None
 
     try:
-        subprocess.run([sys.executable, "-m", "venv", str(venv)], cwd=ROOT, env=environment, check=True)
+        subprocess.run([sys.executable, "-m", "venv", "--clear", str(venv)], cwd=ROOT, env=environment, check=True)
         subprocess.run([str(python), "-m", "pip", "install", "."], cwd=ROOT, env=environment, check=True)
         verify_cli_help(scout, environment)
 

@@ -28,6 +28,9 @@ def parameter_names(sql: str) -> list[str]:
         following = sql[index + 1] if index + 1 < len(sql) else ""
         if char == "-" and following == "-":
             newline = sql.find("\n", index + 2)
+            carriage_return = sql.find("\r", index + 2)
+            if newline < 0 or (0 <= carriage_return < newline):
+                newline = carriage_return
             index = len(sql) if newline < 0 else newline + 1
             continue
         if char == "/" and following == "*":

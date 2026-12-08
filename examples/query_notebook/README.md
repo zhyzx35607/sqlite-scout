@@ -29,3 +29,9 @@ sqlite-scout query-notebook run examples/query_notebook/orders.sqlite QUERY_ID \
 ```
 
 `QUERY_ID` 是 `list` 输出中的查询编号。CLI 与网页复用同一只读参数绑定执行逻辑；`--csv` 会导出完整结果，不受终端显示行数限制。
+
+已安装当前项目后，可运行真实网页与 CLI 冒烟检查。脚本会在临时目录生成数据库和查询笔记，启动并重启网页服务，使用客户 `101`、`102` 检查参数结果，并比较网页与 CLI 导出的 CSV，同时确认示例数据库没有改变：
+
+```bash
+python scripts/smoke_query_notebook.py
+```

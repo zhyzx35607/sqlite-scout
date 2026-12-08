@@ -242,6 +242,7 @@ sqlite-scout query-notebook run examples/query_notebook/orders.sqlite QUERY_ID \
 sqlite-scout --help
 sqlite-scout open --help
 sqlite-scout query --help
+sqlite-scout query-notebook --help
 sqlite-scout profile --help
 sqlite-scout diff --help
 ```
@@ -254,7 +255,13 @@ sqlite-scout diff --help
 python scripts/smoke_sqlite_scout.py
 ```
 
-项目的 GitHub Actions 也会执行安装、编译检查和该冒烟流程。
+查询笔记的真实网页与 CLI 验收会创建客户订单查询、重启网页服务、切换客户编号，并核对网页 CSV、CLI CSV 与源数据库：
+
+```bash
+python scripts/smoke_query_notebook.py
+```
+
+运行查询笔记冒烟前，请先按上文安装项目。项目的 GitHub Actions 会安装项目、执行编译检查，并运行上述查询笔记冒烟。
 
 真实浏览器展开修改记录、切换差异筛选并下载 CSV 的验收记录见 [快照差异浏览器验收记录](docs/snapshot-diff-browser-acceptance.md)。
 

@@ -1,0 +1,150 @@
+"""具名查询的持久化、参数绑定与只读网页入口测试。"""
+
+import csv
+import io
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from sqlite_scout.query_notebook import QueryNotebookStore, parameter_names, validate_parameters
+from sqlite_scout.web import create_app
+
+
+ORDER_QUERY = """SELECT order_id, customer_id, order_date, total
+FROM orders
+WHERE customer_id = :customer_id
+  AND order_date >= :start_date
+  AND order_date <= :end_date
+ORDER BY order_id"""
+
+
+class QueryNotebookTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary_directory.name)
+        self.database_path = self.root / "orders.sqlite3"
+        self.notebook_path = self.root / "data" / "query-notebook.sqlite3"
+        with sqlite3.connect(self.database_path) as connection:
+            connection.execute(
+                "CREATE TABLE orders "
+                "(order_id INTEGER PRIMARY KEY, customer_id INTEGER, order_date TEXT, total REAL)"
+            )
+            connection.executemany(
+                "INSERT INTO orders VALUES (?, ?, ?, ?)",
+                [
+                    (101, 7, "2025-01-03", 12.5),
+                    (102, 7, "2025-02-04", 28.0),
+                    (201, 9, "2025-02-10", 45.0),
+                ],
+            )
+
+    def tearDown(self) -> None:
+        self.temporary_directory.cleanup()
+
+    def test_parameter_names_ignore_literals_and_comments(self) -> None:
+        sql = "SELECT ':literal', \"quoted:identifier\", :customer_id, :start_date, :customer_id " \
+            "-- :comment\n/* @hidden */ WHERE value = $end_date"
+
+        self.assertEqual(parameter_names(sql), ["customer_id", "start_date", "end_date"])
+        self.assertEqual(
+            validate_parameters("SELECT :customer_id", {"customer_id": 9}),
+            {"customer_id": 9},
+        )
+        with self.assertRaisesRegex(ValueError, "命名参数"):
+            parameter_names("SELECT ?")
+        with self.assertRaisesRegex(ValueError, "请填写查询参数"):
+            validate_parameters("SELECT :customer_id", {})
+
+    def test_definitions_can_be_copied_edited_and_reopened(self) -> None:
+        store = QueryNotebookStore(self.notebook_path)
+        original = store.create(
+            "客户订单",
+            ORDER_QUERY,
+            {"customer_id": "客户编号", "start_date": "开始日期", "end_date": "结束日期"},
+        )
+
+        reopened = QueryNotebookStore(self.notebook_path)
+        self.assertEqual(reopened.get(original["id"])["parameter_descriptions"]["customer_id"], "客户编号")
+        copied = reopened.copy(original["id"])
+        self.assertEqual(copied["name"], "客户订单 副本")
+        updated = reopened.update(
+            copied["id"],
+            "重点客户订单",
+            ORDER_QUERY,
+            {"customer_id": "重点客户编号"},
+        )
+        self.assertEqual(updated["parameter_descriptions"]["customer_id"], "重点客户编号")
+        self.assertTrue(reopened.delete(original["id"]))
+        self.assertIsNone(reopened.get(original["id"]))
+        self.assertEqual([query["name"] for query in reopened.list()], ["重点客户订单"])
+
+    def test_web_reopen_binds_parameters_pages_exports_and_keeps_database_read_only(self) -> None:
+        with sqlite3.connect(self.database_path) as connection:
+            before = connection.execute("SELECT * FROM orders ORDER BY order_id").fetchall()
+
+        with patch.dict(os.environ, {"SQLITE_SCOUT_DATA_DIR": str(self.root / "data")}):
+            first_client = create_app(self.database_path).test_client()
+            self.assertEqual(first_client.get("/query-notebook/").status_code, 200)
+            created = first_client.post(
+                "/query-notebook/api/query-notebook",
+                json={
+                    "name": "客户订单",
+                    "sql": ORDER_QUERY,
+                    "parameter_descriptions": {
+                        "customer_id": "客户编号",
+                        "start_date": "开始日期",
+                        "end_date": "结束日期",
+                    },
+                },
+            )
+            self.assertEqual(created.status_code, 201)
+            query_id = created.get_json()["query"]["id"]
+
+            # 构造新的应用实例，模拟程序关闭后再次启动。
+            client = create_app(self.database_path).test_client()
+            listed = client.get("/query-notebook/api/query-notebook").get_json()["queries"]
+            self.assertEqual([query["id"] for query in listed], [query_id])
+            parameters = {"customer_id": 7, "start_date": "2025-01-01", "end_date": "2025-12-31"}
+            first_page = client.post(
+                f"/query-notebook/api/query-notebook/{query_id}/run",
+                json={"parameters": parameters, "page": 1, "page_size": 1},
+            ).get_json()
+            second_page = client.post(
+                f"/query-notebook/api/query-notebook/{query_id}/run",
+                json={"parameters": parameters, "page": 2, "page_size": 1},
+            ).get_json()
+            other_customer = client.post(
+                f"/query-notebook/api/query-notebook/{query_id}/run",
+                json={"parameters": {**parameters, "customer_id": 9}},
+            ).get_json()
+
+            self.assertEqual(first_page["rows"], [[101, 7, "2025-01-03", 12.5]])
+            self.assertEqual(second_page["rows"], [[102, 7, "2025-02-04", 28.0]])
+            self.assertEqual(other_customer["rows"], [[201, 9, "2025-02-10", 45.0]])
+            self.assertEqual(first_page["pages"], 2)
+
+            exported = client.post(
+                f"/query-notebook/api/query-notebook/{query_id}/csv",
+                json={"parameters": {**parameters, "customer_id": 9}},
+            )
+            self.assertEqual(exported.status_code, 200)
+            csv_rows = list(csv.reader(io.StringIO(exported.get_data(as_text=True).lstrip("\ufeff"))))
+            self.assertEqual(csv_rows, [["order_id", "customer_id", "order_date", "total"], ["201", "9", "2025-02-10", "45.0"]])
+
+            write_query = client.post(
+                "/query-notebook/api/query-notebook",
+                json={"name": "禁止写入", "sql": "UPDATE orders SET total = 0"},
+            ).get_json()["query"]
+            denied = client.post(f"/query-notebook/api/query-notebook/{write_query['id']}/run", json={})
+            self.assertEqual(denied.status_code, 400)
+
+        with sqlite3.connect(self.database_path) as connection:
+            after = connection.execute("SELECT * FROM orders ORDER BY order_id").fetchall()
+        self.assertEqual(after, before)
+
+
+if __name__ == "__main__":
+    unittest.main()
