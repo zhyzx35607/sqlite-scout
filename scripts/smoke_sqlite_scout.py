@@ -86,12 +86,15 @@ def verify_related_rows(scout: Path, scratch: Path, environment: dict[str, str])
             _, _, customer_bytes = request(f"{base_url}/api/record/customers?{customer_query}")
             customer = json.loads(customer_bytes)
             orders_relation = next(item for item in customer["relationships"] if item["direction"] == "incoming")
+            assert orders_relation["source"] == "database", "数据库外键来源标记不正确"
             assert orders_relation["count"] == 2, "复合外键的反向引用数量不正确"
             orders_query = urlencode(
                 {"key": json.dumps(customer_key, ensure_ascii=False), "relation": orders_relation["id"]}
             )
             _, _, orders_bytes = request(f"{base_url}/api/related/customers?{orders_query}")
             orders = json.loads(orders_bytes)
+            assert orders["query"]["parameters"] == [101, "上海", 25, 0], "关联查询没有返回实际绑定条件"
+            assert "LIMIT ? OFFSET ?" in orders["query"]["sql"], "关联查询没有显示分页条件"
             with sqlite3.connect(database) as connection:
                 expected_orders = {
                     row[0]
@@ -158,7 +161,417 @@ def verify_related_rows(scout: Path, scratch: Path, environment: dict[str, str])
                     (empty_key["customer_id"], empty_key["region"]),
                 ).fetchall()
             assert not empty_rows, "无订单客户的直接 SQL 结果应为空"
-            assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "关联浏览修改了源数据库"
+
+            status, _, saved_bytes = request(
+                f"{base_url}/api/related/config",
+                method="POST",
+                payload={
+                    "table": "customers",
+                    "related_table": "legacy_orders",
+                    "columns": [
+                        {"record_column": "customer_id", "related_column": "legacy_customer_id"},
+                        {"record_column": "region", "related_column": "legacy_customer_region"},
+                    ],
+                },
+            )
+            saved_relation = json.loads(saved_bytes)["relation"]
+            assert status == 200 and saved_relation["id"].startswith("manual:"), "没有保存用户指定关系"
+            manual_query = urlencode(
+                {
+                    "key": json.dumps(customer_key, ensure_ascii=False),
+                    "relation": saved_relation["id"],
+                    "page": 2,
+                    "page_size": 1,
+                }
+            )
+            _, _, manual_bytes = request(f"{base_url}/api/related/customers?{manual_query}")
+            manual = json.loads(manual_bytes)
+            assert manual["total"] == 2 and manual["rows"][0]["legacy_order_id"] == 8002
+            assert manual["query"]["parameters"] == [101, "上海", 1, 1], "手动关系查询条件或分页参数错误"
+
+            server.terminate()
+            server.wait(timeout=5)
+            restarted_port = free_port()
+            restarted_url = f"http://127.0.0.1:{restarted_port}"
+            restarted_log = scratch / "related-server-restarted.log"
+            with restarted_log.open("w", encoding="utf-8") as restarted_log_file:
+                server = subprocess.Popen(
+                    [str(scout), "open", str(database), "--host", "127.0.0.1", "--port", str(restarted_port), "--no-browser"],
+                    cwd=ROOT,
+                    env=environment,
+                    stdout=restarted_log_file,
+                    stderr=subprocess.STDOUT,
+                )
+                wait_for_server(server, restarted_url + "/", restarted_log)
+                reopen_customer_query = urlencode(
+                    {"key": json.dumps(customer_key, ensure_ascii=False)}
+                )
+                _, _, reopened_bytes = request(
+                    f"{restarted_url}/api/record/customers?{reopen_customer_query}"
+                )
+                reopened = json.loads(reopened_bytes)
+                reopened_relation = next(
+                    item for item in reopened["relationships"] if item["source"] == "manual"
+                )
+                assert reopened_relation["count"] == 2, "重启后没有恢复本地手动关系"
+                assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "关联浏览修改了源数据库"
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+
+
+def verify_row_filter(scout: Path, scratch: Path, environment: dict[str, str]) -> None:
+    database = scratch / "row-filter-orders.db"
+    subprocess.run(
+        [sys.executable, str(ROOT / "examples/row_filter/create_demo.py"), "--output", str(database)],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+    )
+    original_hash = hashlib.sha256(database.read_bytes()).digest()
+    filters = [
+        {"field": "customer_name", "op": "contains", "value": "林"},
+        {"field": "amount", "op": "range", "min": "200", "max": "600"},
+        {"field": "remark", "op": "is_null"},
+    ]
+    columns = ["order_id", "customer_name", "amount", "remark"]
+    page_size = 5
+    port = free_port()
+    log_path = scratch / "row-filter-server.log"
+    with log_path.open("w", encoding="utf-8") as log_file:
+        server = subprocess.Popen(
+            [str(scout), "open", str(database), "--host", "127.0.0.1", "--port", str(port), "--no-browser"],
+            cwd=ROOT,
+            env=environment,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        base_url = f"http://127.0.0.1:{port}"
+        request_body = {
+            "table": "orders",
+            "filters": filters,
+            "columns": columns,
+            "sort_by": "amount",
+            "descending": False,
+            "page_size": page_size,
+        }
+        try:
+            wait_for_server(server, base_url + "/", log_path)
+            with sqlite3.connect(database) as connection:
+                expected_rows = connection.execute(
+                    """SELECT order_id, customer_name, amount, remark FROM orders
+                       WHERE instr(customer_name, ?) > 0 AND amount >= ? AND amount <= ?
+                         AND remark IS NULL
+                       ORDER BY amount ASC""",
+                    ("林", 200, 600),
+                ).fetchall()
+            assert len(expected_rows) == 32, "示例订单的组合筛选基准数量不正确"
+
+            request_body["page"] = 2
+            status, _, page_bytes = request(base_url + "/api/filter", method="POST", payload=request_body)
+            page = json.loads(page_bytes.decode("utf-8"))
+            expected_page = expected_rows[page_size : page_size * 2]
+            assert status == 200 and page["total"] == len(expected_rows), "网页筛选总数与 SQLite 直接查询不一致"
+            assert page["rows"] == [list(row) for row in expected_page], "网页筛选翻页或排序结果不正确"
+            assert page["page"] == 2 and page["pages"] == 7, "网页筛选分页信息不正确"
+            assert "?" in page["sql"] and page["params"], "网页未返回参数化 SQL 与实际参数"
+
+            status, headers, csv_bytes = request(base_url + "/filter.csv", method="POST", payload=request_body)
+            exported_rows = list(csv.reader(io.StringIO(csv_bytes.decode("utf-8-sig"))))
+            assert status == 200 and "text/csv" in headers.get("Content-Type", ""), "网页筛选没有返回 CSV"
+            assert len(exported_rows) == len(expected_rows) + 1, "网页 CSV 只导出了当前页或总数不正确"
+            assert exported_rows[0] == columns, "网页 CSV 展示列顺序不正确"
+            assert exported_rows[1:] == [["" if value is None else str(value) for value in row] for row in expected_rows], (
+                "网页 CSV 与 SQLite 直接查询结果不一致"
+            )
+
+            cli_base = [
+                str(scout), "filter", str(database), "orders",
+                "--contains", "customer_name=林", "--range", "amount=200,600", "--null", "remark",
+                "--columns", ",".join(columns), "--sort", "amount", "--page-size", str(page_size),
+            ]
+            cli_page = subprocess.run(
+                cli_base + ["--page", "2"], cwd=ROOT, env=environment,
+                check=True, capture_output=True, text=True, encoding="utf-8",
+            )
+            assert all(str(row[0]) in cli_page.stdout for row in expected_page), "CLI 筛选页与网页结果不一致"
+
+            cli_csv_path = scratch / "row-filter-cli.csv"
+            subprocess.run(
+                cli_base + ["--csv", str(cli_csv_path)], cwd=ROOT, env=environment, check=True,
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            with cli_csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
+                cli_csv_rows = list(csv.reader(csv_file))
+            assert cli_csv_rows == exported_rows, "CLI 与网页筛选 CSV 不一致"
+            assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "网页或 CLI 筛选修改了源数据库"
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+
+
+def verify_cli_help(scout: Path, environment: dict[str, str]) -> None:
+    checks = (
+        (["--help"], ("用法：", "选项：")),
+        (["demo", "--help"], ("数据库", "主机地址", "端口")),
+        (["open", "--help"], ("数据库", "主机地址", "端口")),
+        (["query", "--help"], ("数据库", "只读SQL", "最大行数")),
+        (["filter", "--help"], ("数据库", "表名", "页码", "每页行数")),
+        (["diff", "--help"], ("变化前数据库", "变化后数据库")),
+    )
+    for arguments, expected in checks:
+        result = subprocess.run(
+            [str(scout), *arguments], cwd=ROOT, env=environment,
+            check=True, capture_output=True, text=True, encoding="utf-8",
+        )
+        assert all(label in result.stdout for label in expected), f"命令行帮助缺少简体中文文案：{arguments}"
+        assert "usage:" not in result.stdout, f"命令行帮助仍显示英文标题：{arguments}"
+        for placeholder in (" database", " table", " sql ", " HOST", " PORT", " PAGE", " PAGE_SIZE", " MAX_ROWS"):
+            assert placeholder not in result.stdout, f"命令行帮助仍显示英文占位符 {placeholder}：{arguments}"
+
+
+def verify_snapshot_diff(python: Path, scout: Path, scratch: Path, environment: dict[str, str]) -> None:
+    before = ROOT / "examples/snapshot_diff/before.db"
+    after = ROOT / "examples/snapshot_diff/after.db"
+    original_hashes = [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)]
+    report = scratch / "snapshot-diff.html"
+    result = subprocess.run(
+        [str(python), "-m", "sqlite_scout.snapshot_diff", str(before), str(after), "--html", str(report)],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    for expected in (
+        "新增表",
+        "audit_log",
+        "删除表",
+        "legacy_notes",
+        "字段变化",
+        "+ 字段 city",
+        "- 字段 email",
+        "没有可用主键或关联键",
+    ):
+        assert expected in result.stdout, f"快照终端摘要缺少：{expected}"
+    assert "库存商品 A" not in result.stdout, "无键表的记录不应出现在终端摘要中"
+    html_report = report.read_text(encoding="utf-8")
+    assert "<details" in html_report and "金卡" in html_report and "林晓" in html_report, "HTML 未包含可展开的记录变化"
+    assert "字段不存在" in html_report, "已删除字段在新增记录中应显示为字段不存在"
+    assert "没有可用主键或关联键" in html_report and "库存商品 A" not in html_report, "无键表被错误地推测为记录变化"
+    assert "--key sync_items=字段[,字段...]" in html_report, "无键表没有提示如何指定关联键"
+
+    keyed_report = scratch / "snapshot-diff-keyed.html"
+    keyed = subprocess.run(
+        [
+            str(python), "-m", "sqlite_scout.snapshot_diff", str(before), str(after),
+            "--table", "sync_items", "--key", "sync_items=source_ref", "--html", str(keyed_report),
+        ],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    keyed_html = keyed_report.read_text(encoding="utf-8")
+    assert (
+        "erp-A" in keyed.stdout and "erp-B" in keyed.stdout and "erp-C" in keyed.stdout
+    ), "指定关联键没有识别增删改记录"
+    assert (
+        "erp-A" in keyed_html and "<td><pre>1</pre></td><td><pre>5</pre></td>" in keyed_html
+    ), "指定关联键报告没有展示前后值"
+    assert "order_lines" not in keyed_html, "表筛选仍展示了其他表"
+
+    cli_report = scratch / "snapshot-diff-cli.html"
+    cli_result = subprocess.run(
+        [str(scout), "diff", str(before), str(after), "--table", "order_lines", "--html", str(cli_report)],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    cli_html = cli_report.read_text(encoding="utf-8")
+    assert "主键（order_id, line_no）" in cli_result.stdout, "CLI 摘要没有识别复合主键"
+    assert (
+        "修改 {order_id=100, line_no=1}：quantity：1 → 2" in cli_result.stdout
+    ), "CLI 摘要没有逐列显示主键记录变化"
+    assert (
+        "<td>quantity</td><td><pre>1</pre></td><td><pre>2</pre></td>" in cli_html
+        and "（记录不存在）" in cli_html
+    ), "CLI HTML 没有展示复合主键记录的逐列变化和增删记录"
+
+    cli_keyed_report = scratch / "snapshot-diff-cli-keyed.html"
+    cli_keyed = subprocess.run(
+        [
+            str(scout),
+            "diff",
+            str(before),
+            str(after),
+            "--table",
+            "sync_items",
+            "--key",
+            "sync_items=source_ref",
+            "--html",
+            str(cli_keyed_report),
+        ],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    cli_keyed_html = cli_keyed_report.read_text(encoding="utf-8")
+    assert (
+        "指定键（source_ref）" in cli_keyed.stdout
+        and "新增 {source_ref=\"erp-C\"}" in cli_keyed.stdout
+        and "删除 {source_ref=\"erp-B\"}" in cli_keyed.stdout
+        and "修改 {source_ref=\"erp-A\"}：quantity：1 → 5" in cli_keyed.stdout
+    ), "CLI 摘要没有按自选关联键逐列比较记录"
+    assert (
+        "<td>quantity</td><td><pre>1</pre></td><td><pre>5</pre></td>" in cli_keyed_html
+        and "erp-A" in cli_keyed_html
+        and "erp-B" in cli_keyed_html
+        and "erp-C" in cli_keyed_html
+    ), "CLI HTML 没有展示自选关联键的逐列变化和增删记录"
+
+    cli_unkeyed_report = scratch / "snapshot-diff-cli-unkeyed.html"
+    cli_unkeyed = subprocess.run(
+        [
+            str(scout),
+            "diff",
+            str(before),
+            str(after),
+            "--table",
+            "sync_items",
+            "--html",
+            str(cli_unkeyed_report),
+        ],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    cli_unkeyed_html = cli_unkeyed_report.read_text(encoding="utf-8")
+    assert (
+        "没有可用主键或关联键" in cli_unkeyed.stdout
+        and "库存商品 A" not in cli_unkeyed.stdout
+        and "没有可用主键或关联键" in cli_unkeyed_html
+        and "库存商品 A" not in cli_unkeyed_html
+    ), "CLI 没有按无键表规则跳过记录匹配"
+    assert [hashlib.sha256(path.read_bytes()).digest() for path in (before, after)] == original_hashes, (
+        "快照对比修改了源数据库"
+    )
+
+
+def verify_group_summary(scout: Path, scratch: Path, environment: dict[str, str]) -> None:
+    database = ROOT / "examples/group_summary/orders.db"
+    csv_path = scratch / "group-summary-cli.csv"
+    original_hash = hashlib.sha256(database.read_bytes()).digest()
+    request_body = {
+        "table": "orders",
+        "group_by": ["region", "product"],
+        "metrics": [
+            {"operation": "count"},
+            {"operation": "count_non_null", "field": "amount"},
+            {"operation": "sum", "field": "amount"},
+            {"operation": "avg", "field": "amount"},
+        ],
+    }
+
+    cli = subprocess.run(
+        [
+            str(scout), "summarize", str(database), "orders",
+            "--group-by", "region", "--group-by", "product",
+            "--count", "--count-non-null", "amount", "--sum", "amount", "--avg", "amount",
+            "--show-sql", "--csv", str(csv_path),
+        ],
+        cwd=ROOT,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    generated_sql = cli.stdout.splitlines()[0]
+    assert generated_sql.lower().startswith("select "), "CLI 没有展示生成的汇总 SQL"
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
+        cli_csv = list(csv.reader(csv_file))
+    with sqlite3.connect(database) as connection:
+        cursor = connection.execute(generated_sql)
+        sql_columns = [column[0] for column in cursor.description]
+        sql_rows = [list(row) for row in cursor.fetchall()]
+    assert cli_csv == [sql_columns] + [
+        ["" if value is None else str(value) for value in row] for row in sql_rows
+    ], "CLI CSV 与直接执行展示的 SQL 不一致"
+
+    expected = {
+        (None, None): (1, 1, 100, 100.0),
+        (None, "笔记本"): (2, 1, 1000, 1000.0),
+        ("华东", "咖啡机"): (2, 1, 300, 300.0),
+        ("华东", "笔记本"): (2, 2, 2000, 1000.0),
+        ("华北", None): (1, 1, 50, 50.0),
+        ("华北", "键盘"): (1, 1, 200, 200.0),
+        ("华南", "咖啡机"): (2, 2, 1000, 500.0),
+        ("华南", "笔记本"): (1, 1, 1500, 1500.0),
+    }
+    sql_result = {
+        (row[0], row[1]): tuple(row[2:])
+        for row in sql_rows
+    }
+    assert sql_result == expected, "地区与商品的订单数、非空计数、合计或平均值不正确"
+
+    port = free_port()
+    log_path = scratch / "group-summary-server.log"
+    with log_path.open("w", encoding="utf-8") as log_file:
+        server = subprocess.Popen(
+            [str(scout), "open", str(database), "--host", "127.0.0.1", "--port", str(port), "--no-browser"],
+            cwd=ROOT,
+            env=environment,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        base_url = f"http://127.0.0.1:{port}"
+        try:
+            wait_for_server(server, base_url + "/", log_path)
+            status, _, page = request(base_url + "/")
+            page_text = page.decode("utf-8")
+            assert status == 200 and "分组汇总" in page_text, "网页表详情没有分组汇总入口"
+            status, _, script = request(base_url + "/static/app.js")
+            assert status == 200 and b"group-summary" in script, "网页没有加载分组汇总交互代码"
+
+            status, _, response = request(
+                base_url + "/api/group-summary", method="POST", payload=request_body
+            )
+            summary = json.loads(response.decode("utf-8"))
+            assert status == 200 and summary["sql"] == generated_sql, "网页汇总 SQL 与 CLI 不一致"
+            assert summary["columns"] == sql_columns and summary["rows"] == sql_rows, "网页汇总与 CLI 生成的 SQL 不一致"
+            assert summary["count"] == len(expected), "网页汇总分组数量不正确"
+
+            status, headers, download = request(
+                base_url + "/api/group-summary/csv", method="POST", payload=request_body
+            )
+            web_csv = list(csv.reader(io.StringIO(download.decode("utf-8-sig"))))
+            assert status == 200 and "text/csv" in headers.get("Content-Type", ""), "网页没有返回汇总 CSV"
+            assert web_csv == cli_csv, "网页 CSV 与 CLI CSV 不一致"
+            assert web_csv == [sql_columns] + [
+                ["" if value is None else str(value) for value in row] for row in sql_rows
+            ], "网页 CSV 与直接执行展示的 SQL 不一致"
+            assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "分组汇总修改了源数据库"
         finally:
             server.terminate()
             try:
@@ -303,6 +716,7 @@ def main() -> int:
     try:
         subprocess.run([sys.executable, "-m", "venv", str(venv)], cwd=ROOT, env=environment, check=True)
         subprocess.run([str(python), "-m", "pip", "install", "."], cwd=ROOT, env=environment, check=True)
+        verify_cli_help(scout, environment)
 
         port = free_port()
         log_file = log_path.open("w", encoding="utf-8")
@@ -318,7 +732,11 @@ def main() -> int:
         original_hash = hashlib.sha256(database.read_bytes()).digest()
 
         status, _, page = request(base_url + "/")
-        assert status == 200 and "只读模式" in page.decode("utf-8"), "网页没有显示只读状态"
+        html = page.decode("utf-8")
+        assert status == 200 and "只读模式" in html, "网页没有显示只读状态"
+        assert all(text in html for text in ("lang=\"zh-CN\"", "按条件筛选", "添加条件", "应用筛选")), (
+            "网页简体中文文案或语言标记不正确"
+        )
 
         status, _, tables_response = request(base_url + "/api/tables")
         tables = json.loads(tables_response.decode("utf-8"))["tables"]
@@ -347,6 +765,7 @@ def main() -> int:
         assert cli_rows == downloaded_rows, "CLI CSV 与预期结果不一致"
         assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "查询操作修改了源数据库"
 
+        verify_row_filter(scout, scratch, environment)
         verify_related_rows(scout, scratch, environment)
         verify_snapshot_diff(scout, scratch, environment)
         verify_snapshot_diff_web(base_url, scratch)

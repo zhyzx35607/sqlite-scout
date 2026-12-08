@@ -47,13 +47,81 @@
             <p class="eyebrow">表结构与数据</p>
             <h1 id="table-title">选择左侧的表</h1>
           </div>
-          <div id="pager" class="pager hidden">
-            <button id="prev-page" type="button" aria-label="上一页">‹</button>
-            <span id="page-label"></span>
-            <button id="next-page" type="button" aria-label="下一页">›</button>
+          <div class="table-heading-actions">
+            <button id="open-group-summary" class="summary-open" type="button">分组汇总</button>
+            <div id="pager" class="pager hidden">
+              <button id="prev-page" type="button" aria-label="上一页">‹</button>
+              <span id="page-label"></span>
+              <button id="next-page" type="button" aria-label="下一页">›</button>
+            </div>
           </div>
         </div>
         <div id="schema" class="schema"></div>
+        <section id="row-filter" class="row-filter" aria-labelledby="row-filter-title">
+          <div class="filter-heading">
+            <div>
+              <h2 id="row-filter-title">按条件筛选</h2>
+              <p>多个条件取交集。日期范围按文本字典顺序比较，建议使用 YYYY-MM-DD 格式。</p>
+            </div>
+            <button id="add-filter-condition" type="button">添加条件</button>
+          </div>
+          <div id="filter-conditions" class="filter-conditions"></div>
+          <div class="filter-options">
+            <fieldset>
+              <legend>展示列</legend>
+              <div id="filter-columns" class="filter-columns"></div>
+            </fieldset>
+            <div class="filter-sort">
+              <label for="filter-sort-column">排序字段</label>
+              <select id="filter-sort-column"><option value="">保持原顺序</option></select>
+              <label for="filter-sort-direction">顺序</label>
+              <select id="filter-sort-direction">
+                <option value="asc">升序</option>
+                <option value="desc">降序</option>
+              </select>
+            </div>
+          </div>
+          <div class="filter-actions">
+            <button id="apply-row-filter" class="primary" type="button">应用筛选</button>
+            <button id="reset-row-filter" type="button">清除条件</button>
+            <button id="download-filter-csv" type="button">导出全部结果 CSV</button>
+          </div>
+        </section>
+        <section id="group-summary-panel" class="group-summary hidden" aria-labelledby="group-summary-title">
+          <div class="group-summary-heading">
+            <div>
+              <h2 id="group-summary-title">分组汇总</h2>
+              <p>按一至两个字段分组，空值会保留为独立分组。</p>
+            </div>
+            <button id="close-group-summary" class="back-button" type="button">收起</button>
+          </div>
+          <div class="summary-fields">
+            <label>分组字段 1<select id="summary-group-1"></select></label>
+            <label>分组字段 2（可选）<select id="summary-group-2"></select></label>
+          </div>
+          <div class="summary-measure-heading">
+            <strong>统计项</strong>
+            <button id="add-summary-measure" type="button">添加统计项</button>
+          </div>
+          <div id="summary-measures" class="summary-measures"></div>
+          <div class="summary-actions">
+            <button id="run-group-summary" class="primary" type="button">生成汇总</button>
+            <button id="download-group-summary" type="button" disabled>下载完整 CSV</button>
+          </div>
+          <div id="group-summary-results" class="group-summary-results">
+            <div class="result-placeholder">选择分组字段和统计项后生成汇总。</div>
+          </div>
+          <div id="group-summary-sql-wrap" class="group-summary-sql hidden">
+            <div class="summary-sql-heading">
+              <strong>对应 SQL</strong>
+              <div>
+                <button id="copy-group-summary-sql" type="button">复制 SQL</button>
+                <button id="open-group-summary-sql" type="button">在查询器中打开</button>
+              </div>
+            </div>
+            <textarea id="group-summary-sql" readonly aria-label="汇总对应的 SQL"></textarea>
+          </div>
+        </section>
         <div class="data-wrap">
           <table id="data-table" class="data-table">
             <thead></thead>
@@ -61,6 +129,11 @@
           </table>
         </div>
         <div id="table-meta" class="table-meta"></div>
+        <details id="filter-sql" class="filter-sql hidden">
+          <summary>查看本页实际执行的 SQL 与参数</summary>
+          <pre id="filter-sql-text"></pre>
+          <pre id="filter-sql-params"></pre>
+        </details>
       </section>
 
       <section id="record-panel" class="panel hidden" aria-labelledby="record-title">
@@ -74,9 +147,26 @@
         <dl id="record-fields" class="record-fields"></dl>
         <div class="relation-heading">
           <h3>关联记录</h3>
-          <span>外键关系</span>
+          <span>数据库外键与本机配置关系</span>
         </div>
         <div id="record-relations" class="relationship-list"></div>
+        <section class="manual-relation-box" aria-labelledby="manual-relation-title">
+          <div>
+            <h3 id="manual-relation-title">手动配置关联</h3>
+            <p>数据库没有声明外键时，选择关联表和字段对应关系。配置保存在本机，不写入数据库。</p>
+          </div>
+          <form id="manual-relation-form">
+            <label for="manual-related-table">关联表</label>
+            <select id="manual-related-table" required>
+              <option value="">选择数据表…</option>
+            </select>
+            <div id="manual-field-pairs" class="manual-field-pairs"></div>
+            <div class="manual-relation-actions">
+              <button id="add-field-pair" type="button">添加字段对应</button>
+              <button class="primary" type="submit">保存关联</button>
+            </div>
+          </form>
+        </section>
       </section>
 
       <section id="related-panel" class="panel hidden" aria-labelledby="related-title">
@@ -105,6 +195,10 @@
             <button id="related-next-page" type="button" aria-label="下一页">›</button>
           </div>
         </div>
+        <details class="related-query">
+          <summary>查看实际查询条件</summary>
+          <pre id="related-query-details"></pre>
+        </details>
       </section>
 
       <section id="query-panel" class="panel query-panel">

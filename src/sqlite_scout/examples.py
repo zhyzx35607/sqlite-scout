@@ -1,4 +1,4 @@
-"""生成原创订单示例数据库。"""
+"""生成订单示例数据库。"""
 from __future__ import annotations
 
 import sqlite3

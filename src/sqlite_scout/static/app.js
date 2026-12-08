@@ -8,23 +8,37 @@
   const recordPanel = $("#record-panel");
   const relatedPanel = $("#related-panel");
   const queryPanel = $("#query-panel");
+  const groupSummaryPanel = $("#group-summary-panel");
+  const summaryGroup1 = $("#summary-group-1");
+  const summaryGroup2 = $("#summary-group-2");
+  const summaryMeasures = $("#summary-measures");
   const recordTable = $("#related-table");
   const notice = $("#notice");
   const editor = $("#sql-editor");
   const queryResult = $("#query-result");
   const recordKeysByTable = new WeakMap();
   const viewHistory = [];
+  let manualFieldNames = [];
+  let manualRelatedFieldNames = [];
   let activeTable = null;
   let activePage = 1;
   let activePages = 1;
+  let filterMode = false;
+  let filterFields = [];
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
+  let latestGroupSummaryRequest = null;
+  let latestGroupSummarySql = "";
+  let latestGroupSummaryPayload = null;
+  let summarySort = { column: -1, direction: 1 };
 
   const escapeHtml = (value) => {
     const node = document.createElement("span");
     node.textContent = value == null ? "" : String(value);
     return node.innerHTML;
   };
+
+  const escapeAttribute = (value) => escapeHtml(value).replaceAll('"', "&quot;");
 
   const valueText = (value) => {
     if (value === null || value === undefined) return "NULL";
@@ -46,19 +60,21 @@
 
   const cellValue = (row, column, index) => Array.isArray(row) ? row[index] : row[column];
 
-  const renderDataTable = (table, columns, rows, recordKeys, emptyMessage) => {
-    table.querySelector("thead").innerHTML = `<tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}<th class="record-action-heading">记录</th></tr>`;
+  const renderDataTable = (table, columns, rows, recordKeys, emptyMessage, showRecordActions = true) => {
+    const actionHeading = showRecordActions ? '<th class="record-action-heading">记录</th>' : "";
+    table.querySelector("thead").innerHTML = `<tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}${actionHeading}</tr>`;
     const keys = Array.isArray(recordKeys) ? recordKeys : [];
     recordKeysByTable.set(table, keys);
     table.querySelector("tbody").innerHTML = rows.length
       ? rows.map((row, rowIndex) => {
-        const action = keys[rowIndex]
+        const action = !showRecordActions ? "" : keys[rowIndex]
           ? `<button class="record-link" type="button" data-record-index="${rowIndex}">查看</button>`
           : `<span class="record-unavailable" aria-label="该行没有主键">—</span>`;
         const cells = columns.map((column, index) => `<td>${escapeHtml(valueText(cellValue(row, column, index)))}</td>`).join("");
-        return `<tr>${cells}<td class="record-action">${action}</td></tr>`;
+        const actionCell = showRecordActions ? `<td class="record-action">${action}</td>` : "";
+        return `<tr>${cells}${actionCell}</tr>`;
       }).join("")
-      : `<tr><td class="empty" colspan="${Math.max(columns.length + 1, 1)}">${escapeHtml(emptyMessage)}</td></tr>`;
+      : `<tr><td class="empty" colspan="${Math.max(columns.length + Number(showRecordActions), 1)}">${escapeHtml(emptyMessage)}</td></tr>`;
   };
 
   const renderSchema = (fields) => {
@@ -67,9 +83,156 @@
       : `<span class="schema-empty">该表没有可展示的字段信息。</span>`;
   };
 
+  const markSummaryDirty = () => {
+    latestGroupSummaryRequest = null;
+    latestGroupSummarySql = "";
+    latestGroupSummaryPayload = null;
+    $("#download-group-summary").disabled = true;
+    $("#group-summary-results").innerHTML = '<div class="result-placeholder">设置已更改，请重新生成汇总。</div>';
+    $("#group-summary-sql-wrap").classList.add("hidden");
+  };
+
+  const updateMeasureRow = (row) => {
+    const operation = row.querySelector(".summary-operation").value;
+    row.querySelector(".summary-measure-field").classList.toggle("hidden", operation === "count");
+    const removeButtons = summaryMeasures.querySelectorAll(".remove-summary-measure");
+    removeButtons.forEach((button) => { button.disabled = removeButtons.length === 1; });
+  };
+
+  const addSummaryMeasure = () => {
+    const row = document.createElement("div");
+    row.className = "summary-measure-row";
+    const fields = [...document.querySelectorAll("#schema .field-name")].map((element) => element.textContent);
+    const fieldOptions = fields.map((field) => `<option value="${escapeHtml(field)}">${escapeHtml(field)}</option>`).join("");
+    row.innerHTML = `<label>统计方式<select class="summary-operation"><option value="count">记录数</option><option value="count_non_null">非空计数</option><option value="sum">合计</option><option value="avg">平均值</option></select></label><label class="summary-measure-field">统计字段<select class="summary-field"><option value="">选择字段</option>${fieldOptions}</select></label><button class="remove-summary-measure" type="button" aria-label="移除统计项">移除</button>`;
+    summaryMeasures.append(row);
+    updateMeasureRow(row);
+    row.querySelector(".summary-operation").addEventListener("change", () => {
+      updateMeasureRow(row);
+      markSummaryDirty();
+    });
+    row.querySelector(".summary-field").addEventListener("change", markSummaryDirty);
+    row.querySelector(".remove-summary-measure").addEventListener("click", () => {
+      row.remove();
+      updateMeasureRow(summaryMeasures.querySelector(".summary-measure-row"));
+      markSummaryDirty();
+    });
+    markSummaryDirty();
+  };
+
+  const fillGroupFields = (fields) => {
+    const options = fields.map((field) => `<option value="${escapeHtml(field.name)}">${escapeHtml(field.name)}</option>`).join("");
+    summaryGroup1.innerHTML = `<option value="">选择字段</option>${options}`;
+    summaryGroup2.innerHTML = `<option value="">不添加第二个字段</option>${options}`;
+    summaryGroup1.value = fields.length ? fields[0].name : "";
+    summaryGroup2.value = "";
+    summaryMeasures.innerHTML = "";
+    addSummaryMeasure();
+    markSummaryDirty();
+  };
+
+  const collectSummaryRequest = () => {
+    const groupBy = [summaryGroup1.value, summaryGroup2.value].filter(Boolean);
+    if (!groupBy.length) throw new Error("请选择至少一个分组字段。");
+    if (new Set(groupBy).size !== groupBy.length) throw new Error("两个分组字段不能重复。");
+    const metrics = [...summaryMeasures.querySelectorAll(".summary-measure-row")].map((row) => {
+      const operation = row.querySelector(".summary-operation").value;
+      const metric = { operation };
+      if (operation !== "count") {
+        metric.field = row.querySelector(".summary-field").value;
+        if (!metric.field) throw new Error("请为非空计数、合计或平均值选择统计字段。");
+      }
+      return metric;
+    });
+    if (!metrics.length) throw new Error("请至少添加一项统计。");
+    return { table: activeTable, group_by: groupBy, metrics };
+  };
+
+  const sortedSummaryRows = (rows) => {
+    if (summarySort.column < 0) return rows;
+    return [...rows].sort((left, right) => {
+      const first = left[summarySort.column];
+      const second = right[summarySort.column];
+      if (first == null) return second == null ? 0 : 1;
+      if (second == null) return -1;
+      if (typeof first === "number" && typeof second === "number") return (first - second) * summarySort.direction;
+      return String(first).localeCompare(String(second), "zh-CN", { numeric: true, sensitivity: "base" }) * summarySort.direction;
+    });
+  };
+
+  const renderGroupSummary = (payload) => {
+    const columns = payload.columns || [];
+    const rows = payload.rows || [];
+    const headers = columns.map((column, index) => {
+      const arrow = summarySort.column === index ? (summarySort.direction === 1 ? " ↑" : " ↓") : "";
+      return `<th><button class="summary-sort" type="button" data-summary-sort="${index}">${escapeHtml(column)}${arrow}</button></th>`;
+    }).join("");
+    const body = sortedSummaryRows(rows).map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(valueText(value))}</td>`).join("")}</tr>`).join("");
+    $("#group-summary-results").innerHTML = `<div class="result-title">返回 ${payload.count || 0} 个分组 · 点击列名排序</div><div class="data-wrap"><table class="data-table summary-table"><thead><tr>${headers}</tr></thead><tbody>${body || `<tr><td class="empty" colspan="${Math.max(columns.length, 1)}">没有匹配的数据。</td></tr>`}</tbody></table></div>`;
+    $("#group-summary-sql").value = payload.sql || "";
+    $("#group-summary-sql-wrap").classList.remove("hidden");
+  };
+
+  const runGroupSummary = async () => {
+    let summaryRequest;
+    try {
+      summaryRequest = collectSummaryRequest();
+    } catch (error) {
+      showNotice(error.message, "error");
+      return;
+    }
+    showNotice("正在生成分组汇总…");
+    try {
+      const response = await fetch("/api/group-summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(summaryRequest),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "生成汇总失败");
+      latestGroupSummaryRequest = summaryRequest;
+      latestGroupSummarySql = payload.sql || "";
+      latestGroupSummaryPayload = payload;
+      summarySort = { column: -1, direction: 1 };
+      renderGroupSummary(payload);
+      $("#download-group-summary").disabled = false;
+      showNotice(`汇总完成，得到 ${payload.count || 0} 个分组。`, "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
+  const downloadGroupSummary = async () => {
+    if (!latestGroupSummaryRequest) return;
+    try {
+      const response = await fetch("/api/group-summary/csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(latestGroupSummaryRequest),
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || "CSV 导出失败");
+      }
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = "sqlite-scout-group-summary.csv";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      showNotice("完整汇总 CSV 已下载。", "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
   const loadTable = async (table, page = 1) => {
+    const tableChanged = activeTable !== table;
+    if (tableChanged) groupSummaryPanel.classList.add("hidden");
     activeTable = table;
     activePage = page;
+    filterMode = false;
     currentView = { kind: "table", table, page };
     showPanel("table");
     title.textContent = table;
@@ -79,6 +242,9 @@
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "读取表失败");
       renderSchema(payload.fields);
+      configureRowFilter(payload.columns || (payload.fields || []).map((field) => field.name));
+      $("#filter-sql").classList.add("hidden");
+      if (tableChanged) fillGroupFields(payload.fields || []);
       renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys, "这一页没有数据。");
       activePages = payload.pages || 1;
       $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
@@ -88,6 +254,144 @@
       $("#table-meta").textContent = `共 ${payload.total} 行 · 每页 ${payload.page_size} 行`;
       showNotice("已加载，数据库保持只读。", "success");
       document.querySelectorAll(".table-item").forEach((button) => button.classList.toggle("active", button.dataset.table === table));
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
+  const operatorOptions = [
+    ["eq", "等于"],
+    ["contains", "包含"],
+    ["range", "数值范围"],
+    ["date_range", "日期文本范围"],
+    ["is_null", "为空"],
+    ["not_null", "不为空"],
+  ];
+
+  const configureRowFilter = (columns) => {
+    filterFields = columns;
+    const options = columns.map((column) => `<option value="${escapeAttribute(column)}">${escapeHtml(column)}</option>`).join("");
+    $("#filter-conditions").innerHTML = "";
+    $("#filter-columns").innerHTML = columns.map((column) => `<label><input type="checkbox" value="${escapeAttribute(column)}" checked><span>${escapeHtml(column)}</span></label>`).join("");
+    $("#filter-sort-column").innerHTML = `<option value="">保持原顺序</option>${options}`;
+    addFilterCondition();
+  };
+
+  const renderConditionValues = (row) => {
+    const operation = row.querySelector(".filter-operation").value;
+    const values = row.querySelector(".condition-values");
+    const pair = operation === "range" || operation === "date_range";
+    if (operation === "is_null" || operation === "not_null") {
+      values.innerHTML = `<span class="no-value">此条件不需要填写内容</span>`;
+    } else if (pair) {
+      const type = operation === "range" ? "number" : "text";
+      const step = operation === "range" ? ' step="any"' : "";
+      const placeholders = operation === "range" ? ["最小值", "最大值"] : ["开始日期", "结束日期"];
+      values.innerHTML = `<input class="condition-min" type="${type}"${step} placeholder="${placeholders[0]}"><input class="condition-max" type="${type}"${step} placeholder="${placeholders[1]}">`;
+    } else {
+      const placeholder = operation === "contains" ? "包含文本" : "匹配值";
+      values.innerHTML = `<input class="condition-value" type="text" placeholder="${placeholder}">`;
+    }
+  };
+
+  const addFilterCondition = () => {
+    if (!filterFields.length) return;
+    const row = document.createElement("div");
+    row.className = "filter-condition";
+    const fieldOptions = filterFields.map((field) => `<option value="${escapeAttribute(field)}">${escapeHtml(field)}</option>`).join("");
+    const operationOptions = operatorOptions.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+    row.innerHTML = `<select class="filter-field" aria-label="筛选字段">${fieldOptions}</select><select class="filter-operation" aria-label="比较方式">${operationOptions}</select><div class="condition-values"></div><button class="remove-condition" type="button" aria-label="移除此条件">移除</button>`;
+    $("#filter-conditions").append(row);
+    renderConditionValues(row);
+  };
+
+  const readRowFilter = (page) => {
+    const filters = [];
+    for (const row of $("#filter-conditions").querySelectorAll(".filter-condition")) {
+      const field = row.querySelector(".filter-field").value;
+      const op = row.querySelector(".filter-operation").value;
+      const filter = { field, op };
+      if (op === "range" || op === "date_range") {
+        const min = row.querySelector(".condition-min").value.trim();
+        const max = row.querySelector(".condition-max").value.trim();
+        if (!min || !max) throw new Error("范围条件需要同时填写起始值和结束值。");
+        filter.min = min;
+        filter.max = max;
+      } else if (op !== "is_null" && op !== "not_null") {
+        const value = row.querySelector(".condition-value").value;
+        if (!value.trim()) throw new Error("请填写筛选条件的匹配值。");
+        filter.value = value;
+      }
+      filters.push(filter);
+    }
+    const columns = Array.from($("#filter-columns").querySelectorAll("input:checked"), (input) => input.value);
+    if (!columns.length) throw new Error("请至少选择一个展示列。");
+    return {
+      table: activeTable,
+      filters,
+      columns,
+      sort_by: $("#filter-sort-column").value || null,
+      descending: $("#filter-sort-direction").value === "desc",
+      page,
+      page_size: 25,
+    };
+  };
+
+  const showFilterSql = (payload) => {
+    $("#filter-sql-text").textContent = payload.sql || "";
+    $("#filter-sql-params").textContent = `参数：${JSON.stringify(payload.params || [])}`;
+    $("#filter-sql").classList.remove("hidden");
+  };
+
+  const fetchFilteredRows = async (page = 1) => {
+    const body = readRowFilter(page);
+    showNotice("正在按条件筛选…");
+    const response = await fetch("/api/filter", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "筛选失败");
+    filterMode = true;
+    activePage = payload.page;
+    activePages = payload.pages;
+    renderDataTable(dataTable, payload.columns || [], payload.rows || [], [], "没有符合条件的记录。", false);
+    $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
+    $("#pager").classList.toggle("hidden", activePages <= 1);
+    $("#prev-page").disabled = payload.page <= 1;
+    $("#next-page").disabled = payload.page >= activePages;
+    $("#table-meta").textContent = `符合条件 ${payload.total} 行 · 每页 ${payload.page_size} 行`;
+    showFilterSql(payload);
+    showNotice(`筛选完成，共 ${payload.total} 行。`, "success");
+  };
+
+  const downloadFilteredCsv = async () => {
+    let body;
+    try {
+      body = readRowFilter(activePage);
+    } catch (error) {
+      showNotice(error.message, "error");
+      return;
+    }
+    showNotice("正在导出全部筛选结果…");
+    try {
+      const response = await fetch("/filter.csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || "CSV 导出失败");
+      }
+      const blob = await response.blob();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "sqlite-scout-filter.csv";
+      link.click();
+      URL.revokeObjectURL(link.href);
+      showNotice("全部筛选结果已导出为 CSV。", "success");
     } catch (error) {
       showNotice(error.message, "error");
     }
@@ -108,6 +412,7 @@
       currentView = { kind: "record", table, key, payload };
       renderRecord(currentView);
       showPanel("record");
+      await loadManualRelationChoices(table);
       showNotice("已加载记录详情。", "success");
       window.scrollTo(0, 0);
     } catch (error) {
@@ -127,10 +432,12 @@
     });
     $("#record-fields").innerHTML = fields.length ? fields.join("") : `<div class="empty">该记录没有可展示的字段。</div>`;
 
+    manualFieldNames = payload.columns || Object.keys(payload.values || {});
     const relationships = payload.relationships || [];
     $("#record-relations").innerHTML = relationships.length
       ? relationships.map((relationship, index) => {
         const incoming = relationship.direction === "in" || relationship.direction === "incoming";
+        const source = relationship.source === "manual" || relationship.source === "user" ? "用户指定" : "数据库外键";
         const mapping = (relationship.columns || []).map((column) => `${column.record_column} → ${column.related_column}`).join(" · ");
         const count = Number(relationship.count || 0);
         const countLabel = count === 0 ? "0 条记录" : `${count} 条记录`;
@@ -138,11 +445,79 @@
           <span class="relationship-direction">${incoming ? "引用当前记录" : "当前记录引用"}</span>
           <strong>${escapeHtml(relationship.table)}</strong>
           <small>${escapeHtml(mapping || relationship.label || "已声明的外键关系")}</small>
+          <span class="relationship-source ${source === "用户指定" ? "manual" : "database"}">${source}</span>
           <span class="relationship-count">${countLabel}</span>
           <span class="relationship-action">查看 ›</span>
         </button>`;
       }).join("")
-      : `<p class="empty relationship-empty">此记录没有已声明的外键关系。</p>`;
+      : `<p class="empty relationship-empty">此记录没有已发现的关联关系，可在下方手动配置。</p>`;
+  };
+
+  const fieldOptions = (fields, selected = "") => fields.map((field) =>
+    `<option value="${escapeHtml(field)}" ${field === selected ? "selected" : ""}>${escapeHtml(field)}</option>`
+  ).join("");
+
+  const addFieldPair = () => {
+    const container = $("#manual-field-pairs");
+    const left = `<select class="record-field-choice" aria-label="当前记录字段" required><option value="">当前记录字段…</option>${fieldOptions(manualFieldNames)}</select>`;
+    const right = `<select class="related-field-choice" aria-label="关联表字段" required><option value="">关联表字段…</option>${fieldOptions(manualRelatedFieldNames)}</select>`;
+    container.insertAdjacentHTML("beforeend", `<div class="manual-field-pair">${left}<span aria-hidden="true">→</span>${right}<button class="remove-field-pair" type="button" aria-label="移除字段对应">移除</button></div>`);
+  };
+
+  const loadManualRelationChoices = async (table) => {
+    const select = $("#manual-related-table");
+    const response = await fetch("/api/tables");
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "读取数据表失败");
+    const tables = (payload.tables || []).filter((item) => item.type === "table");
+    select.innerHTML = `<option value="">选择数据表…</option>${tables.map((item) => `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}</option>`).join("")}`;
+    select.value = "";
+    manualRelatedFieldNames = [];
+    $("#manual-field-pairs").innerHTML = "";
+    $("#manual-relation-form").dataset.table = table;
+  };
+
+  const loadRelatedTableFields = async (table) => {
+    manualRelatedFieldNames = [];
+    $("#manual-field-pairs").innerHTML = "";
+    if (!table) return;
+    const response = await fetch(`/api/table/${encodeURIComponent(table)}?page=1&page_size=1`);
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "读取关联表字段失败");
+    manualRelatedFieldNames = (payload.fields || []).map((field) => field.name);
+    if (manualFieldNames.length && manualRelatedFieldNames.length) addFieldPair();
+  };
+
+  const saveManualRelation = async (event) => {
+    event.preventDefault();
+    const table = $("#manual-relation-form").dataset.table;
+    const relatedTable = $("#manual-related-table").value;
+    const columns = [...document.querySelectorAll(".manual-field-pair")].map((pair) => ({
+      record_column: pair.querySelector(".record-field-choice").value,
+      related_column: pair.querySelector(".related-field-choice").value,
+    }));
+    if (!relatedTable || !columns.length || columns.some((column) => !column.record_column || !column.related_column)) {
+      showNotice("请选择关联表，并为每一行选择两个对应字段。", "error");
+      return;
+    }
+    try {
+      const response = await fetch("/api/related/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ table, related_table: relatedTable, columns }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "保存关联失败");
+      const refresh = await fetch(recordUrl(currentView.table, currentView.key));
+      const record = await refresh.json();
+      if (!refresh.ok) throw new Error(record.error || "读取记录详情失败");
+      currentView.payload = record;
+      renderRecord(currentView);
+      await loadManualRelationChoices(table);
+      showNotice("手动关联已保存在本机配置中。", "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
   };
 
   const relationDescription = (relationship) => {
@@ -200,6 +575,11 @@
     $("#related-prev-page").disabled = (payload.page || 1) <= 1;
     $("#related-next-page").disabled = (payload.page || 1) >= pages;
     $("#related-back").textContent = "返回记录详情";
+    const query = payload.query || {};
+    const parameters = query.parameters || [];
+    $("#related-query-details").textContent = query.sql
+      ? `${query.sql}\n\n绑定参数：${JSON.stringify(parameters)}`
+      : "此关系没有可显示的查询条件。";
   };
 
   const loadRelatedPage = async (page) => {
@@ -222,6 +602,7 @@
     } else if (currentView.kind === "record") {
       renderRecord(currentView);
       showPanel("record");
+      await loadManualRelationChoices(currentView.table);
       showNotice("已返回记录详情。", "success");
     } else if (currentView.kind === "related") {
       renderRelated(currentView);
@@ -312,8 +693,72 @@
     viewHistory.length = 0;
     loadTable(button.dataset.table);
   }));
-  $("#prev-page").addEventListener("click", () => activeTable && activePage > 1 && loadTable(activeTable, activePage - 1));
-  $("#next-page").addEventListener("click", () => activeTable && activePage < activePages && loadTable(activeTable, activePage + 1));
+  $("#open-group-summary").addEventListener("click", () => {
+    groupSummaryPanel.classList.remove("hidden");
+    groupSummaryPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("#close-group-summary").addEventListener("click", () => groupSummaryPanel.classList.add("hidden"));
+  summaryGroup1.addEventListener("change", markSummaryDirty);
+  summaryGroup2.addEventListener("change", markSummaryDirty);
+  $("#add-summary-measure").addEventListener("click", addSummaryMeasure);
+  $("#run-group-summary").addEventListener("click", runGroupSummary);
+  $("#download-group-summary").addEventListener("click", downloadGroupSummary);
+  $("#group-summary-results").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-summary-sort]");
+    if (!button) return;
+    const column = Number(button.dataset.summarySort);
+    summarySort = {
+      column,
+      direction: summarySort.column === column ? -summarySort.direction : 1,
+    };
+    if (latestGroupSummaryPayload) renderGroupSummary(latestGroupSummaryPayload);
+  });
+  $("#copy-group-summary-sql").addEventListener("click", async () => {
+    const sqlField = $("#group-summary-sql");
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(latestGroupSummarySql);
+      } else {
+        sqlField.focus();
+        sqlField.select();
+        if (!document.execCommand("copy")) throw new Error("无法复制 SQL");
+      }
+      showNotice("SQL 已复制。", "success");
+    } catch (error) {
+      showNotice("复制失败，请手动选择并复制 SQL。", "error");
+    }
+  });
+  $("#open-group-summary-sql").addEventListener("click", () => {
+    editor.value = latestGroupSummarySql;
+    queryPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+    editor.focus();
+  });
+  $("#prev-page").addEventListener("click", () => {
+    if (!activeTable || activePage <= 1) return;
+    if (filterMode) fetchFilteredRows(activePage - 1).catch((error) => showNotice(error.message, "error"));
+    else loadTable(activeTable, activePage - 1);
+  });
+  $("#next-page").addEventListener("click", () => {
+    if (!activeTable || activePage >= activePages) return;
+    if (filterMode) fetchFilteredRows(activePage + 1).catch((error) => showNotice(error.message, "error"));
+    else loadTable(activeTable, activePage + 1);
+  });
+  $("#add-filter-condition").addEventListener("click", addFilterCondition);
+  $("#filter-conditions").addEventListener("change", (event) => {
+    if (event.target.matches(".filter-operation")) renderConditionValues(event.target.closest(".filter-condition"));
+  });
+  $("#filter-conditions").addEventListener("click", (event) => {
+    if (event.target.matches(".remove-condition")) event.target.closest(".filter-condition").remove();
+  });
+  $("#apply-row-filter").addEventListener("click", () => fetchFilteredRows(1).catch((error) => showNotice(error.message, "error")));
+  $("#reset-row-filter").addEventListener("click", () => {
+    $("#filter-conditions").innerHTML = "";
+    $("#filter-sort-column").value = "";
+    $("#filter-sort-direction").value = "asc";
+    $("#filter-columns").querySelectorAll("input").forEach((input) => { input.checked = true; });
+    if (activeTable) fetchFilteredRows(1).catch((error) => showNotice(error.message, "error"));
+  });
+  $("#download-filter-csv").addEventListener("click", downloadFilteredCsv);
   dataTable.querySelector("tbody").addEventListener("click", (event) => openTableRow(dataTable, event));
   recordTable.querySelector("tbody").addEventListener("click", (event) => openTableRow(recordTable, event));
   $("#record-relations").addEventListener("click", (event) => {
@@ -322,6 +767,19 @@
     const relationship = currentView.payload.relationships[Number(button.dataset.relationIndex)];
     if (relationship) openRelated(relationship);
   });
+  $("#manual-related-table").addEventListener("change", async (event) => {
+    try {
+      await loadRelatedTableFields(event.target.value);
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  });
+  $("#add-field-pair").addEventListener("click", addFieldPair);
+  $("#manual-field-pairs").addEventListener("click", (event) => {
+    const remove = event.target.closest(".remove-field-pair");
+    if (remove) remove.closest(".manual-field-pair").remove();
+  });
+  $("#manual-relation-form").addEventListener("submit", saveManualRelation);
   $("#record-back").addEventListener("click", restorePreviousView);
   $("#related-back").addEventListener("click", restorePreviousView);
   $("#related-prev-page").addEventListener("click", () => currentView.kind === "related" && currentView.page > 1 && loadRelatedPage(currentView.page - 1));

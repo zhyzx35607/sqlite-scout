@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 import threading
 import time
@@ -9,8 +10,10 @@ import webbrowser
 from pathlib import Path
 from typing import Sequence
 
-from .db import DatabaseError, SQLiteReader, format_table, result_to_csv
+from .db import DatabaseError, QueryResult, SQLiteReader, format_table, result_to_csv
 from .examples import create_demo_database
+from .row_filter import build_select_query, export_csv, query_rows
+from .group_summary import run_group_summary
 
 DEFAULT_PORT = 8765
 
@@ -45,21 +48,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    demo = subparsers.add_parser("demo", help="创建原创订单示例并打开网页")
-    demo.add_argument("--database", "--path", dest="database", help="示例数据库路径（默认：examples/shop.sqlite）")
-    demo.add_argument("--host", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
-    demo.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
+    demo = subparsers.add_parser("demo", help="创建订单示例数据库并打开网页")
+    demo.add_argument("--database", "--path", dest="database", metavar="数据库", help="示例数据库路径（默认：examples/shop.sqlite）")
+    demo.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
+    demo.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
     demo.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
 
     open_cmd = subparsers.add_parser("open", help="打开已有 SQLite 数据库的本地网页")
-    open_cmd.add_argument("database", help="SQLite 数据库路径")
-    open_cmd.add_argument("--host", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
-    open_cmd.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
+    open_cmd.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    open_cmd.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
+    open_cmd.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
     open_cmd.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
 
     query = subparsers.add_parser("query", help="在终端执行只读 SQL，或导出为 CSV")
-    query.add_argument("database", help="SQLite 数据库路径")
-    query.add_argument("sql", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
+    query.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    query.add_argument("sql", metavar="只读SQL", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
     query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
     query.add_argument("--max-rows", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
 
@@ -103,7 +106,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _open(path, args.host, args.port, args.no_browser)
         if args.command == "open":
             return _open(Path(args.database), args.host, args.port, args.no_browser)
-    except (DatabaseError, OSError, RuntimeError) as exc:
+    except (DatabaseError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     return 0
@@ -115,6 +118,111 @@ def _query(args: argparse.Namespace) -> int:
     if args.csv:
         result_to_csv(result, args.csv)
         print(f"已导出 {len(result.rows)} 行到：{Path(args.csv).expanduser()}")
+    else:
+        print(format_table(result))
+    return 0
+
+
+def _filter(args: argparse.Namespace) -> int:
+    conditions = _filter_conditions(args)
+    columns = [column.strip() for column in args.columns.split(",")] if args.columns else None
+    with SQLiteReader(args.database) as reader:
+        if args.csv:
+            sql, params = build_select_query(
+                reader.connection,
+                args.table,
+                conditions,
+                columns,
+                args.sort,
+                args.desc,
+            )
+            exported = export_csv(
+                reader.connection,
+                args.csv,
+                args.table,
+                conditions,
+                columns,
+                args.sort,
+                args.desc,
+            )
+            print(f"筛选 SQL：{sql}")
+            print(f"参数：{params}")
+            print(f"已导出完整筛选结果 {exported} 行到：{Path(args.csv).expanduser()}")
+            return 0
+
+        result = query_rows(
+            reader.connection,
+            args.table,
+            conditions,
+            columns,
+            args.sort,
+            args.desc,
+            args.page,
+            args.page_size,
+        )
+    print(f"筛选 SQL：{result['sql']}")
+    print(f"参数：{result['params']}")
+    print(
+        f"符合条件 {result['total']} 行，当前第 {result['page']}/{result['pages']} 页，"
+        f"显示 {len(result['rows'])} 行。"
+    )
+    print(format_table(QueryResult(result["columns"], result["rows"])))
+    return 0
+
+
+def _filter_conditions(args: argparse.Namespace) -> list[dict[str, object]]:
+    conditions: list[dict[str, object]] = []
+    for operation, specifications in (("eq", args.equals), ("contains", args.contains)):
+        for specification in specifications or []:
+            field, value = _split_field_value(specification)
+            conditions.append({"field": field, "op": operation, "value": value})
+    for operation, specifications in (("range", args.range), ("date_range", args.date_range)):
+        for specification in specifications or []:
+            field, bounds = _split_field_value(specification)
+            if "," not in bounds:
+                raise ValueError(f"范围条件格式应为“字段=下限,上限”：{specification}")
+            minimum, maximum = bounds.split(",", 1)
+            conditions.append(
+                {
+                    "field": field,
+                    "op": operation,
+                    "min": minimum or None,
+                    "max": maximum or None,
+                }
+            )
+    for operation, fields in (("is_null", args.null), ("not_null", args.not_null)):
+        for field in fields or []:
+            if not field.strip():
+                raise ValueError("筛选字段名不能为空")
+            conditions.append({"field": field.strip(), "op": operation})
+    return conditions
+
+
+def _split_field_value(specification: str) -> tuple[str, str]:
+    if "=" not in specification:
+        raise ValueError(f"筛选条件格式应为“字段=值”：{specification}")
+    field, value = specification.split("=", 1)
+    if not field.strip():
+        raise ValueError("筛选字段名不能为空")
+    return field.strip(), value
+
+
+def _summarize(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    metrics: list[dict[str, str]] = []
+    if args.count:
+        metrics.append({"operation": "count"})
+    metrics.extend({"operation": "count_non_null", "field": field} for field in args.count_non_null)
+    metrics.extend({"operation": "sum", "field": field} for field in args.sum_fields)
+    metrics.extend({"operation": "avg", "field": field} for field in args.avg_fields)
+    if not metrics:
+        parser.error("summarize 至少需要 --count、--count-non-null、--sum 或 --avg")
+    with SQLiteReader(args.database) as reader:
+        sql, result = run_group_summary(reader.connection, args.table, args.group_by, metrics)
+    if args.show_sql:
+        print(sql)
+    if args.csv:
+        result_to_csv(result, args.csv)
+        print(f"已导出完整汇总结果（{len(result.rows)} 行）到：{Path(args.csv).expanduser()}")
     else:
         print(format_table(result))
     return 0

@@ -12,7 +12,7 @@ source "${TMPDIR:-/tmp}/venv/bin/activate"
 python -m pip install .
 ```
 
-安装完成后运行原创订单示例：
+安装完成后打开订单示例：
 
 ```bash
 sqlite-scout demo
@@ -30,6 +30,8 @@ sqlite-scout open /path/to/your.sqlite
 
 - 按名称搜索表和视图，查看字段名、类型、是否为空及主键；
 - 分页预览数据，避免一次加载整张大表；
+- 在表详情中按等于、包含、数值范围、日期文本范围及空值筛选记录，多个条件取交集；
+- 选择结果列、排序和分页，查看带参数的实际 SQL，并将全部匹配记录导出为 CSV；
 - 在记录详情中打开外键指向的记录，也可查看引用当前记录的记录；
 - 在 SQL 编辑器中执行只读查询，结果显示在页面中；
 - 一键下载当前查询结果 CSV；
@@ -37,9 +39,61 @@ sqlite-scout open /path/to/your.sqlite
 
 服务只监听本机。终端显示地址和退出方式；关闭终端中的进程即可停止网页。
 
+## 点选条件筛选订单
+
+生成订单筛选示例数据库并打开：
+
+```bash
+python examples/row_filter/create_demo.py
+sqlite-scout open examples/row_filter/orders.db
+```
+
+打开 `orders` 表后，选择 `customer_name`，比较方式选“包含”并输入 `林`；再为 `amount` 添加 `200` 到 `600` 的范围条件，为 `remark` 添加“为空”条件。首版多个条件取交集。结果可以选择展示列、按字段升序或降序，并逐页浏览。面板会显示查询 SQL 和绑定参数，下载 CSV 时会导出所有匹配记录，不受当前页限制。
+
+也可以用同一组条件执行命令行筛选，或直接导出完整结果：
+
+```bash
+sqlite-scout filter examples/row_filter/orders.db orders \
+  --contains customer_name=林 --range amount=200,600 --null remark \
+  --columns order_id,customer_name,amount,remark --sort amount --page 2 --page-size 25
+
+sqlite-scout filter examples/row_filter/orders.db orders \
+  --contains customer_name=林 --range amount=200,600 --null remark \
+  --columns order_id,customer_name,amount,remark --sort amount \
+  --csv 筛选订单.csv
+```
+
+数值范围按 SQLite 数值比较规则执行。日期范围把字段值当作文本比较，不会自动解析或规范化日期；只有采用统一且可按字典序排序的格式（例如 `YYYY-MM-DD`）时，文本范围才等同于日期先后顺序。空值条件匹配 SQL `NULL`，不匹配空字符串。
+
+## 分组汇总
+
+在表详情中打开“分组汇总”，选择一个或两个分组字段，再选择记录数、指定字段的非空计数、合计或平均值。结果可按列排序、复制生成的只读 SQL，并下载完整汇总 CSV。分组字段的 `NULL` 会作为独立分组显示；记录数统计全部行，非空计数、合计和平均值按 SQLite 规则忽略聚合字段中的 `NULL`。
+
+仓库提供可重复生成的原创订单数据库，包含多个地区、多种商品，以及缺失的地区、商品和金额：
+
+```bash
+python3 examples/group_summary/create_demo.py
+sqlite-scout open examples/group_summary/orders.db
+```
+
+在网页中打开 `orders` 表的详情，选择 `region` 和 `product` 分组，再统计订单数、金额合计和金额平均值。空地区与空商品也会出现在汇总结果中。
+
+同一汇总也可以从命令行生成，并将完整结果导出为 CSV：
+
+```bash
+sqlite-scout summarize examples/group_summary/orders.db orders \
+  --group-by region --group-by product \
+  --count --sum amount --avg amount \
+  --csv /tmp/orders-summary.csv --show-sql
+```
+
+使用 `--count-non-null amount` 可统计金额非空的订单数。网页与 CLI 展示的 SQL 都可以直接执行并用于核对汇总结果。
+
 ## 浏览外键关联
 
-SQLite Scout 使用数据库中声明的外键展示关联入口。单列和复合外键都可以直接打开匹配记录列表，列表会显示目标表与匹配数量。在详情中也可以查看哪些记录引用当前记录。空外键或没有匹配目标记录时，关联结果为空。整个过程使用只读连接，不会修改源数据库。
+SQLite Scout 使用数据库中声明的外键展示关联入口。单列和复合外键都可以直接打开匹配记录列表，列表会显示目标表与匹配数量。在详情中也可以查看哪些记录引用当前记录。空外键或没有匹配目标记录时，关联结果为空。列表支持分页、返回来源记录，并可展开查看实际查询条件。
+
+数据库没有声明外键时，可在记录详情的“手动配置关联”中选择另一张表，再逐组指定当前记录字段与关联表字段的对应关系；复合字段映射也可以保存。页面会标记关系来自“数据库外键”还是“用户指定”，程序不会猜测字段关系。手动配置保存在数据库旁的独立 `<数据库文件名>.sqlite-scout.json` 文件中，源数据库仍以只读方式打开。
 
 生成客户、订单和订单明细示例数据库并立即打开网页：
 
@@ -47,7 +101,44 @@ SQLite Scout 使用数据库中声明的外键展示关联入口。单列和复�
 python examples/related_rows/create_demo.py && sqlite-scout open examples/related_rows/shop.db
 ```
 
-在网页中打开客户记录，再进入关联订单和订单明细；也可以从订单或明细记录查看反向引用。
+示例包含客户、订单、订单明细和没有声明外键的旧系统订单。在网页中打开订单 5001，可沿外键进入客户林晓（上海），再从客户记录查看其 2 条关联订单；重新打开订单 5001 可查看 2 条订单明细。手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留。完整页面操作步骤与本轮浏览器实测记录见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。
+
+## 对比两个 SQLite 备份
+
+快照对比会以只读方式打开两个数据库，列出新增、删除的表和字段变化，并按主键比较记录，显示新增、删除和逐列修改。无主键的表不会尝试猜测记录对应关系；可以通过 `--key` 为指定表提供关联键。报告是可离线打开的 HTML 文件，修改记录的前后值可展开查看。
+
+仓库附带一组可直接运行的小型示例数据库，也可以随时重新生成：
+
+```bash
+python examples/snapshot_diff/create_demo.py
+python -m sqlite_scout.snapshot_diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --html diff.html
+```
+
+示例命令会在终端显示结构和记录摘要，例如：
+
+```text
+表：新增 1，删除 1，字段变化 1
+可比较记录变化：新增 4，删除 4，修改 3
+【字段变化】customers（行数：2 → 2）
+  + 字段 city：TEXT，非空
+  - 字段 email：TEXT，非空
+```
+
+打开生成的 `diff.html` 后，点击每条记录的摘要即可展开逐列的变化前后值；报告文件不依赖在线服务。
+
+如果已安装命令行工具，也可以运行：
+
+```bash
+sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --html diff.html
+```
+
+只看指定表，或为无主键的表指定关联键：
+
+```bash
+python -m sqlite_scout.snapshot_diff before.db after.db --table events --key events=event_id --html diff.html
+```
+
+终端会显示变化摘要和报告位置；`diff.html` 不需要网络服务或浏览器扩展，直接用浏览器打开即可。整个过程不会修改输入数据库。
 
 ## 比较两个 SQLite 快照
 

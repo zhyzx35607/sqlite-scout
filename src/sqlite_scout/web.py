@@ -18,9 +18,15 @@ from urllib.parse import quote
 
 from flask import Flask, Response, jsonify, render_template, request
 
+from .db import DatabaseError
+from .group_summary import run_group_summary
 from .related_rows import record_payload as _record_payload
 from .related_rows import record_key_fields as _record_key_fields
 from .related_rows import related_payload as _related_payload
+from .row_filter import build_select_query as _build_filter_query
+from .row_filter import query_rows as _query_filter_rows
+from .row_filter_ui import stream_csv as _stream_filter_csv
+from .related_rows import save_manual_relation as _save_manual_relation
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -169,6 +175,43 @@ def _table_payload(path: str | Path, table: str, page: int, page_size: int) -> d
         }
 
 
+def _filter_options(body: Any) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise ValueError("筛选请求格式错误")
+    table = body.get("table")
+    filters = body.get("filters", [])
+    columns = body.get("columns")
+    sort_by = body.get("sort_by")
+    descending = body.get("descending", False)
+    page = body.get("page", 1)
+    page_size = body.get("page_size", 25)
+    if not isinstance(table, str) or not table:
+        raise ValueError("请选择要筛选的数据表")
+    if not isinstance(filters, list):
+        raise ValueError("筛选条件格式错误")
+    if columns is not None and (
+        not isinstance(columns, list) or any(not isinstance(column, str) for column in columns)
+    ):
+        raise ValueError("展示字段格式错误")
+    if sort_by is not None and not isinstance(sort_by, str):
+        raise ValueError("排序字段格式错误")
+    if not isinstance(descending, bool):
+        raise ValueError("排序方向格式错误")
+    if not isinstance(page, int) or isinstance(page, bool):
+        raise ValueError("页码格式错误")
+    if not isinstance(page_size, int) or isinstance(page_size, bool):
+        raise ValueError("每页数量格式错误")
+    return {
+        "table": table,
+        "filters": filters,
+        "columns": columns,
+        "sort_by": sort_by,
+        "descending": descending,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
 def _query_payload(path: str | Path, sql: str) -> dict[str, Any]:
     statement = _validate_read_only(sql)
     with _connect(path) as connection:
@@ -224,6 +267,36 @@ def _stream_csv_response(path: str | Path, sql: str) -> Response:
     return response
 
 
+def _group_summary_csv_response(result: Any) -> Response:
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(result.columns)
+    writer.writerows(
+        [value.hex() if isinstance(value, bytes) else value for value in row]
+        for row in result.rows
+    )
+    response = Response("\ufeff" + output.getvalue(), mimetype="text/csv; charset=utf-8")
+    response.headers["Content-Disposition"] = "attachment; filename=sqlite-scout-group-summary.csv"
+    return response
+
+
+def _group_summary_request(body: Any) -> tuple[str, list[str], list[dict[str, str]]]:
+    if not isinstance(body, dict):
+        raise ValueError("汇总请求格式无效。")
+    table = body.get("table", "")
+    group_by = body.get("group_by", [])
+    metrics = body.get("metrics", [])
+    if not isinstance(table, str) or not isinstance(group_by, list) or not isinstance(metrics, list):
+        raise ValueError("汇总请求中的表名、分组字段或统计项格式无效。")
+    return table, group_by, metrics
+
+
+def _group_summary_sql(database: Path, body: Any) -> tuple[str, Any]:
+    table, group_by, metrics = _group_summary_request(body)
+    with _connect(database) as connection:
+        return run_group_summary(connection, table, group_by, metrics)
+
+
 def create_app(db_path: str | Path) -> Flask:
     """创建绑定到 ``db_path`` 的只读网页应用。"""
 
@@ -271,6 +344,27 @@ def create_app(db_path: str | Path) -> Flask:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
 
+    @app.post("/api/group-summary")
+    def group_summary_api() -> Response:
+        try:
+            sql, result = _group_summary_sql(database, request.get_json(silent=True))
+        except (DatabaseError, KeyError, TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({
+            "sql": sql,
+            "columns": result.columns,
+            "rows": [[_json_value(value) for value in row] for row in result.rows],
+            "count": len(result.rows),
+        })
+
+    @app.post("/api/group-summary/csv")
+    def group_summary_csv() -> Response:
+        try:
+            _sql, result = _group_summary_sql(database, request.get_json(silent=True))
+            return _group_summary_csv_response(result)
+        except (DatabaseError, KeyError, TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+
     @app.get("/api/record/<path:table>")
     def record_api(table: str) -> Response:
         try:
@@ -278,7 +372,7 @@ def create_app(db_path: str | Path) -> Flask:
             if not isinstance(key, dict):
                 raise ValueError("记录主键必须是 JSON 对象")
             with _connect(database) as connection:
-                payload = _record_payload(connection, table, key)
+                payload = _record_payload(connection, table, key, db_path=database)
             payload["values"] = {
                 column: _json_value(value) for column, value in payload["values"].items()
             }
@@ -301,14 +395,69 @@ def create_app(db_path: str | Path) -> Flask:
                     relation_id,
                     request.args.get("page", 1, type=int),
                     request.args.get("page_size", 25, type=int),
+                    db_path=database,
                 )
             payload["rows"] = [
                 {column: _json_value(value) for column, value in row.items()}
                 for row in payload["rows"]
             ]
+            if payload.get("query"):
+                payload["query"]["parameters"] = [
+                    _json_value(value) for value in payload["query"].get("parameters", [])
+                ]
         except (KeyError, ValueError, json.JSONDecodeError, sqlite3.Error, StopIteration) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
+
+    @app.post("/api/filter")
+    def row_filter_api() -> Response:
+        try:
+            options = _filter_options(request.get_json(silent=True))
+            with _connect(database) as connection:
+                payload = _query_filter_rows(connection, **options)
+            payload["rows"] = [
+                [_json_value(value) for value in row] for row in payload["rows"]
+            ]
+            payload["params"] = [_json_value(value) for value in payload["params"]]
+        except (TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(payload)
+
+    @app.post("/filter.csv")
+    def row_filter_csv() -> Response:
+        connection: sqlite3.Connection | None = None
+        try:
+            options = _filter_options(request.get_json(silent=True))
+            connection = _connect(database)
+            sql, params = _build_filter_query(
+                connection,
+                options["table"],
+                options["filters"],
+                options["columns"],
+                options["sort_by"],
+                options["descending"],
+            )
+            return _stream_filter_csv(connection, sql, params)
+        except (TypeError, ValueError, sqlite3.Error) as exc:
+            if connection is not None:
+                connection.close()
+            return jsonify({"error": str(exc)}), 400
+
+    @app.post("/api/related/config")
+    def save_related_config_api() -> Response:
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({"error": "关联配置格式无效。"}), 400
+        try:
+            table = str(body.get("table", ""))
+            related_table = str(body.get("related_table", ""))
+            columns = body.get("columns", [])
+            if not isinstance(columns, list):
+                raise ValueError("请至少选择一组字段对应关系。")
+            relation = _save_manual_relation(database, table, related_table, columns)
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"relation": relation})
 
     @app.post("/api/query")
     def query_api() -> Response:

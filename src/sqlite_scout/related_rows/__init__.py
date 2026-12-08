@@ -1,10 +1,16 @@
-"""读取 SQLite 已声明的外键并查询双向关联记录。"""
+"""读取 SQLite 外键和本地手动配置，并查询双向关联记录。"""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import sqlite3
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 
 @dataclass(frozen=True)
@@ -152,6 +158,7 @@ def _relationship(
         "direction": "outgoing" if outgoing else "incoming",
         "table": foreign_key.table if outgoing else foreign_key.source_table,
         "label": label,
+        "source": "database",
         "count": count,
         "columns": [
             {"record_column": current, "related_column": related}
@@ -164,6 +171,7 @@ def _relationships(
     connection: sqlite3.Connection,
     table: str,
     record: dict[str, Any],
+    db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     relationships = [
         _relationship(connection, table, record, foreign_key, outgoing=True)
@@ -175,11 +183,51 @@ def _relationships(
                 relationships.append(
                     _relationship(connection, table, record, foreign_key, outgoing=False)
                 )
+    database = Path(db_path) if db_path is not None else _connection_database_path(connection)
+    if database is not None:
+        for manual in list_manual_relations(database):
+            if manual["source_table"].casefold() == table.casefold():
+                current_columns = [pair["source_column"] for pair in manual["columns"]]
+                related_columns = [pair["target_column"] for pair in manual["columns"]]
+                related_table = manual["target_table"]
+                direction = "outgoing"
+            elif manual["target_table"].casefold() == table.casefold():
+                current_columns = [pair["target_column"] for pair in manual["columns"]]
+                related_columns = [pair["source_column"] for pair in manual["columns"]]
+                related_table = manual["source_table"]
+                direction = "incoming"
+            else:
+                continue
+            count = _count_mapping_matches(
+                connection,
+                related_table,
+                related_columns,
+                [record.get(column) for column in current_columns],
+            )
+            relationships.append(
+                {
+                    "id": manual["id"],
+                    "direction": direction,
+                    "table": related_table,
+                    "label": f"查看 {related_table}" if direction == "outgoing" else f"查看 {related_table}（反向引用）",
+                    "count": count,
+                    "columns": [
+                        {"record_column": current, "related_column": related}
+                        for current, related in zip(current_columns, related_columns)
+                    ],
+                    "source": "manual",
+                }
+            )
     return relationships
 
 
-def record_payload(connection: sqlite3.Connection, table: str, key: dict[str, Any]) -> dict[str, Any]:
-    """读取主键定位的记录及其所有已声明外键关系。"""
+def record_payload(
+    connection: sqlite3.Connection,
+    table: str,
+    key: dict[str, Any],
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """读取主键定位的记录及其数据库声明和用户指定的关联。"""
 
     primary_key, values = _record(connection, table, key)
     columns = list(values)
@@ -189,7 +237,7 @@ def record_payload(connection: sqlite3.Connection, table: str, key: dict[str, An
         "values": values,
         "primary_key": primary_key,
         "record_key": key,
-        "relationships": _relationships(connection, table, values),
+        "relationships": _relationships(connection, table, values, db_path),
     }
 
 
@@ -200,8 +248,9 @@ def related_payload(
     relation_id: str,
     page: int = 1,
     page_size: int = 25,
+    db_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """按一条已声明的外键查询正向关联或反向引用记录。"""
+    """按数据库声明或用户指定的关联查询正向记录或反向引用。"""
 
     if page < 1:
         raise ValueError("页码必须大于等于 1")
@@ -209,61 +258,53 @@ def related_payload(
         raise ValueError("每页数量必须在 1 到 100 之间")
 
     _record_primary_key, values = _record(connection, table, key)
-    relationships = _relationships(connection, table, values)
+    relationships = _relationships(connection, table, values, db_path)
     relationship = next((item for item in relationships if item["id"] == relation_id), None)
     if relationship is None:
         raise KeyError("找不到指定的外键关系")
 
-    if relationship["direction"] == "outgoing":
-        identifier = int(relation_id.removeprefix("out:"))
-        foreign_key = next(fk for fk in _foreign_keys(connection, table) if fk.identifier == identifier)
-        related_table = foreign_key.table
-        predicates = [(target, values[source]) for source, target in foreign_key.columns]
-    else:
-        prefix, identifier_text = relation_id.rsplit(":", 1)
-        referencing_table = prefix.removeprefix("in:")
-        identifier = int(identifier_text)
-        foreign_key = next(
-            fk
-            for fk in _foreign_keys(connection, referencing_table)
-            if fk.identifier == identifier and fk.table.casefold() == table.casefold()
-        )
-        related_table = referencing_table
-        predicates = [(source, values[target]) for source, target in foreign_key.columns]
+    related_table = relationship["table"]
+    predicates = [
+        (column["related_column"], values[column["record_column"]])
+        for column in relationship["columns"]
+    ]
 
     schema = connection.execute(f"PRAGMA table_info({_identifier(related_table)})").fetchall()
     columns = [str(row[1]) for row in schema]
     primary_key, rowid = record_key_fields(connection, related_table)
-    if any(value is None for _, value in predicates):
-        rows: list[dict[str, Any]] = []
-        record_keys: list[dict[str, Any] | None] = []
-        total = 0
+    where = " AND ".join(f"{_identifier(column)} = ?" for column, _ in predicates)
+    parameters = [value for _, value in predicates]
+    total = int(
+        connection.execute(
+            f"SELECT COUNT(*) FROM {_identifier(related_table)} WHERE {where}", parameters
+        ).fetchone()[0]
+    )
+    prefix = f"{_identifier(rowid)}, " if rowid else ""
+    order_columns = primary_key or ([rowid] if rowid else [])
+    order_by = (
+        " ORDER BY " + ", ".join(_identifier(column) for column in order_columns)
+        if order_columns
+        else ""
+    )
+    query = (
+        f"SELECT {prefix}* FROM {_identifier(related_table)} WHERE {where}"
+        f"{order_by} LIMIT ? OFFSET ?"
+    )
+    query_parameters = [*parameters, page_size, (page - 1) * page_size]
+    row_cursor = connection.execute(query, query_parameters)
+    fetched_rows = row_cursor.fetchall()
+    if rowid:
+        record_keys = [{"__rowid__": row[0]} for row in fetched_rows]
+        rows = [
+            {column: row[index + 1] for index, column in enumerate(columns)}
+            for row in fetched_rows
+        ]
     else:
-        where = " AND ".join(f"{_identifier(column)} = ?" for column, _ in predicates)
-        parameters = [value for _, value in predicates]
-        total = int(
-            connection.execute(
-                f"SELECT COUNT(*) FROM {_identifier(related_table)} WHERE {where}", parameters
-            ).fetchone()[0]
-        )
-        prefix = f"{_identifier(rowid)}, " if rowid else ""
-        row_cursor = connection.execute(
-            f"SELECT {prefix}* FROM {_identifier(related_table)} WHERE {where} LIMIT ? OFFSET ?",
-            [*parameters, page_size, (page - 1) * page_size],
-        )
-        fetched_rows = row_cursor.fetchall()
-        if rowid:
-            record_keys = [{"__rowid__": row[0]} for row in fetched_rows]
-            rows = [
-                {column: row[index + 1] for index, column in enumerate(columns)}
-                for row in fetched_rows
-            ]
-        else:
-            record_keys = [
-                {column: row[column] for column in primary_key} if primary_key else None
-                for row in fetched_rows
-            ]
-            rows = [{column: row[column] for column in columns} for row in fetched_rows]
+        record_keys = [
+            {column: row[column] for column in primary_key} if primary_key else None
+            for row in fetched_rows
+        ]
+        rows = [{column: row[column] for column in columns} for row in fetched_rows]
 
     return {
         "relation": relationship,
@@ -276,4 +317,142 @@ def related_payload(
         "page": page,
         "page_size": page_size,
         "pages": max(1, (total + page_size - 1) // page_size),
+        "query": {"sql": query, "parameters": query_parameters},
     }
+
+
+def _connection_database_path(connection: sqlite3.Connection) -> Path | None:
+    """从 SQLite 主连接读取源文件路径；内存数据库没有可保存本地配置的位置。"""
+
+    row = connection.execute("PRAGMA database_list").fetchone()
+    if row is None or not row[2]:
+        return None
+    return Path(str(row[2])).resolve()
+
+
+def _config_path(db_path: str | Path) -> Path:
+    database = Path(db_path).expanduser().resolve()
+    return database.with_name(database.name + ".sqlite-scout.json")
+
+
+def list_manual_relations(
+    db_path: str | Path,
+    table: str | None = None,
+) -> list[dict[str, Any]]:
+    """读取该数据库对应的本地手动关联 sidecar，可按任一端表名过滤。"""
+
+    path = _config_path(db_path)
+    try:
+        document = (
+            json.loads(path.read_text(encoding="utf-8"))
+            if path.exists()
+            else {"version": 1, "relations": []}
+        )
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"无法读取本地关联配置：{exc}") from exc
+    if (
+        not isinstance(document, dict)
+        or document.get("version") != 1
+        or not isinstance(document.get("relations"), list)
+    ):
+        raise ValueError("本地关联配置格式不正确")
+    relations = document["relations"]
+    if table is not None:
+        relations = [
+            relation
+            for relation in relations
+            if isinstance(relation, dict)
+            and table.casefold()
+            in {
+                str(relation.get("source_table", "")).casefold(),
+                str(relation.get("target_table", "")).casefold(),
+            }
+        ]
+    return [relation for relation in relations if isinstance(relation, dict)]
+
+
+def save_manual_relation(
+    db_path: str | Path,
+    table: str,
+    related_table: str,
+    columns: list[dict[str, str] | tuple[str, str]],
+) -> dict[str, Any]:
+    """将用户明确选择的字段映射写入源数据库旁的独立 JSON sidecar。"""
+
+    if not columns:
+        raise ValueError("至少需要选择一组关联字段")
+    database = Path(db_path).expanduser().resolve()
+    uri = f"file:{quote(database.as_posix(), safe='/:')}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True)
+    try:
+        _require_table(connection, table)
+        _require_table(connection, related_table)
+        source_columns = {
+            str(row[1])
+            for row in connection.execute(f"PRAGMA table_info({_identifier(table)})")
+        }
+        target_columns = {
+            str(row[1])
+            for row in connection.execute(f"PRAGMA table_info({_identifier(related_table)})")
+        }
+    finally:
+        connection.close()
+
+    pairs: list[dict[str, str]] = []
+    for pair in columns:
+        if isinstance(pair, dict):
+            source_column = str(pair.get("record_column", pair.get("source_column", "")))
+            target_column = str(pair.get("related_column", pair.get("target_column", "")))
+        else:
+            source_column, target_column = map(str, pair)
+        if source_column not in source_columns:
+            raise ValueError(f"表 {table} 中找不到字段：{source_column}")
+        if target_column not in target_columns:
+            raise ValueError(f"表 {related_table} 中找不到字段：{target_column}")
+        pairs.append({"source_column": source_column, "target_column": target_column})
+    if (
+        len({pair["source_column"] for pair in pairs}) != len(pairs)
+        or len({pair["target_column"] for pair in pairs}) != len(pairs)
+    ):
+        raise ValueError("关联字段不能重复")
+
+    identity = json.dumps([table, related_table, pairs], ensure_ascii=False, separators=(",", ":"))
+    relation = {
+        "id": "manual:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16],
+        "source_table": table,
+        "target_table": related_table,
+        "columns": pairs,
+    }
+    path = _config_path(database)
+    existing = list_manual_relations(database)
+    existing = [item for item in existing if item.get("id") != relation["id"]]
+    existing.append(relation)
+    document = {"version": 1, "relations": existing}
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False
+        ) as handle:
+            temporary_path = Path(handle.name)
+            json.dump(document, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(temporary_path, path)
+    except OSError as exc:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise ValueError(f"无法保存本地关联配置：{exc}") from exc
+    return relation
+
+
+def _count_mapping_matches(
+    connection: sqlite3.Connection,
+    table: str,
+    columns: list[str],
+    values: list[Any],
+) -> int:
+    where = " AND ".join(f"{_identifier(column)} = ?" for column in columns)
+    return int(
+        connection.execute(
+            f"SELECT COUNT(*) FROM {_identifier(table)} WHERE {where}", values
+        ).fetchone()[0]
+    )
