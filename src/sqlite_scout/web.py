@@ -399,9 +399,11 @@ def create_app(db_path: str | Path) -> Flask:
     from .snapshot_diff_ui import create_blueprint
     from .query_notebook_ui import create_blueprint as create_query_notebook_blueprint
     from .schema_compare_ui import create_blueprint as create_schema_compare_blueprint
+    from .table_compare_ui import create_blueprint as create_table_compare_blueprint
 
     app.register_blueprint(create_blueprint(), url_prefix="/snapshot-diff")
     app.register_blueprint(create_schema_compare_blueprint(), url_prefix="/schema-compare")
+    app.register_blueprint(create_table_compare_blueprint(), url_prefix="/table-compare")
 
     def run_notebook_query(
         query: dict[str, Any], parameters: dict[str, Any], page: int, page_size: int

@@ -334,7 +334,7 @@ def verify_cli_help(scout: Path, environment: dict[str, str]) -> None:
         )
         assert all(label in result.stdout for label in expected), f"命令行帮助缺少简体中文文案：{arguments}"
         assert "usage:" not in result.stdout, f"命令行帮助仍显示英文标题：{arguments}"
-        for placeholder in (" database", " table", " sql ", " HOST", " PORT", " PAGE", " PAGE_SIZE", " MAX_ROWS"):
+        for placeholder in (" database", " table ", " sql ", " HOST", " PORT", " PAGE", " PAGE_SIZE", " MAX_ROWS"):
             assert placeholder not in result.stdout, f"命令行帮助仍显示英文占位符 {placeholder}：{arguments}"
 
 

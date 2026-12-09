@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import sqlite3
@@ -174,6 +175,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="为表指定唯一关联字段（可为复合键）；可重复使用",
     )
 
+    table_compare = subparsers.add_parser(
+        "table-compare",
+        help="按唯一键比较两份 SQLite 快照中的对应表",
+        description="列出指定表的新增、删除和修改记录。唯一键在两份快照中都必须非空且唯一。CSV 中的 SQL NULL 标记为“（SQL NULL）”。",
+    )
+    table_compare.add_argument("before", metavar="变化前数据库", help="变化前的 SQLite 文件")
+    table_compare.add_argument("after", metavar="变化后数据库", help="变化后的 SQLite 文件")
+    table_compare.add_argument("--table", required=True, metavar="表", help="变化前快照中要比较的表名")
+    table_compare.add_argument(
+        "--after-table", metavar="表", help="变化后快照中的对应表名，默认与 --table 相同",
+    )
+    table_compare.add_argument(
+        "--key", required=True, metavar="字段[,字段...]",
+        help="唯一键字段；复合键用逗号分隔，如 --key 地区,编号",
+    )
+    table_compare.add_argument(
+        "--type", dest="change_type", choices=("新增", "删除", "修改"),
+        metavar="类型", help="只显示并导出一种差异类型，默认显示全部",
+    )
+    table_compare.add_argument("--csv", metavar="文件", help="导出差异 CSV（UTF-8；SQL NULL 标记为“（SQL NULL）”）")
+
     schema_compare = subparsers.add_parser(
         "schema-compare",
         aliases=["结构对比"],
@@ -226,6 +248,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 path = write_html(result, args.html)
                 print(f"\n已导出离线 HTML 报告：{path}")
             return 0
+        if args.command == "table-compare":
+            return _table_compare(args)
         if args.command in {"schema-compare", "结构对比"}:
             return _schema_compare(args)
         if args.command in {"关系图", "diagram"}:
@@ -269,6 +293,94 @@ def _schema_compare(args: argparse.Namespace) -> int:
         path = write_html(result, args.html)
         print(f"\n已导出离线结构对比报告：{path}")
     return 0
+
+
+def _table_compare(args: argparse.Namespace) -> int:
+    from .table_compare import TableCompareError, compare_table
+
+    key_columns = [part.strip() for part in args.key.split(",") if part.strip()]
+    if not key_columns:
+        raise TableCompareError("请至少指定一个唯一键字段。")
+
+    result = compare_table(
+        args.before, args.after, args.table, key_columns, after_table=args.after_table
+    )
+    records = [
+        record for record in result["records"]
+        if args.change_type is None or record["status"] == args.change_type
+    ]
+    counts = result["counts"]
+    print("SQLite 表数据对比")
+    print(f"变化前：{result['before']}")
+    print(f"变化后：{result['after']}")
+    print(f"表：{result['table']} → {result['after_table']}；唯一键：{', '.join(result['key_columns'])}")
+    print(f"共同字段（比较范围）：{', '.join(result['common_columns']) or '（无）'}")
+    print(f"仅变化前有：{', '.join(result['before_only_columns']) or '（无）'}")
+    print(f"仅变化后有：{', '.join(result['after_only_columns']) or '（无）'}")
+    print(f"差异总数：新增 {counts['新增']}，删除 {counts['删除']}，修改 {counts['修改']}")
+    if args.change_type:
+        print(f"当前筛选：{args.change_type}（{len(records)} 条）")
+
+    if not records:
+        print("（没有符合条件的差异）")
+    for record in records:
+        key_text = json.dumps(record["key"], ensure_ascii=False, default=_table_compare_json_value)
+        print(f"\n【{record['status']}】唯一键 {key_text}")
+        for change in record["changes"]:
+            if record["before"] is None:
+                before_text = "（该行不存在）"
+            else:
+                before_text = _table_compare_display(change["before"])
+            if record["after"] is None:
+                after_text = "（该行不存在）"
+            else:
+                after_text = _table_compare_display(change["after"])
+            print(f"  {change['column']}：{before_text} → {after_text}")
+
+    if args.csv:
+        destination = Path(args.csv).expanduser().resolve()
+        input_paths = {
+            Path(args.before).expanduser().resolve(),
+            Path(args.after).expanduser().resolve(),
+        }
+        if destination in input_paths or (
+            destination.exists() and any(destination.samefile(path) for path in input_paths)
+        ):
+            raise ValueError("CSV 路径不能覆盖变化前或变化后的数据库文件。")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["变化类型", "唯一键", "字段", "变化前", "变化后"])
+            for record in records:
+                key_text = json.dumps(record["key"], ensure_ascii=False, default=_table_compare_json_value)
+                for change in record["changes"]:
+                    before_value = "（该行不存在）" if record["before"] is None else _table_compare_csv_value(change["before"])
+                    after_value = "（该行不存在）" if record["after"] is None else _table_compare_csv_value(change["after"])
+                    writer.writerow(
+                        [record["status"], key_text, change["column"], before_value, after_value]
+                    )
+        print(f"\n已导出差异 CSV：{destination}")
+    return 0
+
+
+def _table_compare_display(value: object) -> str:
+    if value is None:
+        return "（SQL NULL）"
+    if isinstance(value, bytes):
+        return f"0x{value.hex()}"
+    return str(value)
+
+
+def _table_compare_csv_value(value: object) -> object:
+    if isinstance(value, bytes):
+        return value.hex()
+    return "（SQL NULL）" if value is None else value
+
+
+def _table_compare_json_value(value: object) -> object:
+    if isinstance(value, bytes):
+        return {"bytes_hex": value.hex()}
+    return str(value)
 
 
 def _relationship_diagram(args: argparse.Namespace) -> int:

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQLite Scout · 表数据对比</title>
+  <link rel="stylesheet" href="{{ url_for('table_compare.static', filename='table_compare.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a href="/" class="brand">SQLite Scout</a>
+    <span class="readonly">🔒 只读比较 · 不会修改数据库</span>
+  </header>
+  <main>
+    <section class="intro">
+      <p class="eyebrow">SQLite 快照</p>
+      <h1>对比两份数据库中的表数据</h1>
+      <p>选择两份快照、对应的表和一个或多个匹配字段，查看新增、删除与修改的记录。</p>
+    </section>
+
+    <section class="panel setup">
+      <div class="file-grid">
+        <label>变化前的数据库
+          <input id="before-file" type="file" accept=".db,.sqlite,.sqlite3,application/x-sqlite3">
+        </label>
+        <label>变化后的数据库
+          <input id="after-file" type="file" accept=".db,.sqlite,.sqlite3,application/x-sqlite3">
+        </label>
+      </div>
+      <div class="selection-grid">
+        <div class="table-choice">
+          <label>变化前的表
+            <select id="before-table-select" disabled><option>先选择两份数据库</option></select>
+          </label>
+          <label>变化后的表
+            <select id="after-table-select" disabled><option>先选择两份数据库</option></select>
+          </label>
+        </div>
+        <div class="key-choice">
+          <span class="label">匹配字段</span>
+          <div id="key-fields" class="key-fields" aria-label="选择匹配字段"></div>
+          <small>可选择一个字段或组合字段。匹配键在变化前和变化后的表中都必须非空且唯一；重复或空值会阻止比较。</small>
+        </div>
+      </div>
+      <div class="setup-footer">
+        <span id="table-counts" class="muted"></span>
+        <button id="compare-button" class="primary" type="button" disabled>开始比较</button>
+      </div>
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="results" class="panel hidden" aria-live="polite">
+      <div class="results-heading">
+        <div>
+          <p class="eyebrow">记录差异</p>
+          <h2 id="result-title"></h2>
+          <p id="result-meta" class="muted"></p>
+        </div>
+        <button id="download-csv" type="button">导出当前筛选 CSV</button>
+      </div>
+      <div id="counts" class="counts"></div>
+      <section class="columns-box">
+        <h3>字段比较范围</h3>
+        <p><strong>两边都有的字段</strong>参与记录值比较；只在一侧出现的字段会列出，但不会作为同名字段比较。</p>
+        <dl>
+          <dt>同名字段</dt><dd id="common-columns"></dd>
+          <dt>仅变化前存在</dt><dd id="before-only-columns"></dd>
+          <dt>仅变化后存在</dt><dd id="after-only-columns"></dd>
+        </dl>
+      </section>
+      <div class="filters">
+        <label>差异类型
+          <select id="status-filter">
+            <option value="全部">全部</option><option value="新增">新增</option>
+            <option value="删除">删除</option><option value="修改">修改</option>
+          </select>
+        </label>
+        <label class="search-filter">筛选记录
+          <input id="record-filter" type="search" placeholder="搜索匹配值或字段名">
+        </label>
+      </div>
+      <div id="record-list" class="record-list"></div>
+      <div class="pager">
+        <button id="previous-page" type="button">上一页</button>
+        <span id="page-label"></span>
+        <button id="next-page" type="button">下一页</button>
+      </div>
+    </section>
+  </main>
+  <footer>浏览器只上传所选文件供本地服务临时比较；比较过程以只读方式打开数据库，临时文件随请求清理。</footer>
+  <script src="{{ url_for('table_compare.static', filename='table_compare.js') }}"></script>
+</body>
+</html>

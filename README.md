@@ -203,6 +203,29 @@ sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.
 sqlite-scout open examples/snapshot_diff/before.db
 ```
 
+## 按键比较两份快照中的表数据
+
+`table-compare` 专门比较两份 SQLite 文件中所选对应表的行数据，两侧表名可以不同。选择两侧都存在、非空且唯一的字段作为行键后，可筛选新增、删除或修改记录；展开修改记录会显示各比较字段的旧值和新值。页面会列出可比较的同名列及两侧独有列；独有列不参与修改判定，但新增或删除整行会显示该行所在一侧的字段值。命令和页面均以只读方式打开输入文件，CSV 使用 UTF-8 编码；SQL `NULL` 显示并导出为 `（SQL NULL）`，与文本值 `NULL`、空字符串及不存在的整行区分。
+
+仓库附带的订单快照包含新增、删除、字段修改、`NULL` 与中文值，并在两边各有一个独有列。可以重新生成快照，再按 `id` 比较并导出修改记录：
+
+```bash
+python examples/table_compare/create_demo.py
+sqlite-scout table-compare examples/table_compare/before.db examples/table_compare/after.db \
+  --table orders --key id --type 修改 --csv /tmp/orders-changed.csv
+```
+
+省略 `--type` 会显示全部差异；指定 `新增`、`删除` 或 `修改` 可只查看一种差异。`id` 必须在两份表中都存在、不能包含 `NULL`，并且每个值只能出现一次。若键为空或重复，命令和页面会说明无法可靠对应行的原因。CSV 导出包含差异类型、键值，以及修改字段的旧值和新值。
+
+`--table` 指定对比前的表；对比后的表默认同名。两侧表名不同时，额外指定 `--after-table`，例如 `--table 客户 --after-table 客户新版 --key 编号`。
+
+网页也可以直接比较这两份快照：先运行本地服务，再打开“表数据比较”页面，选择对比前与对比后的数据库文件、两侧的 `orders` 表和 `id` 键。可以在页面内切换新增、删除、修改筛选，展开修改项查看字段值，并下载 CSV。
+
+```bash
+sqlite-scout open examples/table_compare/before.db
+# 浏览器打开 http://127.0.0.1:8765/table-compare/
+```
+
 ## 命令行查询与导出
 
 不启动网页也可以在终端执行查询：

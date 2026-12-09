@@ -28,3 +28,5 @@ jobs:
         run: python scripts/smoke_query_charts.py
       - name: 验证结构比较真实文件流程
         run: python scripts/smoke_schema_compare.py
+      - name: 验证表数据快照比较
+        run: python scripts/smoke_table_compare.py
