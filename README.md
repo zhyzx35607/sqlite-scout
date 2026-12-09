@@ -278,9 +278,10 @@ sqlite-scout schema-compare --help
 python scripts/smoke_sqlite_scout.py
 python examples/data_profile/smoke.py
 python scripts/smoke_query_notebook.py
+python scripts/smoke_schema_compare.py
 ```
 
-字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果。GitHub Actions 会安装项目、检查 Python 语法、运行字段统计测试和上述端到端冒烟脚本。
+字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；结构比较脚本会使用真实 SQLite 文件检查 CLI、网页结果及 HTML 和 CSV 下载，并确认源文件未改变。GitHub Actions 会安装项目、检查 Python 语法、运行字段统计测试和上述端到端冒烟脚本。
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
 
