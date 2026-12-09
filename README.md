@@ -152,6 +152,26 @@ HTML 文件可直接用浏览器打开，SVG 可嵌入文档或图片查看器�
 
 原创中文数据库的在线关系图、离线文件与字段点击核对记录见[关系图浏览验收记录](docs/relationship-diagram-acceptance.md)。
 
+## 比较两个 SQLite 数据库的表结构
+
+`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。命令默认在终端显示易读报告，也可以同时导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
+
+仓库附带的两个真实 SQLite 示例具有不同结构：`orders` 表在旧库中有 `legacy_note` 字段，在新库中则改为 `channel` 字段。可以直接查看差异并导出报告：
+
+```bash
+sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db
+sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
+  --csv /tmp/schema-diff.csv --html /tmp/schema-diff.html
+```
+
+网页中也可比较任意两个本地 SQLite 文件：先打开 SQLite Scout，再从顶部导航进入“结构比较”，分别选择两个数据库，即可查看并排差异并下载 CSV 或 HTML 报告。
+
+```bash
+sqlite-scout open examples/snapshot_diff/before.db
+```
+
+`schema-compare` 比较数据库结构；下方的 `diff` 用于按主键或指定键比较表中的记录，两者解决不同问题。
+
 ## 比较两个 SQLite 快照
 
 `diff` 以只读方式打开两个数据库，列出新增或删除的表和字段，并比较同名表中的记录。默认按主键匹配；无主键时可以通过 `--key` 指定一个或多个唯一字段。若匹配字段存在重复值，命令会报告重复值并停止，避免误配记录。结果可导出为包含字段前后值的 CSV，也可生成可离线打开的 HTML 报告。
@@ -246,6 +266,7 @@ sqlite-scout query --help
 sqlite-scout query-notebook --help
 sqlite-scout profile --help
 sqlite-scout diff --help
+sqlite-scout schema-compare --help
 ```
 
 ## 从源码验证

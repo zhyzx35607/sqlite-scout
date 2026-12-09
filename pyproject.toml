@@ -25,4 +25,6 @@ sqlite_scout = [
   "snapshot_diff_ui/static/*",
   "query_notebook_ui/templates/*.html",
   "query_notebook_ui/static/*",
+  "schema_compare_ui/templates/*.html",
+  "schema_compare_ui/static/*",
 ]

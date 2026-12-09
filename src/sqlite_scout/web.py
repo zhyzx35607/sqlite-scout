@@ -392,8 +392,10 @@ def create_app(db_path: str | Path) -> Flask:
     app.config["SQLITE_SCOUT_DB"] = str(database)
     from .snapshot_diff_ui import create_blueprint
     from .query_notebook_ui import create_blueprint as create_query_notebook_blueprint
+    from .schema_compare_ui import create_blueprint as create_schema_compare_blueprint
 
     app.register_blueprint(create_blueprint(), url_prefix="/snapshot-diff")
+    app.register_blueprint(create_schema_compare_blueprint(), url_prefix="/schema-compare")
 
     def run_notebook_query(
         query: dict[str, Any], parameters: dict[str, Any], page: int, page_size: int

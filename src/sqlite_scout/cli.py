@@ -164,6 +164,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="为表指定唯一关联字段（可为复合键）；可重复使用",
     )
 
+    schema_compare = subparsers.add_parser(
+        "schema-compare",
+        aliases=["结构对比"],
+        help="只读比较两个 SQLite 数据库的表结构和索引",
+        description="比较两份数据库的表、字段、声明类型和索引差异，并可导出 CSV 或离线 HTML 报告。",
+    )
+    schema_compare.add_argument("before", metavar="基准数据库", help="作为基准的 SQLite 文件")
+    schema_compare.add_argument("after", metavar="对比数据库", help="用于比较的 SQLite 文件")
+    schema_compare.add_argument("--csv", metavar="文件", help="导出结构差异 CSV（UTF-8）")
+    schema_compare.add_argument("--html", metavar="文件", help="导出离线 HTML 审阅报告")
+
     diagram = subparsers.add_parser(
         "关系图",
         aliases=["diagram"],
@@ -203,6 +214,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 path = write_html(result, args.html)
                 print(f"\n已导出离线 HTML 报告：{path}")
             return 0
+        if args.command in {"schema-compare", "结构对比"}:
+            return _schema_compare(args)
         if args.command in {"关系图", "diagram"}:
             return _relationship_diagram(args)
         if args.command == "demo":
@@ -218,6 +231,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (DatabaseError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _schema_compare(args: argparse.Namespace) -> int:
+    from .schema_compare import compare_databases, format_report, write_csv, write_html
+
+    source_paths = {
+        Path(args.before).expanduser().resolve(),
+        Path(args.after).expanduser().resolve(),
+    }
+    output_paths = [Path(output).expanduser().resolve() for output in (args.csv, args.html) if output]
+    if len(output_paths) == 2 and output_paths[0] == output_paths[1]:
+        raise ValueError("CSV 与 HTML 报告必须使用不同的导出路径")
+    for output_path in output_paths:
+        if output_path in source_paths:
+            raise ValueError("报告导出路径不能覆盖任一源数据库文件")
+
+    result = compare_databases(args.before, args.after)
+    print(format_report(result))
+    if args.csv:
+        path = write_csv(result, args.csv)
+        print(f"\n已导出结构差异 CSV：{path}")
+    if args.html:
+        path = write_html(result, args.html)
+        print(f"\n已导出离线结构对比报告：{path}")
     return 0
 
 

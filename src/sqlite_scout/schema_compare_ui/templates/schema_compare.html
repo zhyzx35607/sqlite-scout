@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQLite Scout · 结构比较</title>
+  <link rel="stylesheet" href="{{ url_for('schema_compare.static', filename='schema_compare.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a href="/" class="brand">SQLite Scout</a>
+    <nav aria-label="主要导航">
+      <a href="/">返回数据库</a>
+      <span class="readonly">🔒 只读比较 · 不会修改源库</span>
+    </nav>
+  </header>
+  <main>
+    <section class="intro">
+      <p class="eyebrow">数据库结构</p>
+      <h1>并排比较两个 SQLite 数据库</h1>
+      <p>选择两个文件，查看表、字段定义和索引的新增、删除与变化，并下载报告。</p>
+    </section>
+
+    <form id="compare-form" class="panel" enctype="multipart/form-data">
+      <div class="file-grid">
+        <label for="before-file">对比前的数据库
+          <input id="before-file" name="before" type="file" accept=".db,.sqlite,.sqlite3,application/x-sqlite3" required>
+        </label>
+        <label for="after-file">对比后的数据库
+          <input id="after-file" name="after" type="file" accept=".db,.sqlite,.sqlite3,application/x-sqlite3" required>
+        </label>
+      </div>
+      <div class="actions">
+        <button id="compare-button" class="primary" type="submit">比较结构</button>
+        <button id="download-report" type="button" disabled>下载 HTML 报告</button>
+        <button id="download-csv" type="button" disabled>导出 CSV</button>
+      </div>
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+    </form>
+
+    <section id="results" class="panel hidden" aria-live="polite">
+      <div class="results-heading">
+        <div>
+          <p class="eyebrow">比较结果</p>
+          <h2>结构差异</h2>
+          <p id="result-meta" class="muted"></p>
+        </div>
+        <label class="unchanged-toggle"><input id="show-unchanged" type="checkbox"> 显示无变化的表</label>
+      </div>
+      <div id="counts" class="counts"></div>
+      <div id="table-results" class="table-results"></div>
+    </section>
+  </main>
+  <footer>文件仅在本机处理 · 比较期间以只读方式访问数据库</footer>
+  <script src="{{ url_for('schema_compare.static', filename='schema_compare.js') }}"></script>
+</body>
+</html>
