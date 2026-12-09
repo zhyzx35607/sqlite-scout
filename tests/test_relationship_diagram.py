@@ -7,11 +7,12 @@ import os
 import sqlite3
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from sqlite_scout.cli import main
 from sqlite_scout.db import SQLiteReader
-from sqlite_scout.relationship_diagram import build_diagram
+from sqlite_scout.relationship_diagram import build_diagram, render_html, render_svg
 from sqlite_scout.web import create_app
 
 
@@ -112,6 +113,42 @@ class RelationshipDiagramTests(unittest.TestCase):
             self.assertIn("不能覆盖源数据库文件", errors.getvalue())
             self.assertTrue(os.path.samefile(database, alias))
             self.assertEqual(file_digest(database), original_digest)
+
+    def test_composite_implicit_foreign_key_and_quoted_script_table_name(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "特殊名称.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.executescript(
+                    '''
+                    CREATE TABLE "货架""</script>" (
+                        "货架编号" TEXT NOT NULL,
+                        "租户编号" TEXT NOT NULL,
+                        PRIMARY KEY ("租户编号", "货架编号")
+                    );
+                    CREATE TABLE "储位" (
+                        "行号" INTEGER PRIMARY KEY,
+                        "货架" TEXT NOT NULL,
+                        "租户" TEXT NOT NULL,
+                        FOREIGN KEY ("租户", "货架") REFERENCES "货架""</script>"
+                    );
+                    '''
+                )
+
+            with SQLiteReader(database) as reader:
+                diagram = build_diagram(reader.connection)
+
+            self.assertEqual(
+                diagram["relationships"][0]["columns"],
+                [
+                    {"from": "租户", "to": "租户编号"},
+                    {"from": "货架", "to": "货架编号"},
+                ],
+            )
+            svg = render_svg(diagram)
+            ET.fromstring(svg)
+            document = render_html(diagram)
+            self.assertIn("货架&quot;&lt;/script&gt;", document)
+            self.assertEqual(document.count("</script>"), 1)
 
 
 if __name__ == "__main__":
