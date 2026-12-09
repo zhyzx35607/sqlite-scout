@@ -476,8 +476,10 @@ def create_app(db_path: str | Path) -> Flask:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
 
+    @app.get("/api/profile")
     @app.get("/api/profile/<path:table>")
-    def profile_api(table: str) -> Response:
+    def profile_api(table: str = "") -> Response:
+        table = table or request.args.get("table", "")
         try:
             with _connect(database) as connection:
                 payload = profile_table(connection, table)

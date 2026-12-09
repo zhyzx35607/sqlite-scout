@@ -125,7 +125,7 @@
     $("#profile-search").value = "";
     showNotice("正在分析字段…");
     try {
-      const response = await fetch(`/api/profile/${encodeURIComponent(table)}`);
+      const response = await fetch(`/api/profile?table=${encodeURIComponent(table)}`);
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "字段分析失败");
       if (activeTable !== table) return;
