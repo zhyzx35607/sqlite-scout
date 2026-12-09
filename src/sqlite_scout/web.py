@@ -29,6 +29,7 @@ from .row_filter_ui import stream_csv as _stream_filter_csv
 from .related_rows import save_manual_relation as _save_manual_relation
 from .query_notebook import QueryNotebookStore
 from .data_profile import profile_table
+from .relationship_diagram import build_diagram, render_svg
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -436,6 +437,17 @@ def create_app(db_path: str | Path) -> Flask:
             "index.html",
             db_path=str(database),
             tables=tables,
+        )
+
+    @app.get("/relationship-diagram/")
+    def relationship_diagram_page() -> str:
+        with _connect(database) as connection:
+            diagram = build_diagram(connection)
+        return render_template(
+            "relationship_diagram.html",
+            db_path=str(database),
+            tables=diagram["tables"],
+            svg=render_svg(diagram),
         )
 
     @app.get("/api/tables")

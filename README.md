@@ -33,6 +33,7 @@ sqlite-scout open /path/to/your.sqlite
 - 在表详情中按等于、包含、数值范围、日期文本范围及空值筛选记录，多个条件取交集；
 - 选择结果列、排序和分页，查看带参数的实际 SQL，并将全部匹配记录导出为 CSV；
 - 在记录详情中打开外键指向的记录，也可查看引用当前记录的记录；
+- 在“关系图”中浏览表、字段、主键及数据库声明的外键关系；
 - 在 SQL 编辑器中执行只读查询，结果显示在页面中；
 - 一键下载当前查询结果 CSV；
 - 在“查询笔记”中创建、编辑、复制和删除具名 SQL 查询，保存命名参数的中文说明，再次打开时填写参数即可运行并下载结果；
@@ -128,6 +129,26 @@ python examples/related_rows/create_demo.py && sqlite-scout open examples/relate
 ```
 
 示例包含客户、订单、订单明细和没有声明外键的旧系统订单。在网页中打开订单 5001，可沿外键进入客户林晓（上海），再从客户记录查看其 2 条关联订单；重新打开订单 5001 可查看 2 条订单明细。手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留。完整页面操作步骤与本轮浏览器实测记录见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。
+
+## 查看表关系图
+
+关系图根据 SQLite 中真实声明的主键与外键生成，显示表字段及字段间的关联。打开数据库网页后，点击顶部“关系图”入口（`/relationship-diagram/`）即可浏览结构。点击表卡片后，页面会显示字段名、类型以及主键和外键标记。未声明外键的表不会被猜测关联。
+
+使用上面的原创多表订单示例打开关系图：
+
+```bash
+python examples/related_rows/create_demo.py
+sqlite-scout open examples/related_rows/shop.db
+```
+
+也可以直接导出可离线分享的 HTML 或 SVG 文件：
+
+```bash
+sqlite-scout 关系图 examples/related_rows/shop.db --html /tmp/shop-关系图.html
+sqlite-scout 关系图 examples/related_rows/shop.db --svg /tmp/shop-关系图.svg
+```
+
+HTML 文件可直接用浏览器打开，SVG 可嵌入文档或图片查看器。导出命令以只读模式读取数据库，不会更改源文件。
 
 ## 比较两个 SQLite 快照
 

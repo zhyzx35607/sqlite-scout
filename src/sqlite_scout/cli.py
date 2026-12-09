@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 import threading
@@ -162,6 +163,17 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="表=字段[,字段...]",
         help="为表指定唯一关联字段（可为复合键）；可重复使用",
     )
+
+    diagram = subparsers.add_parser(
+        "关系图",
+        aliases=["diagram"],
+        help="导出 SQLite 表关系图",
+        description="从只读 SQLite 数据库导出包含字段、主键和外键关系的独立关系图。",
+    )
+    diagram.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    diagram_format = diagram.add_mutually_exclusive_group(required=True)
+    diagram_format.add_argument("--html", metavar="文件", help="导出可离线浏览的 HTML 文件")
+    diagram_format.add_argument("--svg", metavar="文件", help="导出 SVG 矢量图文件")
     return parser
 
 
@@ -191,6 +203,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 path = write_html(result, args.html)
                 print(f"\n已导出离线 HTML 报告：{path}")
             return 0
+        if args.command in {"关系图", "diagram"}:
+            return _relationship_diagram(args)
         if args.command == "demo":
             database = Path(args.database) if args.database else Path("examples") / "shop.sqlite"
             path = create_demo_database(database)
@@ -204,6 +218,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (DatabaseError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _relationship_diagram(args: argparse.Namespace) -> int:
+    from .relationship_diagram import build_diagram, render_html, render_svg
+
+    database = Path(args.database).expanduser().resolve()
+    destination = Path(args.html or args.svg).expanduser().resolve()
+    if destination == database or (
+        destination.exists() and os.path.samefile(destination, database)
+    ):
+        raise ValueError("关系图导出路径不能覆盖源数据库文件")
+
+    with SQLiteReader(database) as reader:
+        diagram = build_diagram(reader.connection)
+
+    document = render_html(diagram) if args.html else render_svg(diagram)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(document, encoding="utf-8")
+    print(f"已导出表关系图：{destination}")
     return 0
 
 
@@ -301,7 +335,7 @@ def _query_notebook(args: argparse.Namespace) -> int:
         for query in queries:
             descriptions = query["parameter_descriptions"]
             parameters = "、".join(
-                f"{name}（{descriptions[name]}）" if descriptions.get(name) else name
+                f":{name}（{descriptions[name]}）" if descriptions.get(name) else f":{name}"
                 for name in query["parameter_names"]
             ) or "无参数"
             print(f"{query['name']}\t{query['id']}\t参数：{parameters}")

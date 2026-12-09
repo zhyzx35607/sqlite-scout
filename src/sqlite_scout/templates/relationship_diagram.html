@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQLite Scout · 表关系图</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <style>
+    .relationship-page { max-width: 1600px; margin: 0 auto; padding: 22px 25px 30px; }
+    .relationship-panel { min-width: 0; }
+    .relationship-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 330px); gap: 18px; align-items: start; }
+    .diagram-viewport { min-width: 0; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #f4f7fb; }
+    .diagram-viewport svg { display: block; max-width: none; }
+    .table-details { max-height: 72vh; overflow: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+    .table-details h2 { margin: 0 0 8px; }
+    .table-details > p { margin: 0 0 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .table-details details { padding: 9px 0; border-top: 1px solid var(--line); }
+    .table-details summary { cursor: pointer; color: var(--ink); font-size: 12px; font-weight: 650; }
+    .table-details details[open] summary { color: var(--blue); }
+    .field-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 11px; }
+    .field-table th, .field-table td { padding: 6px 5px; border-bottom: 1px solid #edf1f4; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    .field-table th { color: var(--muted); font-weight: 600; }
+    .field-flags { display: flex; flex-wrap: wrap; gap: 4px; }
+    .field-flag { padding: 2px 5px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); white-space: nowrap; font-size: 9px; }
+    .field-flag.foreign { background: #edf7f1; color: #466b5c; }
+    .table-node { cursor: pointer; }
+    .table-node:focus { outline: none; }
+    .table-node:focus rect, .table-node.selected rect { stroke: #1767a8; stroke-width: 2.5; }
+    .table-node:focus-visible rect { stroke: #1767a8; stroke-width: 3; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    @media (max-width: 900px) {
+      .relationship-page { padding: 14px; }
+      .relationship-layout { grid-template-columns: 1fr; }
+      .table-details { max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="brand">SQLite Scout</div>
+      <div class="subtitle">本地 SQLite 浏览、查询与导出</div>
+    </div>
+    <nav class="topbar-actions" aria-label="主要导航">
+      <a class="snapshot-link" href="/">返回数据库</a>
+      <div class="readonly-badge">🔒 只读模式 · 不会修改源库</div>
+    </nav>
+  </header>
+  <main class="relationship-page">
+    <section class="panel relationship-panel">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">数据库结构</p>
+          <h1>表关系图</h1>
+        </div>
+        <span class="table-meta">{{ tables|length }} 张表 · {{ db_path }}</span>
+      </div>
+      <div class="relationship-layout">
+        <div class="diagram-viewport" role="region" aria-label="SQLite 表关系图">{{ svg|safe }}</div>
+        <aside class="table-details" aria-labelledby="table-details-title">
+          <h2 id="table-details-title">表字段</h2>
+          <p>点击图中的表查看字段、类型和主外键标记。</p>
+          <p id="selected-table-status" class="sr-only" aria-live="polite">尚未选择数据表</p>
+          {% for table in tables %}
+          <details id="table-detail-{{ loop.index0 }}">
+            <summary>{{ table.name }}</summary>
+            <table class="field-table">
+              <thead><tr><th>字段</th><th>类型</th><th>键</th></tr></thead>
+              <tbody>
+                {% for field in table.fields %}
+                <tr>
+                  <td>{{ field.name }}</td>
+                  <td>{{ field.type or '未声明' }}</td>
+                  <td><span class="field-flags">
+                    {% if field.pk %}<span class="field-flag">主键</span>{% endif %}
+                    {% if field.foreign_key %}<span class="field-flag foreign">外键</span>{% endif %}
+                    {% if not field.pk and not field.foreign_key %}—{% endif %}
+                  </span></td>
+                </tr>
+                {% else %}
+                <tr><td colspan="3">该表没有字段</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </details>
+          {% else %}
+          <p>数据库中没有用户表。</p>
+          {% endfor %}
+        </aside>
+      </div>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const nodes = [...document.querySelectorAll(".table-node")];
+      const details = [...document.querySelectorAll(".table-details details")];
+      const openTable = (index) => {
+        const node = nodes.find((item) => Number(item.dataset.tableIndex) === index);
+        const selected = details[index];
+        if (!selected || !node) return;
+        details.forEach((detail) => { detail.open = detail === selected; });
+        nodes.forEach((item) => {
+          const active = item === node;
+          item.classList.toggle("selected", active);
+          item.setAttribute("aria-expanded", String(active));
+        });
+        document.getElementById("selected-table-status").textContent = `已选择数据表 ${selected.querySelector("summary").textContent}`;
+        selected.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      };
+      const clearSelection = (index) => {
+        const node = nodes.find((item) => Number(item.dataset.tableIndex) === index);
+        node?.classList.remove("selected");
+        node?.setAttribute("aria-expanded", "false");
+        document.getElementById("selected-table-status").textContent = "尚未选择数据表";
+      };
+      nodes.forEach((node) => {
+        const index = Number(node.dataset.tableIndex);
+        const tableName = node.querySelector(".table-name")?.textContent || "数据表";
+        node.setAttribute("tabindex", "0");
+        node.setAttribute("role", "button");
+        node.setAttribute("aria-controls", `table-detail-${index}`);
+        node.setAttribute("aria-label", `查看 ${tableName} 的字段`);
+        node.setAttribute("aria-expanded", "false");
+        node.addEventListener("click", () => openTable(index));
+        node.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openTable(index);
+          }
+        });
+      });
+      details.forEach((detail, index) => {
+        detail.querySelector("summary").addEventListener("click", () => {
+          window.setTimeout(() => {
+            if (detail.open) openTable(index);
+            else clearSelection(index);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
