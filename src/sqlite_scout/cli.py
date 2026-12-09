@@ -299,7 +299,11 @@ def _query_notebook(args: argparse.Namespace) -> int:
             print("还没有保存的查询。")
             return 0
         for query in queries:
-            parameters = "、".join(query["parameter_names"]) or "无参数"
+            descriptions = query["parameter_descriptions"]
+            parameters = "、".join(
+                f":{name}（{descriptions[name]}）" if descriptions.get(name) else f":{name}"
+                for name in query["parameter_names"]
+            ) or "无参数"
             print(f"{query['name']}\t{query['id']}\t参数：{parameters}")
         return 0
 

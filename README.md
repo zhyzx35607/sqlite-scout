@@ -188,19 +188,28 @@ sqlite-scout open examples/query_notebook/orders.sqlite
 
 ```bash
 sqlite-scout query-notebook create --name "客户订单" \
-  --sql "SELECT order_id FROM orders WHERE customer_id = :customer_id" \
-  --description customer_id=客户编号
+  --sql 'SELECT order_id, customer_id, customer_name, order_date, status, total_amount
+FROM orders JOIN customers USING (customer_id)
+WHERE orders.customer_id = :customer_id
+  AND order_date >= :start_date
+  AND order_date <= :end_date
+ORDER BY order_date, order_id' \
+  --description customer_id=客户编号 \
+  --description start_date=起始日期 \
+  --description end_date=截止日期
+sqlite-scout query-notebook list
+sqlite-scout query-notebook run examples/query_notebook/orders.sqlite "客户订单" \
+  --param customer_id=102 \
+  --param start_date=2025-03-01 \
+  --param end_date=2025-03-31 \
+  --csv /tmp/zhou-orders.csv
+
+# 查询名称或编号均可用于后续管理操作。
 sqlite-scout query-notebook edit "客户订单" --name "客户订单（已调整）" \
   --sql "SELECT order_id FROM orders WHERE customer_id = :customer_id ORDER BY order_id" \
   --description customer_id=客户编号
 sqlite-scout query-notebook copy QUERY_ID
 sqlite-scout query-notebook delete QUERY_ID
-sqlite-scout query-notebook list
-sqlite-scout query-notebook run examples/query_notebook/orders.sqlite QUERY_ID \
-  --param customer_id=102 \
-  --param start_date=2025-03-01 \
-  --param end_date=2025-03-31 \
-  --csv /tmp/zhou-orders.csv
 ```
 
 将 `QUERY_ID` 替换为列表中显示的查询 ID。查询笔记保存在本机应用数据目录，可通过 `SQLITE_SCOUT_DATA_DIR` 指定该目录。参数绑定与网页使用同一只读查询实现；不指定 `--csv` 时终端最多显示 1000 行，指定后会导出全部结果。

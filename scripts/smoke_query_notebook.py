@@ -309,9 +309,10 @@ def main() -> int:
             capture_output=True,
             text=True,
         )
-        assert f"{cli_updated_name}\t{cli_query_id}\t参数：customer_id、start_date" in cli_listing.stdout, (
-            "CLI 编辑后没有识别和列出命名参数"
-        )
+        assert (
+            f"{cli_updated_name}\t{cli_query_id}\t参数：:customer_id（客户编号）、:start_date（起始日期）"
+            in cli_listing.stdout
+        ), "CLI 编辑后没有列出命名参数及中文说明"
 
         cli_copied = subprocess.run(
             [scout, "query-notebook", "copy", cli_query_id],
