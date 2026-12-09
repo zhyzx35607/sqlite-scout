@@ -53,7 +53,7 @@ class QueryNotebookCliTests(unittest.TestCase):
                 )
 
             self.assertIn("客户订单", output.getvalue())
-            self.assertIn("参数：customer_id", output.getvalue())
+            self.assertIn("参数：:customer_id（客户编号）", output.getvalue())
             self.assertRegex(output.getvalue(), re.compile(r"201\s+\|\s+9"))
             with (root / "customer-7.csv").open(encoding="utf-8-sig", newline="") as handle:
                 self.assertEqual(list(csv.reader(handle)), [["order_id", "customer_id"], ["101", "7"]])
