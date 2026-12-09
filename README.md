@@ -154,7 +154,7 @@ HTML 文件可直接用浏览器打开，SVG 可嵌入文档或图片查看器�
 
 ## 比较两个 SQLite 数据库的表结构
 
-`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。命令默认在终端显示易读报告，也可以同时导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
+`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示易读报告，也可以同时导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
 
 仓库附带的两个真实 SQLite 示例具有不同结构：`orders` 表在旧库中有 `legacy_note` 字段，在新库中则改为 `channel` 字段。可以直接查看差异并导出报告：
 
@@ -164,7 +164,7 @@ sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_d
   --csv /tmp/schema-diff.csv --html /tmp/schema-diff.html
 ```
 
-网页中也可比较任意两个本地 SQLite 文件：先打开 SQLite Scout，再从顶部导航进入“结构比较”，分别选择两个数据库，即可查看并排差异并下载 CSV 或 HTML 报告。
+网页中也可比较任意两个本地 SQLite 文件：先打开 SQLite Scout，再从顶部导航进入“结构比较”，在两个文件选择框中分别选择数据库，点击“比较结构”即可查看并排差异；结果可下载为 CSV 或 HTML 报告。
 
 ```bash
 sqlite-scout open examples/snapshot_diff/before.db
