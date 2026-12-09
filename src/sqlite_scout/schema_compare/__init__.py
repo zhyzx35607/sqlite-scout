@@ -391,7 +391,11 @@ def _esc(value: Any) -> str:
 
 def _report_path(result: dict[str, Any], destination: str | Path) -> Path:
     path = Path(destination).expanduser().resolve()
-    if path in {Path(result["before"]).resolve(), Path(result["after"]).resolve()}:
+    databases = (Path(result["before"]).resolve(), Path(result["after"]).resolve())
+    aliases_database = path.exists() and any(
+        path.samefile(database) for database in databases
+    )
+    if path in databases or aliases_database:
         raise SchemaCompareError("报告路径不能覆盖输入数据库文件。")
     return path
 

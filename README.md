@@ -1,6 +1,6 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具。安装后执行一条命令即可打开中文网页：查看表结构、预览分页数据、分析字段分布、运行只读 SQL，并把结果下载为 CSV。数据库连接使用 SQLite 的只读模式，查询不会修改源文件；程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具。安装后执行一条命令即可打开中文网页：查看表结构、预览分页数据、分析字段分布、并排比较两个数据库的结构、运行只读 SQL，并把结果下载为 CSV。数据库连接使用 SQLite 的只读模式，查询不会修改源文件；程序不需要账号、云服务或模型密钥。
 
 ## 安装与第一次运行
 
@@ -164,7 +164,7 @@ sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_d
   --csv /tmp/schema-diff.csv --html /tmp/schema-diff.html
 ```
 
-网页中也可比较任意两个本地 SQLite 文件：先打开 SQLite Scout，再从顶部导航进入“结构比较”，在两个文件选择框中分别选择数据库，点击“比较结构”即可查看并排差异；结果可下载为 CSV 或 HTML 报告。
+网页中也可比较任意两个本地 SQLite 文件：先运行 `sqlite-scout open` 打开任一数据库，再从顶部导航进入“结构比较”，分别选择对比前和对比后的数据库文件并点击“比较结构”，即可查看差异并下载 CSV 或 HTML 报告。浏览器将文件交给本机服务临时读取；比较完成后临时文件会清理，源数据库不会被修改。
 
 ```bash
 sqlite-scout open examples/snapshot_diff/before.db
