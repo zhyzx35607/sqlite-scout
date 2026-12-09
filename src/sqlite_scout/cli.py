@@ -292,6 +292,12 @@ def _query(args: argparse.Namespace) -> int:
 
 def _profile(args: argparse.Namespace) -> int:
     with SQLiteReader(args.database) as reader:
+        csv_path = Path(args.csv).expanduser().resolve() if args.csv else None
+        if csv_path is not None and (
+            csv_path == reader.path
+            or (csv_path.exists() and os.path.samefile(csv_path, reader.path))
+        ):
+            raise ValueError("字段分析 CSV 导出路径不能覆盖源数据库文件")
         profile = profile_table(reader.connection, args.table)
 
     rows = []
@@ -351,9 +357,9 @@ def _profile(args: argparse.Namespace) -> int:
                 ],
                 csv_rows,
             ),
-            args.csv,
+            csv_path,
         )
-        print(f"已导出字段分析 CSV：{Path(args.csv).expanduser()}")
+        print(f"已导出字段分析 CSV：{csv_path}")
     return 0
 
 
