@@ -141,15 +141,17 @@ class QueryNotebookStore:
         return self._record(row) if row else None
 
     def find(self, reference: str) -> dict[str, Any] | None:
-        """按编号或 Unicode 大小写不敏感的名称查找查询。"""
+        """按编号或大小写不敏感的查询名称查找，歧义名称需精确匹配。"""
         query = self.get(reference)
         if query is not None:
             return query
+        queries = self.list()
+        exact_match = next((item for item in queries if item["name"] == reference), None)
+        if exact_match is not None:
+            return exact_match
         folded_reference = reference.casefold()
-        return next(
-            (item for item in self.list() if item["name"].casefold() == folded_reference),
-            None,
-        )
+        matches = [item for item in queries if item["name"].casefold() == folded_reference]
+        return matches[0] if len(matches) == 1 else None
 
     def create(
         self,

@@ -81,6 +81,19 @@ class QueryNotebookTests(unittest.TestCase):
         self.assertIsNone(reopened.get(original["id"]))
         self.assertEqual([query["name"] for query in reopened.list()], ["重点客户订单"])
 
+    def test_find_prefers_exact_name_and_matches_unique_unicode_casefold(self) -> None:
+        store = QueryNotebookStore(self.notebook_path)
+        uppercase_sigma = store.create("Σ", "SELECT 1")
+        lowercase_sigma = store.create("σ", "SELECT 2")
+        ascii_name = store.create("Orders", "SELECT 3")
+        unicode_name = store.create("Ä CLI 参数查询", "SELECT 4")
+
+        self.assertEqual(store.find("Σ")["id"], uppercase_sigma["id"])
+        self.assertEqual(store.find("σ")["id"], lowercase_sigma["id"])
+        self.assertIsNone(store.find("ς"))
+        self.assertEqual(store.find("orders")["id"], ascii_name["id"])
+        self.assertEqual(store.find("ä cli 参数查询")["id"], unicode_name["id"])
+
     def test_web_reopen_binds_parameters_pages_exports_and_keeps_database_read_only(self) -> None:
         with sqlite3.connect(self.database_path) as connection:
             before = connection.execute("SELECT * FROM orders ORDER BY order_id").fetchall()
