@@ -227,7 +227,9 @@ def main() -> int:
                 assert 'id="profile-search"' in page_text, "字段分析面板缺少字段搜索"
                 assert 'id="download-profile"' in page_text, "字段分析面板缺少 CSV 导出入口"
 
-                api_status, _, api_bytes = request(base_url + "/api/profile/orders")
+                api_status, _, api_bytes = request(
+                    base_url + f"/api/profile?{urlencode({'table': 'orders'})}"
+                )
                 assert api_status == 200, f"字段分析网页 API 返回 HTTP {api_status}"
                 assert_api_profile(json.loads(api_bytes))
 
