@@ -43,6 +43,7 @@
           <label for="parameter-descriptions">参数中文说明</label>
           <textarea id="parameter-descriptions" class="description-editor" spellcheck="false" placeholder='{"customer_id": "客户编号"}'></textarea>
           <p class="hint">使用 JSON 填写参数名和中文说明。参数名对应 SQL 中的 :name、@name 或 $name，不需要填写前缀。</p>
+          <p id="unsaved-note" class="hint hidden">查询内容已修改，保存后才能运行或导出更新后的查询。</p>
           <div class="form-actions">
             <button id="save-query" class="primary" type="submit">保存查询</button>
             <button id="cancel-edit" type="button">清空</button>
@@ -63,6 +64,7 @@
           </div>
         </div>
         <div id="parameter-fields" class="parameter-fields"></div>
+        <p id="parameter-note" class="hint hidden">参数已更改，请重新运行查询以更新预览。下载 CSV 会使用当前参数。</p>
         <details class="sql-details">
           <summary>查看 SQL</summary>
           <pre id="saved-sql"></pre>

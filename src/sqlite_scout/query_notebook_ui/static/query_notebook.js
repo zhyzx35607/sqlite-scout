@@ -13,6 +13,9 @@
   let activeQuery = null;
   let currentPage = 1;
   let currentPages = 1;
+  let displayedParameters = null;
+  let previewIsStale = false;
+  let latestRun = 0;
 
   const showNotice = (message, kind = "") => {
     const notice = $("#notice");
@@ -32,6 +35,31 @@
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+
+  const editorIsDirty = () => {
+    if (!activeQuery) return false;
+    let descriptions;
+    try {
+      descriptions = descriptionInput.value.trim() ? JSON.parse(descriptionInput.value) : {};
+    } catch (_error) {
+      return true;
+    }
+    if (!descriptions || typeof descriptions !== "object" || Array.isArray(descriptions)) return true;
+    const ordered = (value) => JSON.stringify(Object.fromEntries(
+      Object.entries(value).sort(([left], [right]) => left.localeCompare(right)),
+    ));
+    return nameInput.value.trim() !== activeQuery.name
+      || sqlInput.value.trim() !== activeQuery.sql
+      || ordered(descriptions) !== ordered(activeQuery.parameter_descriptions);
+  };
+
+  const updateEditorState = () => {
+    const dirty = editorIsDirty();
+    $("#unsaved-note").classList.toggle("hidden", !dirty);
+    $("#run-query").disabled = dirty;
+    $("#download-csv").disabled = dirty;
+    $("#copy-sql").disabled = dirty;
+  };
 
   const renderList = () => {
     queryList.replaceChildren();
@@ -55,6 +83,8 @@
 
   const resetForm = () => {
     activeQuery = null;
+    displayedParameters = null;
+    previewIsStale = false;
     nameInput.value = "";
     sqlInput.value = "";
     descriptionInput.value = "";
@@ -62,6 +92,8 @@
     $("#editor-title").textContent = "新建查询";
     $("#save-query").textContent = "保存查询";
     $("#saved-actions").classList.add("hidden");
+    $("#unsaved-note").classList.add("hidden");
+    $("#parameter-note").classList.add("hidden");
     runCard.classList.add("hidden");
     result.replaceChildren();
     result.append(emptyMessage("保存或选择一条查询后即可运行。"));
@@ -88,6 +120,8 @@
     try {
       const payload = await request(`${API_ROOT}/${encodeURIComponent(id)}`);
       activeQuery = payload.query;
+      displayedParameters = null;
+      previewIsStale = false;
       nameInput.value = activeQuery.name;
       sqlInput.value = activeQuery.sql;
       descriptionInput.value = JSON.stringify(activeQuery.parameter_descriptions, null, 2);
@@ -96,8 +130,10 @@
       $("#saved-actions").classList.remove("hidden");
       renderRunForm(activeQuery);
       resetPagination();
+      $("#parameter-note").classList.add("hidden");
       result.replaceChildren(emptyMessage("填写参数后运行查询。"));
       renderList();
+      updateEditorState();
       showNotice("");
     } catch (error) {
       showNotice(error.message, "error");
@@ -129,7 +165,7 @@
     [...parameterFields.querySelectorAll("[data-parameter]")].map((input) => [input.dataset.parameter, input.value]),
   );
 
-  const renderResult = (payload) => {
+  const renderResult = (payload, parameters) => {
     const table = document.createElement("table");
     table.className = "result-table";
     const head = document.createElement("thead");
@@ -163,6 +199,9 @@
     }
     table.append(head, body);
     result.replaceChildren(table);
+    displayedParameters = JSON.stringify(parameters);
+    previewIsStale = false;
+    $("#parameter-note").classList.add("hidden");
     if (payload.truncated) {
       const note = document.createElement("p");
       note.className = "hint";
@@ -178,17 +217,31 @@
   };
 
   const runQuery = async (page = 1) => {
-    if (!activeQuery) return;
+    if (!activeQuery || editorIsDirty()) return;
+    const queryId = activeQuery.id;
+    const runId = ++latestRun;
+    const parameters = collectParameters();
     showNotice("正在执行只读查询…");
     try {
-      const payload = await request(`${API_ROOT}/${encodeURIComponent(activeQuery.id)}/run`, jsonOptions("POST", {
-        parameters: collectParameters(),
+      const payload = await request(`${API_ROOT}/${encodeURIComponent(queryId)}/run`, jsonOptions("POST", {
+        parameters,
         page,
         page_size: 100,
       }));
-      renderResult(payload);
+      if (runId !== latestRun || activeQuery?.id !== queryId) return;
+      const parametersChanged = JSON.stringify(collectParameters()) !== JSON.stringify(parameters);
+      if (editorIsDirty() || parametersChanged) {
+        previewIsStale = true;
+        resetPagination();
+        result.replaceChildren(emptyMessage("查询期间参数或查询内容已更改，请重新运行查询。"));
+        $("#parameter-note").classList.toggle("hidden", !parametersChanged);
+        showNotice("查询期间内容已更改，请重新运行查询。", "error");
+        return;
+      }
+      renderResult(payload, parameters);
       showNotice(`查询完成，当前显示 ${payload.count || 0} 行。`, "success");
     } catch (error) {
+      if (runId !== latestRun) return;
       showNotice(error.message, "error");
     }
   };
@@ -242,6 +295,16 @@
     } catch (error) {
       showNotice(error.message, "error");
     }
+  });
+
+  form.addEventListener("input", updateEditorState);
+  parameterFields.addEventListener("input", () => {
+    if (displayedParameters === null || previewIsStale) return;
+    if (JSON.stringify(collectParameters()) === displayedParameters) return;
+    previewIsStale = true;
+    result.replaceChildren(emptyMessage("参数已更改，当前预览已清除。"));
+    resetPagination();
+    $("#parameter-note").classList.remove("hidden");
   });
 
   const refreshList = async () => {

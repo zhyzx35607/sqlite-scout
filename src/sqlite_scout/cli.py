@@ -301,7 +301,7 @@ def _query_notebook(args: argparse.Namespace) -> int:
         for query in queries:
             descriptions = query["parameter_descriptions"]
             parameters = "、".join(
-                f":{name}（{descriptions[name]}）" if descriptions.get(name) else f":{name}"
+                f"{name}（{descriptions[name]}）" if descriptions.get(name) else name
                 for name in query["parameter_names"]
             ) or "无参数"
             print(f"{query['name']}\t{query['id']}\t参数：{parameters}")
