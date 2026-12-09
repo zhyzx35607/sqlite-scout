@@ -337,6 +337,8 @@ python scripts/smoke_query_notebook_browser.py
 
 真实浏览器展开修改记录、切换差异筛选并下载 CSV 的验收记录见 [快照差异浏览器验收记录](docs/snapshot-diff-browser-acceptance.md)。
 
+表数据比较的 CLI、网页与真实浏览器筛选及 CSV 验收结果见 [表数据比较验收记录](docs/table-compare-acceptance.md)。
+
 ## 开发约定
 
 运行时只需要 Python 标准库和项目声明的轻量网页依赖。示例数据库与临时文件均可删除后重新生成；源码仓库不提交虚拟环境、构建产物或用户数据库。
