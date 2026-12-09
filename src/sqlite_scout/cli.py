@@ -280,6 +280,8 @@ def _relationship_diagram(args: argparse.Namespace) -> int:
 
 
 def _query(args: argparse.Namespace) -> int:
+    if args.csv:
+        _ensure_export_does_not_overwrite_database(args.database, args.csv)
     with SQLiteReader(args.database) as reader:
         result = reader.run_query(" ".join(args.sql), max_rows=args.max_rows)
     if args.csv:
@@ -429,6 +431,7 @@ def _query_notebook(args: argparse.Namespace) -> int:
         parameters[name] = value
 
     if args.csv:
+        _ensure_export_does_not_overwrite_database(args.database, args.csv)
         with SQLiteReader(args.database) as reader:
             exported = export_query_csv(reader.connection, query["sql"], args.csv, parameters)
         print(f"已导出完整结果 {exported} 行到：{Path(args.csv).expanduser()}")
@@ -437,6 +440,16 @@ def _query_notebook(args: argparse.Namespace) -> int:
             result = reader.run_query(query["sql"], max_rows=args.max_rows, parameters=parameters)
         print(format_table(result))
     return 0
+
+
+def _ensure_export_does_not_overwrite_database(database: str | Path, destination: str | Path) -> None:
+    """避免 CSV 导出路径意外覆盖只读打开的源数据库。"""
+    database_path = Path(database).expanduser().resolve()
+    destination_path = Path(destination).expanduser().resolve()
+    if destination_path == database_path or (
+        destination_path.exists() and os.path.samefile(destination_path, database_path)
+    ):
+        raise ValueError("CSV 导出路径不能覆盖源数据库文件")
 
 
 def _query_descriptions(specifications: Sequence[str]) -> dict[str, str]:
