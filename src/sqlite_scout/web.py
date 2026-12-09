@@ -243,7 +243,7 @@ def _profile_csv_response(payload: dict[str, Any]) -> Response:
             ])
     return Response(
         "\ufeff" + output.getvalue(),
-        mimetype="text/csv; charset=utf-8",
+        mimetype="text/csv",
         headers={"Content-Disposition": "attachment; filename=sqlite-scout-profile.csv"},
     )
 

@@ -129,18 +129,18 @@ python examples/related_rows/create_demo.py && sqlite-scout open examples/relate
 
 示例包含客户、订单、订单明细和没有声明外键的旧系统订单。在网页中打开订单 5001，可沿外键进入客户林晓（上海），再从客户记录查看其 2 条关联订单；重新打开订单 5001 可查看 2 条订单明细。手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留。完整页面操作步骤与本轮浏览器实测记录见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。
 
-## 对比两个 SQLite 快照
+## 比较两个 SQLite 快照
 
-`diff` 以只读方式打开变化前后的数据库，选择同名表后默认按主键匹配记录，显示新增、删除和修改；没有主键时可指定一个或多个唯一字段。匹配字段在任一数据库中有重复值时，命令会报告具体重复值并停止比较，避免把不同记录误配。字段新增或删除会作为结构变化单独列出。可导出包含字段前后值的 CSV，也可生成可离线打开的 HTML 报告。
+`diff` 以只读方式打开两个数据库，列出新增或删除的表和字段，并比较同名表中的记录。默认按主键匹配；无主键时可以通过 `--key` 指定一个或多个唯一字段。若匹配字段存在重复值，命令会报告重复值并停止，避免误配记录。结果可导出为包含字段前后值的 CSV，也可生成可离线打开的 HTML 报告。
 
-仓库提供两份原创订单数据库。重新生成后，示例中的 `orders` 表有两条新增、一条删除和两条修改记录；变化前后的字段增减会单独列出，不计入逐行修改：
+仓库提供可重复生成的示例数据库：
 
 ```bash
 python examples/snapshot_diff/create_demo.py
 sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --csv /tmp/orders-diff.csv
 ```
 
-CSV 使用 UTF-8 编码，每个发生变化的字段各占一行，包含变化类型、匹配键、字段名及前后值。也可以输出离线 HTML：
+示例中的 `orders` 表包含新增、删除和修改记录；字段增减会单独列出，不计入逐行修改。CSV 使用 UTF-8 编码，每个变化字段各占一行，包含变化类型、匹配键、字段名和前后值。也可以输出离线 HTML：
 
 ```bash
 sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --html /tmp/orders-diff.html
@@ -152,13 +152,11 @@ sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.
 sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --key orders=order_id --csv /tmp/orders-diff.csv
 ```
 
-也可以打开本地网页，在导航中选择“快照对比”，访问 `http://127.0.0.1:8765/snapshot-diff/`，选择两份数据库、表和匹配字段后查看可筛选、分页的记录差异并下载 CSV：
+网页地址通常为 `http://127.0.0.1:8765/snapshot-diff/`。命令行和网页都只读输入数据库，不会写回数据。
 
 ```bash
 sqlite-scout open examples/snapshot_diff/before.db
 ```
-
-网页和命令行比较都只读输入数据库，不会生成迁移或写回数据。
 
 ## 命令行查询与导出
 
@@ -220,7 +218,7 @@ sqlite-scout diff --help
 
 ## 从源码验证
 
-仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能、CLI 和查询笔记的重启持久化：
+仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能、CLI、字段分析和查询笔记的重启持久化：
 
 ```bash
 python scripts/smoke_sqlite_scout.py

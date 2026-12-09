@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""安装后运行 profile CLI 和本地网页，核对示例字段统计及 CSV。"""
+"""安装后真实运行 profile CLI 与本地网页，核对示例字段统计及 CSV。
+
+从仓库根目录运行 ``python3 -m pip install -e .`` 后，执行
+``python3 examples/data_profile/smoke.py``。脚本只启动本机临时网页，
+不访问外部服务，并会核对分析期间示例数据库未被修改。
+"""
 
 from __future__ import annotations
 
@@ -164,7 +169,16 @@ def verify_web_csv(content: bytes) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="验证已安装的 SQLite 字段分析 CLI 与本地网页。")
+    parser = argparse.ArgumentParser(
+        description="验证已安装的 SQLite 字段分析命令、本地网页、CSV 与只读性。",
+        epilog=(
+            "运行步骤（在仓库根目录）：\n"
+            "  python3 -m pip install -e .\n"
+            "  python3 examples/data_profile/create_demo.py\n"
+            "  python3 examples/data_profile/smoke.py"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.parse_args()
     installed_cli = shutil.which("sqlite-scout")
     if installed_cli is None:

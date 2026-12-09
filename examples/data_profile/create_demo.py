@@ -51,7 +51,15 @@ def create_demo_database(destination: str | Path = DEFAULT_DATABASE) -> Path:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="生成字段分析演示订单数据库")
+    parser = argparse.ArgumentParser(
+        description="生成包含数值、文本、重复值和空值的字段分析演示数据库。",
+        epilog=(
+            "示例：\n"
+            "  python3 examples/data_profile/create_demo.py\n"
+            "  sqlite-scout profile examples/data_profile/orders.sqlite --table orders"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_DATABASE, help="数据库输出路径")
     args = parser.parse_args()
     print(f"字段分析示例数据库已生成：{create_demo_database(args.output)}")
