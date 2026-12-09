@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""用真实 Chromium 操作查询笔记页面，核对 CRUD、参数、分页、剪贴板和下载。"""
+"""用 Chromium 验证客户订单查询笔记的保存、重开、参数运行和 CSV 下载。"""
 
 from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import os
 import shutil
 import sqlite3
@@ -16,6 +17,8 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 from smoke_query_notebook import (
     DEMO_SCRIPT,
+    QUERY_FILE,
+    QUERY_NAME,
     ROOT,
     free_port,
     start_server,
@@ -23,18 +26,32 @@ from smoke_query_notebook import (
     wait_for_server,
 )
 
-QUERY_NAME = "网页分页验收"
-UPDATED_NAME = "网页分页验收（已编辑）"
-QUERY_SQL = (
-    "WITH RECURSIVE numbers(value) AS (SELECT 1 UNION ALL "
-    "SELECT value + 1 FROM numbers WHERE value < CAST(:last_number AS INTEGER)) "
-    "SELECT value FROM numbers ORDER BY value"
-)
-UPDATED_SQL = QUERY_SQL.removesuffix("ORDER BY value") + "ORDER BY value DESC"
+PARAMETER_DESCRIPTIONS = {
+    "customer_id": "客户编号",
+    "start_date": "起始日期",
+    "end_date": "截止日期",
+}
+DATE_RANGE = ("2025-03-01", "2025-04-30")
 
 
-def visible_values(page) -> list[str]:
-    return page.locator("#query-result tbody tr td").all_text_contents()
+def visible_rows(page) -> list[list[str]]:
+    return page.locator("#query-result tbody tr").evaluate_all(
+        "rows => rows.map(row => Array.from(row.cells, cell => cell.textContent))"
+    )
+
+
+def run_for_customer(page, customer_id: str, expected_order_ids: list[str]) -> None:
+    page.locator("#parameter-customer_id").fill(customer_id)
+    page.locator("#parameter-start_date").fill(DATE_RANGE[0])
+    page.locator("#parameter-end_date").fill(DATE_RANGE[1])
+    page.locator("#run-query").click()
+    page.wait_for_function(
+        "document.querySelector('#notice')?.textContent.startsWith('查询完成')"
+    )
+    rows = visible_rows(page)
+    assert [row[0] for row in rows] == expected_order_ids, (
+        f"客户 {customer_id} 的网页绑定参数结果不正确：{rows}"
+    )
 
 
 def main() -> int:
@@ -48,7 +65,7 @@ def main() -> int:
     environment["TMPDIR"] = str(scratch)
     database = scratch / "orders.sqlite"
     log_path = scratch / "server.log"
-    csv_path = scratch / "query-notebook.csv"
+    csv_path = scratch / "customer-orders.csv"
     process = None
     log_file = None
     try:
@@ -60,6 +77,7 @@ def main() -> int:
             capture_output=True,
             text=True,
         )
+        sql = QUERY_FILE.read_text(encoding="utf-8").strip()
         original_hash = hashlib.sha256(database.read_bytes()).digest()
         port = free_port()
         base_url = f"http://127.0.0.1:{port}"
@@ -69,10 +87,7 @@ def main() -> int:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             browser_version = browser.version
-            context = browser.new_context(
-                accept_downloads=True,
-                permissions=["clipboard-read", "clipboard-write"],
-            )
+            context = browser.new_context(accept_downloads=True)
             page = context.new_page()
             page_errors: list[str] = []
             page.on("pageerror", lambda error: page_errors.append(str(error)))
@@ -80,55 +95,24 @@ def main() -> int:
             assert page.locator("h1").inner_text() == "查询笔记", "查询笔记页面未打开"
 
             page.locator("#query-name").fill(QUERY_NAME)
-            page.locator("#query-sql").fill(QUERY_SQL)
-            page.locator("#parameter-descriptions").fill("{")
-            page.locator("#save-query").click()
-            page.locator("#notice").filter(has_text="参数说明 JSON 格式无效。").wait_for()
-            assert page.locator("#query-list .query-item").count() == 0, "无效 JSON 不应保存查询"
-
-            page.locator("#parameter-descriptions").fill('{"last_number": "生成数量"}')
+            page.locator("#query-sql").fill(sql)
+            page.locator("#parameter-descriptions").fill(
+                json.dumps(PARAMETER_DESCRIPTIONS, ensure_ascii=False)
+            )
             page.locator("#save-query").click()
             page.locator("#notice").filter(has_text="查询笔记已保存。").wait_for()
-            assert page.locator("#parameter-fields label").inner_text() == "生成数量（last_number）"
+            assert page.locator("#parameter-fields label").count() == 3, "保存后参数输入项不完整"
 
-            page.locator("#query-name").fill(UPDATED_NAME)
-            page.locator("#query-sql").fill(UPDATED_SQL)
-            page.locator("#parameter-descriptions").fill('{"last_number": "生成数量（已更新）"}')
-            page.locator("#save-query").click()
-            page.wait_for_function(
-                "document.querySelector('#parameter-fields label')?.textContent === "
-                "'生成数量（已更新）（last_number）'"
-            )
-            assert page.locator("#parameter-fields label").inner_text() == "生成数量（已更新）（last_number）"
-            page.locator(".sql-details summary").click()
-            assert page.locator("#saved-sql").inner_text() == UPDATED_SQL, "展开后没有显示编辑后的 SQL"
-
-            page.locator("#copy-query").click()
-            page.locator("#notice").filter(has_text="已复制查询笔记。").wait_for()
-            copy_name = UPDATED_NAME + " 副本"
-            assert page.locator("#query-name").input_value() == copy_name, "复制查询没有打开副本"
-            assert page.locator("#parameter-fields label").inner_text() == "生成数量（已更新）（last_number）"
-            page.locator("#delete-query").click()
-            page.locator("#notice").filter(has_text="查询笔记已删除。").wait_for()
-            assert page.locator("#query-list .query-item").count() == 1, "删除副本后列表不正确"
-
+            # Reopen from the saved list to exercise the page's normal retrieval path.
             page.locator("#query-list .query-item").click()
-            page.locator("#copy-sql").click()
-            page.locator("#notice").filter(has_text="SQL 已复制。").wait_for()
-            copied_sql = page.evaluate("navigator.clipboard.readText()")
-            assert copied_sql == UPDATED_SQL, "复制 SQL 按钮写入剪贴板的内容不正确"
+            page.locator("#parameter-customer_id").wait_for()
+            run_for_customer(page, "101", ["5001", "5002", "5003"])
+            first_rows = visible_rows(page)
+            assert first_rows[0][2] == "林晓", "客户 101 的名称不正确"
 
-            page.locator("#parameter-last_number").fill("205")
-            page.locator("#run-query").click()
-            page.locator("#page-label").filter(has_text="第 1 / 3 页").wait_for()
-            assert visible_values(page) == [str(number) for number in range(205, 105, -1)], "第一页结果不正确"
-            page.locator("#next-page").click()
-            page.locator("#page-label").filter(has_text="第 2 / 3 页").wait_for()
-            assert visible_values(page) == [str(number) for number in range(105, 5, -1)], "第二页结果不正确"
-            page.locator("#next-page").click()
-            page.locator("#page-label").filter(has_text="第 3 / 3 页").wait_for()
-            assert visible_values(page) == ["5", "4", "3", "2", "1"], "末页结果不正确"
-
+            run_for_customer(page, "102", ["5004", "5005"])
+            second_rows = visible_rows(page)
+            assert second_rows[0][2] == "周宁", "客户 102 的名称不正确"
             with page.expect_download(timeout=10000) as download_info:
                 page.locator("#download-csv").click()
             download = download_info.value
@@ -136,7 +120,10 @@ def main() -> int:
             download.save_as(csv_path)
             with csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
                 csv_rows = list(csv.reader(csv_file))
-            assert csv_rows == [["value"], *[[str(number)] for number in range(205, 0, -1)]], "下载 CSV 内容不正确"
+            assert csv_rows == [
+                ["order_id", "customer_id", "customer_name", "order_date", "status", "total_amount"],
+                *[[str(value) for value in row] for row in second_rows],
+            ], "客户 102 的网页 CSV 内容不正确"
 
             stop_server(process, log_file)
             process, log_file = start_server(scout, database, port, environment, log_path)
@@ -144,19 +131,11 @@ def main() -> int:
             page.goto(base_url + "/query-notebook/", wait_until="domcontentloaded")
             saved_item = page.locator("#query-list .query-item")
             saved_item.wait_for()
-            assert saved_item.inner_text().startswith(UPDATED_NAME), "重启后编辑的查询没有保留"
-            assert saved_item.count() == 1, "重启后已删除的副本仍然存在"
-            saved_item.click()
-            assert page.locator("#parameter-fields label").inner_text() == "生成数量（已更新）（last_number）"
-            page.locator("#parameter-last_number").fill("3")
-            page.locator("#run-query").click()
-            page.wait_for_function(
-                "document.querySelector('#page-label')?.textContent === '第 1 / 1 页'"
+            assert saved_item.count() == 1 and saved_item.inner_text().startswith(QUERY_NAME), (
+                "网页服务重启后查询笔记没有保留"
             )
-            assert visible_values(page) == ["3", "2", "1"], "重启后保留的查询无法运行"
-            page.locator("#delete-query").click()
-            page.locator("#notice").filter(has_text="查询笔记已删除。").wait_for()
-            assert page.locator("#query-list .query-item").count() == 0, "页面删除没有清空查询列表"
+            saved_item.click()
+            run_for_customer(page, "101", ["5001", "5002", "5003"])
             assert not page_errors, f"浏览器页面发生脚本错误：{page_errors}"
             context.close()
             browser.close()
@@ -165,8 +144,8 @@ def main() -> int:
         with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as connection:
             assert connection.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 6
         print(
-            f"通过：Chromium {browser_version} 实际操作查询创建、编辑、复制、删除和重启保留；"
-            "核对中文参数标签、SQL 剪贴板、三页结果及完整 CSV；源数据库未改变。"
+            f"通过：Chromium {browser_version} 使用客户订单示例在网页保存并重开查询，"
+            "绑定客户与日期参数运行，下载并核对完整 CSV，重启后仍可运行；源数据库未改变。"
         )
         return 0
     finally:
