@@ -70,6 +70,16 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
     query.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
 
+    chart = subparsers.add_parser("chart", help="执行只读 SQL 并导出结果图表为 SVG")
+    chart.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    chart.add_argument("sql", metavar="只读SQL", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
+    chart.add_argument("--category", required=True, metavar="字段名", help="作为分类或横轴的字段")
+    chart.add_argument("--value", required=True, metavar="字段名", help="作为数值的字段")
+    chart.add_argument("--type", choices=("bar", "line"), default="bar", metavar="类型", help="图表类型：bar（柱状图）或 line（折线图）")
+    chart.add_argument("--output", required=True, metavar="文件.svg", help="SVG 图表保存路径")
+    chart.add_argument("--title", metavar="标题", help="图表标题")
+    chart.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
+
     profile = subparsers.add_parser(
         "profile",
         help="查看 SQLite 表的字段分布和数据质量",
@@ -194,6 +204,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "query":
             return _query(args)
+        if args.command == "chart":
+            return _chart(args)
         if args.command == "profile":
             return _profile(args)
         if args.command == "query-notebook":
@@ -287,6 +299,35 @@ def _query(args: argparse.Namespace) -> int:
         print(f"已导出 {len(result.rows)} 行到：{Path(args.csv).expanduser()}")
     else:
         print(format_table(result))
+    return 0
+
+
+def _chart(args: argparse.Namespace) -> int:
+    from .query_charts import render_query_chart_svg
+
+    database = Path(args.database).expanduser().resolve()
+    destination = Path(args.output).expanduser().resolve()
+    if destination == database or (
+        destination.exists() and os.path.samefile(destination, database)
+    ):
+        raise ValueError("图表导出路径不能覆盖源数据库文件")
+
+    with SQLiteReader(database) as reader:
+        result = reader.run_query(" ".join(args.sql), max_rows=args.max_rows)
+
+    document = render_query_chart_svg(
+        result.columns,
+        result.rows,
+        args.category,
+        args.value,
+        chart_type=args.type,
+        title=args.title,
+    )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(document, encoding="utf-8")
+    print(f"已将 {len(result.rows)} 行查询结果导出为图表：{destination}")
+    if result.truncated:
+        print(f"结果超过 {args.max_rows} 行，图表仅包含前 {args.max_rows} 行；可通过 --max-rows 调整。")
     return 0
 
 

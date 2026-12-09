@@ -24,5 +24,7 @@ jobs:
         run: python examples/data_profile/smoke.py
       - name: 检查具名参数查询笔记
         run: python scripts/smoke_query_notebook.py
+      - name: 验证查询结果图表
+        run: python scripts/smoke_query_charts.py
       - name: 验证结构比较真实文件流程
         run: python scripts/smoke_schema_compare.py

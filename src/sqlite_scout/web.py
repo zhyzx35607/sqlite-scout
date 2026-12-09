@@ -302,6 +302,12 @@ def _query_payload(path: str | Path, sql: str) -> dict[str, Any]:
             "sql": statement,
             "columns": columns,
             "rows": [[_json_value(value) for value in row] for row in rows],
+            "integer_cells": [
+                [row_index, column_index, str(value)]
+                for row_index, row in enumerate(rows)
+                for column_index, value in enumerate(row)
+                if isinstance(value, int) and abs(value) > 2**53 - 1
+            ],
             "count": len(rows),
             "truncated": truncated,
         }

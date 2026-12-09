@@ -28,6 +28,7 @@
   let filterFields = [];
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
+  let latestQueryRequest = 0;
   let latestGroupSummaryRequest = null;
   let latestGroupSummarySql = "";
   let latestGroupSummaryPayload = null;
@@ -689,15 +690,249 @@
     window.scrollTo(0, previous.scrollY);
   };
 
+  const numericChartValue = (value) => {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "bigint") return Number(value);
+    return null;
+  };
+
+  const svgElement = (name, attributes = {}, text = null) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [attribute, value] of Object.entries(attributes)) {
+      element.setAttribute(attribute, String(value));
+    }
+    if (text !== null) element.textContent = text;
+    return element;
+  };
+
+  const drawQueryChart = (preview, columns, rows, categoryField, numericField, chartType) => {
+    preview.replaceChildren();
+    if (!columns.length || numericField.value === "") {
+      const message = document.createElement("p");
+      message.className = "query-chart-empty";
+      message.textContent = "查询结果中没有可用的数值字段。请运行包含数字列的查询。";
+      preview.append(message);
+      return;
+    }
+
+    const categoryIndex = Number(categoryField.value);
+    const numericIndex = Number(numericField.value);
+    const totals = new Map();
+    let overflow = false;
+    for (const row of rows) {
+      const category = Array.isArray(row) ? row[categoryIndex] : row[columns[categoryIndex]];
+      const rawValue = Array.isArray(row) ? row[numericIndex] : row[columns[numericIndex]];
+      const value = numericChartValue(rawValue);
+      if (category === null || category === undefined || value === null) continue;
+      const categoryKey = typeof category === "bigint" ? `integer:${category}` : JSON.stringify(category);
+      const total = (totals.get(categoryKey)?.value || 0) + value;
+      if (!Number.isFinite(total)) {
+        overflow = true;
+        break;
+      }
+      totals.set(categoryKey, { label: valueText(category), value: total });
+    }
+    const points = Array.from(totals.values());
+
+    if (overflow || !points.length) {
+      const message = document.createElement("p");
+      message.className = "query-chart-empty";
+      message.textContent = overflow
+        ? "分类数值的合计超出可绘制范围。请在查询中缩小数值。"
+        : "所选字段没有可绘制的数据，分类须非空且数值须为数字。";
+      preview.append(message);
+      return;
+    }
+
+    const height = 330;
+    const margin = { top: 18, right: 24, bottom: 78, left: 68 };
+    const width = Math.max(760, Math.min(16000, points.length * 10 + margin.left + margin.right));
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+    const valueScale = Math.max(1, ...points.map((point) => Math.abs(point.value)));
+    const minimum = Math.min(0, ...points.map((point) => point.value / valueScale));
+    let maximum = Math.max(0, ...points.map((point) => point.value / valueScale));
+    if (minimum === maximum) maximum = 1;
+    const yPosition = (value) => margin.top + ((maximum - value / valueScale) / (maximum - minimum)) * plotHeight;
+    const zeroY = yPosition(0);
+    const step = plotWidth / points.length;
+    const svg = svgElement("svg", {
+      class: "query-chart-svg",
+      viewBox: `0 0 ${width} ${height}`,
+      width,
+      height,
+      role: "img",
+      "aria-label": `${columns[categoryIndex]}与${columns[numericIndex]}的${chartType === "line" ? "折线图" : "柱状图"}`,
+    });
+
+    for (let tick = 0; tick <= 4; tick += 1) {
+      const value = (minimum + ((maximum - minimum) * tick) / 4) * valueScale;
+      const y = yPosition(value);
+      svg.append(svgElement("line", {
+        x1: margin.left,
+        x2: width - margin.right,
+        y1: y,
+        y2: y,
+        class: "query-chart-gridline",
+      }));
+      svg.append(svgElement("text", {
+        x: margin.left - 10,
+        y: y + 4,
+        "text-anchor": "end",
+        class: "query-chart-tick",
+      }, value.toPrecision(5)));
+    }
+    svg.append(svgElement("line", {
+      x1: margin.left,
+      x2: width - margin.right,
+      y1: zeroY,
+      y2: zeroY,
+      class: "query-chart-axis",
+    }));
+
+    if (chartType === "bar") {
+      points.forEach((point, index) => {
+        const center = margin.left + step * (index + 0.5);
+        const valueY = yPosition(point.value);
+        const bar = svgElement("rect", {
+          x: center - Math.max(1, step * 0.68) / 2,
+          y: Math.min(valueY, zeroY),
+          width: Math.max(1, step * 0.68),
+          height: Math.max(1, Math.abs(zeroY - valueY)),
+          rx: 2,
+          class: "query-chart-bar",
+        });
+        bar.append(svgElement("title", {}, `${point.label}：${point.value}`));
+        svg.append(bar);
+      });
+    } else {
+      const coordinates = points.map((point, index) => ({
+        x: margin.left + step * (index + 0.5),
+        y: yPosition(point.value),
+      }));
+      svg.append(svgElement("polyline", {
+        points: coordinates.map((point) => `${point.x},${point.y}`).join(" "),
+        class: "query-chart-line",
+      }));
+      coordinates.forEach((coordinate, index) => {
+        const point = svgElement("circle", {
+          cx: coordinate.x,
+          cy: coordinate.y,
+          r: points.length > 120 ? 2 : 3.5,
+          class: "query-chart-point",
+        });
+        point.append(svgElement("title", {}, `${points[index].label}：${points[index].value}`));
+        svg.append(point);
+      });
+    }
+
+    const labelStride = Math.max(1, Math.ceil(points.length / 12));
+    points.forEach((point, index) => {
+      if (index % labelStride !== 0 && index !== points.length - 1) return;
+      const label = point.label.length > 18 ? `${point.label.slice(0, 17)}…` : point.label;
+      const text = svgElement("text", {
+        x: margin.left + step * (index + 0.5),
+        y: height - margin.bottom + 20,
+        "text-anchor": "end",
+        transform: `rotate(-35 ${margin.left + step * (index + 0.5)} ${height - margin.bottom + 20})`,
+        class: "query-chart-category",
+      }, label);
+      text.append(svgElement("title", {}, point.label));
+      svg.append(text);
+    });
+    preview.append(svg);
+  };
+
+  const renderQueryChart = (payload, rows = payload.rows || []) => {
+    const columns = payload.columns || [];
+    const numericIndexes = columns.map((_column, index) => index).filter((index) =>
+      rows.some((row) => numericChartValue(Array.isArray(row) ? row[index] : row[columns[index]]) !== null)
+    );
+    const numericIndexSet = new Set(numericIndexes);
+    const categoryIndex = columns.findIndex((_column, index) => !numericIndexSet.has(index));
+    const numericIndex = numericIndexes[0];
+
+    const section = document.createElement("section");
+    section.className = "query-chart";
+    const heading = document.createElement("div");
+    heading.className = "query-chart-heading";
+    const title = document.createElement("h3");
+    title.textContent = "图表预览";
+    const description = document.createElement("p");
+    description.textContent = payload.truncated
+      ? "相同分类合计，仅使用当前预览的最多 2000 行。"
+      : "相同分类合计，按分类首次出现的顺序绘制。";
+    heading.append(title, description);
+
+    const controls = document.createElement("div");
+    controls.className = "query-chart-controls";
+    const makeFieldSelect = (labelText, id, indexes, selectedIndex) => {
+      const label = document.createElement("label");
+      label.className = "query-chart-control";
+      label.append(document.createTextNode(labelText));
+      const select = document.createElement("select");
+      select.id = id;
+      indexes.forEach((index) => {
+        const option = document.createElement("option");
+        option.value = String(index);
+        option.textContent = columns[index];
+        select.append(option);
+      });
+      if (selectedIndex !== undefined) select.value = String(selectedIndex);
+      label.append(select);
+      controls.append(label);
+      return select;
+    };
+    const categoryIndexes = columns.map((_column, index) => index);
+    const fallbackCategory = categoryIndex >= 0
+      ? categoryIndex
+      : columns.findIndex((_column, index) => index !== numericIndex);
+    const categoryField = makeFieldSelect("分类字段", "chart-category", categoryIndexes, fallbackCategory >= 0 ? fallbackCategory : 0);
+    const numericField = makeFieldSelect("数值字段", "chart-value", numericIndexes, numericIndex);
+    const typeLabel = document.createElement("label");
+    typeLabel.className = "query-chart-control";
+    typeLabel.append(document.createTextNode("图表类型"));
+    const typeField = document.createElement("select");
+    typeField.id = "chart-type";
+    [["bar", "柱状图"], ["line", "折线图"]].forEach(([value, text]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      typeField.append(option);
+    });
+    typeLabel.append(typeField);
+    controls.append(typeLabel);
+
+    const preview = document.createElement("div");
+    preview.id = "query-chart";
+    preview.className = "query-chart-preview";
+    const update = () => drawQueryChart(preview, columns, rows, categoryField, numericField, typeField.value);
+    categoryField.addEventListener("change", update);
+    numericField.addEventListener("change", update);
+    typeField.addEventListener("change", update);
+    if (!numericIndexes.length) numericField.disabled = true;
+    if (!columns.length) categoryField.disabled = true;
+
+    section.append(heading, controls, preview);
+    update();
+    return section;
+  };
+
   const renderQuery = (payload) => {
     latestSql = payload.sql || editor.value;
     const columns = payload.columns || [];
-    const rows = payload.rows || [];
+    const rows = (payload.rows || []).map((row) => [...row]);
+    for (const [rowIndex, columnIndex, value] of payload.integer_cells || []) {
+      rows[rowIndex][columnIndex] = BigInt(value);
+    }
     const limitNote = payload.truncated ? "（网页预览最多显示 2000 行；CSV 会导出完整结果）" : "";
     queryResult.innerHTML = `<div class="result-title">返回 ${payload.count || 0} 行${limitNote}</div><div class="data-wrap"><table class="data-table query-table"><thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr></thead><tbody>${rows.length ? rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(valueText(value))}</td>`).join("")}</tr>`).join("") : `<tr><td class="empty" colspan="${Math.max(columns.length, 1)}">查询没有返回数据。</td></tr>`}</tbody></table></div>`;
+    const tableWrap = queryResult.querySelector(".data-wrap");
+    queryResult.insertBefore(renderQueryChart(payload, rows), tableWrap);
   };
 
   const runQuery = async () => {
+    const request = ++latestQueryRequest;
     const sql = editor.value.trim();
     if (!sql) {
       showNotice("请输入 SQL 查询。", "error");
@@ -711,11 +946,12 @@
         body: JSON.stringify({ sql }),
       });
       const payload = await response.json();
+      if (request !== latestQueryRequest) return;
       if (!response.ok) throw new Error(payload.error || "查询失败");
       renderQuery(payload);
       showNotice(`查询完成，返回 ${payload.count} 行。`, "success");
     } catch (error) {
-      showNotice(error.message, "error");
+      if (request === latestQueryRequest) showNotice(error.message, "error");
     }
   };
 

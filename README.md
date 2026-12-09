@@ -1,6 +1,6 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具。安装后执行一条命令即可打开中文网页：查看表结构、预览分页数据、分析字段分布、运行只读 SQL，并把结果下载为 CSV。数据库连接使用 SQLite 的只读模式，查询不会修改源文件；程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具。安装后执行一条命令即可打开中文网页：查看表结构、预览分页数据、分析字段分布、运行只读 SQL、将结果绘成图表或下载为 CSV。数据库连接使用 SQLite 的只读模式，查询不会修改源文件；程序不需要账号、云服务或模型密钥。
 
 ## 安装与第一次运行
 
@@ -36,6 +36,7 @@ sqlite-scout open /path/to/your.sqlite
 - 在“关系图”中浏览表、字段、主键及数据库声明的外键关系；
 - 在 SQL 编辑器中执行只读查询，结果显示在页面中；
 - 一键下载当前查询结果 CSV；
+- 从查询结果选择分类字段和数值字段，切换柱状图或折线图并预览；
 - 在“查询笔记”中创建、编辑、复制和删除具名 SQL 查询，保存命名参数的中文说明，再次打开时填写参数即可运行并下载结果；
 - 页面和终端都会明确提示数据库以只读方式打开。
 
@@ -214,6 +215,23 @@ sqlite-scout query examples/shop.sqlite \
 
 普通输出是易读的终端表格；指定 `--csv` 后会写入 UTF-8 CSV 文件，并在终端报告导出路径。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。
 
+## 把查询结果绘成图表
+
+网页查询结果支持快速预览图表。在 SQL 编辑器中运行查询后，在结果区域选择一个分类字段和一个数值字段，再切换“柱状图”或“折线图”。例如，查询订单日期和金额后，可将 `order_date` 设为分类字段、`total_amount` 设为数值字段，查看每日订单金额趋势。
+
+图表按分类原始值合计数值，并保留分类首次出现的顺序。分类为 `NULL`，或数值为 `NULL`、非数值、非有限数值的行会跳过；数字文本需要在 SQL 中显式转换。分类字段和数值字段可选择同一列。网页使用当前查询预览中的行绘图，最多 2000 行。
+
+CLI 可以用相同的只读查询直接导出独立 SVG 文件。先运行 `sqlite-scout demo` 创建并打开订单示例数据库；服务启动后，在另一个终端运行下面的命令：
+
+```bash
+sqlite-scout chart examples/shop.sqlite \
+  "SELECT order_date, total_amount FROM orders ORDER BY order_date" \
+  --category order_date --value total_amount --type line \
+  --output orders-trend.svg
+```
+
+`--category` 和 `--value` 指定查询结果中的列名。`--type` 可设为 `bar`（柱状图）或 `line`（折线图）。CLI 默认读取前 1000 行，可通过 `--max-rows` 调整；结果超过上限时会提示截断。SVG 是可缩放的矢量图片，可用浏览器打开或分享。
+
 ## 保存常用参数查询
 
 查询笔记适合重复运行的只读 SQL。在网页导航的“查询笔记”中可以创建、编辑、复制和删除查询，并保存名称、SQL 与命名参数的中文说明。参数使用 SQLite 的 `:参数名` 写法，网页会为每个参数生成输入项，并将输入值作为绑定参数传给 SQLite。参数值不会拼接进 SQL 文本。
@@ -267,6 +285,7 @@ sqlite-scout query-notebook --help
 sqlite-scout profile --help
 sqlite-scout diff --help
 sqlite-scout schema-compare --help
+sqlite-scout chart --help
 ```
 
 ## 从源码验证
@@ -277,9 +296,10 @@ sqlite-scout schema-compare --help
 python scripts/smoke_sqlite_scout.py
 python examples/data_profile/smoke.py
 python scripts/smoke_query_notebook.py
+python scripts/smoke_query_charts.py
 ```
 
-字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果。GitHub Actions 会安装项目、检查 Python 语法、运行字段统计测试和上述端到端冒烟脚本。
+字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果。GitHub Actions 会安装项目、检查 Python 语法、运行字段统计测试和上述端到端冒烟脚本。
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
 
