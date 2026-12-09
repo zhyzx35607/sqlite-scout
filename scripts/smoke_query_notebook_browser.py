@@ -122,7 +122,8 @@ def main() -> int:
                 csv_rows = list(csv.reader(csv_file))
             assert csv_rows == [
                 ["order_id", "customer_id", "customer_name", "order_date", "status", "total_amount"],
-                *[[str(value) for value in row] for row in second_rows],
+                ["5004", "102", "周宁", "2025-03-12", "待付款", "349.0"],
+                ["5005", "102", "周宁", "2025-03-26", "已完成", "89.0"],
             ], "客户 102 的网页 CSV 内容不正确"
 
             stop_server(process, log_file)

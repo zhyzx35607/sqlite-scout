@@ -237,6 +237,16 @@ python scripts/smoke_query_notebook.py
 
 字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果。GitHub Actions 会安装项目、检查 Python 语法、运行字段统计测试和上述端到端冒烟脚本。
 
+查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
+
+```bash
+python -m pip install playwright
+python -m playwright install chromium
+python scripts/smoke_query_notebook_browser.py
+```
+
+本轮查询笔记的 CLI、网页与浏览器实测结果见 [查询笔记验收记录](docs/query-notebook-acceptance.md)。
+
 真实浏览器展开修改记录、切换差异筛选并下载 CSV 的验收记录见 [快照差异浏览器验收记录](docs/snapshot-diff-browser-acceptance.md)。
 
 ## 开发约定
