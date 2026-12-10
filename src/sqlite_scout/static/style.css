@@ -92,8 +92,13 @@ h2 { font-size: 15px; }
 .filter-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .filter-heading h2 { font-size: 13px; }
 .filter-heading p { margin: 5px 0 0; color: var(--muted); font-size: 10px; }
-.filter-heading button, .filter-conditions button, .filter-actions button { border: 1px solid var(--line); border-radius: 5px; padding: 7px 10px; background: #fff; font-size: 10px; font-weight: 650; cursor: pointer; }
-.filter-heading button:hover, .filter-conditions button:hover, .filter-actions button:hover { border-color: #acd1ec; color: var(--blue); }
+.filter-heading button, .filter-keyword-row button, .filter-conditions button, .filter-actions button { border: 1px solid var(--line); border-radius: 5px; padding: 7px 10px; background: #fff; font-size: 10px; font-weight: 650; cursor: pointer; }
+.filter-heading button:hover, .filter-keyword-row button:hover, .filter-conditions button:hover, .filter-actions button:hover { border-color: #acd1ec; color: var(--blue); }
+.filter-keyword-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 7px; align-items: center; margin-top: 11px; }
+.filter-keyword-row label { color: #526273; font-size: 10px; font-weight: 650; }
+.filter-keyword-row input { min-width: 0; height: 34px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--ink); font-size: 11px; }
+.filter-keyword-row .primary { border-color: var(--blue); color: #fff; background: var(--blue); }
+.filter-keyword-row .primary:hover { border-color: #155a8a; color: #fff; background: #155a8a; }
 .filter-conditions { display: grid; gap: 7px; margin: 11px 0; }
 .filter-condition { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) minmax(140px, 1.5fr) auto; gap: 7px; align-items: center; }
 .filter-condition select, .filter-condition input, .filter-sort select { min-width: 0; height: 32px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--ink); font-size: 11px; }

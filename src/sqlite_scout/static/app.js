@@ -28,6 +28,7 @@
   let activePage = 1;
   let activePages = 1;
   let filterMode = false;
+  let appliedRowFilter = null;
   let filterFields = [];
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
@@ -318,6 +319,7 @@
     activeTable = table;
     activePage = page;
     filterMode = false;
+    appliedRowFilter = null;
     currentView = { kind: "table", table, page };
     showPanel("table");
     title.textContent = table;
@@ -327,7 +329,7 @@
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "读取表失败");
       renderSchema(payload.fields);
-      configureRowFilter(payload.columns || (payload.fields || []).map((field) => field.name));
+      configureRowFilter(payload.columns || (payload.fields || []).map((field) => field.name), tableChanged);
       $("#filter-sql").classList.add("hidden");
       if (tableChanged) fillGroupFields(payload.fields || []);
       renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys, "这一页没有数据。");
@@ -349,17 +351,17 @@
     ["contains", "包含"],
     ["range", "数值范围"],
     ["date_range", "日期文本范围"],
-    ["is_null", "为空"],
-    ["not_null", "不为空"],
+    ["is_null", "为空（NULL）"],
+    ["not_null", "不为空（非 NULL）"],
   ];
 
-  const configureRowFilter = (columns) => {
+  const configureRowFilter = (columns, clearKeyword) => {
     filterFields = columns;
     const options = columns.map((column) => `<option value="${escapeAttribute(column)}">${escapeHtml(column)}</option>`).join("");
     $("#filter-conditions").innerHTML = "";
     $("#filter-columns").innerHTML = columns.map((column) => `<label><input type="checkbox" value="${escapeAttribute(column)}" checked><span>${escapeHtml(column)}</span></label>`).join("");
     $("#filter-sort-column").innerHTML = `<option value="">保持原顺序</option>${options}`;
-    addFilterCondition();
+    if (clearKeyword) $("#filter-keyword").value = "";
   };
 
   const renderConditionValues = (row) => {
@@ -414,6 +416,7 @@
     return {
       table: activeTable,
       filters,
+      search: $("#filter-keyword").value.trim(),
       columns,
       sort_by: $("#filter-sort-column").value || null,
       descending: $("#filter-sort-direction").value === "desc",
@@ -428,8 +431,8 @@
     $("#filter-sql").classList.remove("hidden");
   };
 
-  const fetchFilteredRows = async (page = 1) => {
-    const body = readRowFilter(page);
+  const fetchFilteredRows = async (page = 1, appliedFilter = null) => {
+    const body = appliedFilter ? { ...appliedFilter, page } : readRowFilter(page);
     showNotice("正在按条件筛选…");
     const response = await fetch("/api/filter", {
       method: "POST",
@@ -439,6 +442,7 @@
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "筛选失败");
     filterMode = true;
+    appliedRowFilter = { ...body, page: payload.page };
     activePage = payload.page;
     activePages = payload.pages;
     renderDataTable(dataTable, payload.columns || [], payload.rows || [], [], "没有符合条件的记录。", false);
@@ -454,7 +458,7 @@
   const downloadFilteredCsv = async () => {
     let body;
     try {
-      body = readRowFilter(activePage);
+      body = appliedRowFilter ? { ...appliedRowFilter } : readRowFilter(activePage);
     } catch (error) {
       showNotice(error.message, "error");
       return;
@@ -1234,12 +1238,12 @@
   });
   $("#prev-page").addEventListener("click", () => {
     if (!activeTable || activePage <= 1) return;
-    if (filterMode) fetchFilteredRows(activePage - 1).catch((error) => showNotice(error.message, "error"));
+    if (filterMode) fetchFilteredRows(activePage - 1, appliedRowFilter).catch((error) => showNotice(error.message, "error"));
     else loadTable(activeTable, activePage - 1);
   });
   $("#next-page").addEventListener("click", () => {
     if (!activeTable || activePage >= activePages) return;
-    if (filterMode) fetchFilteredRows(activePage + 1).catch((error) => showNotice(error.message, "error"));
+    if (filterMode) fetchFilteredRows(activePage + 1, appliedRowFilter).catch((error) => showNotice(error.message, "error"));
     else loadTable(activeTable, activePage + 1);
   });
   $("#add-filter-condition").addEventListener("click", addFilterCondition);
@@ -1250,7 +1254,16 @@
     if (event.target.matches(".remove-condition")) event.target.closest(".filter-condition").remove();
   });
   $("#apply-row-filter").addEventListener("click", () => fetchFilteredRows(1).catch((error) => showNotice(error.message, "error")));
+  const applyRowFilter = () => fetchFilteredRows(1).catch((error) => showNotice(error.message, "error"));
+  $("#search-row-filter").addEventListener("click", applyRowFilter);
+  $("#filter-keyword").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      applyRowFilter();
+    }
+  });
   $("#reset-row-filter").addEventListener("click", () => {
+    $("#filter-keyword").value = "";
     $("#filter-conditions").innerHTML = "";
     $("#filter-sort-column").value = "";
     $("#filter-sort-direction").value = "asc";

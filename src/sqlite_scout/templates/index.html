@@ -67,10 +67,15 @@
         <section id="row-filter" class="row-filter" aria-labelledby="row-filter-title">
           <div class="filter-heading">
             <div>
-              <h2 id="row-filter-title">按条件筛选</h2>
-              <p>多个条件取交集。日期范围按文本字典顺序比较，建议使用 YYYY-MM-DD 格式。</p>
+              <h2 id="row-filter-title">搜索与筛选</h2>
+              <p>关键词会搜索所有字段，多个条件取交集。空值筛选对应 SQL NULL，不匹配空字符串。日期范围按文本字典顺序比较，建议使用 YYYY-MM-DD 格式。</p>
             </div>
             <button id="add-filter-condition" type="button">添加条件</button>
+          </div>
+          <div class="filter-keyword-row">
+            <label for="filter-keyword">关键词</label>
+            <input id="filter-keyword" type="search" placeholder="搜索当前表中的所有字段…" autocomplete="off">
+            <button id="search-row-filter" class="primary" type="button">搜索</button>
           </div>
           <div id="filter-conditions" class="filter-conditions"></div>
           <div class="filter-options">

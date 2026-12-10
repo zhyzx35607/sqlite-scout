@@ -20,6 +20,8 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: 运行真实端到端冒烟
         run: python scripts/smoke_sqlite_scout.py
+      - name: 验证表浏览器真实流程
+        run: python scripts/smoke_table_browser.py
       - name: 验证字段分布分析
         run: python examples/data_profile/smoke.py
       - name: 检查具名参数查询笔记
