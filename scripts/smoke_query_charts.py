@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,85 @@ from smoke_query_notebook import ROOT, free_port, request, start_server, stop_se
 
 SQL = "SELECT status, total_amount FROM orders ORDER BY order_id"
 SVG = {"svg": "http://www.w3.org/2000/svg"}
+
+
+def check_browser_chart_flow(
+    base_url: str,
+    scratch: Path,
+    expected_rows: list[list[object]],
+    expected_sums: dict[str, float],
+    expected_counts: dict[str, int],
+    expected_averages: dict[str, float],
+) -> bool:
+    if importlib.util.find_spec("playwright") is None:
+        print("未安装 Playwright，跳过浏览器点击与 PNG 下载检查。")
+        return False
+
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(accept_downloads=True)
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.goto(base_url, wait_until="networkidle")
+        page.locator("#sql-editor").fill(SQL)
+        page.get_by_role("button", name="运行查询").click()
+        page.locator("#query-result-table tbody tr, #query-error:not(.hidden)").first.wait_for()
+        assert page.locator("#query-result-table tbody tr").count(), (
+            f"浏览器查询没有显示结果表，页面错误：{page_errors}，提示：{page.locator('#query-error').inner_text()}"
+        )
+        page.locator("#query-chart .query-chart-bar").first.wait_for()
+
+        table_rows = page.locator("#query-result-table tbody tr").all_text_contents()
+        assert table_rows == ["".join(str(value) for value in row) for row in expected_rows], (
+            f"浏览器结果表与 SQLite 查询结果不一致：{table_rows}"
+        )
+
+        def assert_chart_values(selector: str, expected: dict[str, float]) -> None:
+            titles = page.locator(f"#query-chart {selector} title").all_text_contents()
+            actual: dict[str, float] = {}
+            for title in titles:
+                label, value = title.rsplit("：", 1)
+                actual[label] = float(value)
+            assert actual.keys() == expected.keys(), f"图表分类与查询数据不一致：{actual}"
+            for label, value in expected.items():
+                assert abs(actual[label] - value) <= max(1e-9, abs(value) * 1e-12), (
+                    f"图表数值与 SQLite 查询结果不一致：{label} {actual[label]} != {value}"
+                )
+
+        assert page.locator("#chart-type").input_value() == "bar", "查询结果默认图表不是柱状图"
+        assert_chart_values(".query-chart-bar", expected_sums)
+
+        with page.expect_download(timeout=10000) as download_event:
+            page.locator("#download-chart-png").click()
+        bar_image = scratch / "browser-bar-chart.png"
+        download_event.value.save_as(bar_image)
+        bar_bytes = bar_image.read_bytes()
+        assert bar_bytes[:8] == b"\x89PNG\r\n\x1a\n", "柱状图下载内容不是 PNG 图片"
+        bar_width, bar_height = struct.unpack(">II", bar_bytes[16:24])
+        assert bar_width > 0 and bar_height > 0, "柱状图 PNG 尺寸无效"
+
+        page.locator("#chart-type").select_option("line")
+        assert page.locator("#query-chart polyline").count() == 1, "折线图切换后没有折线"
+        assert_chart_values(".query-chart-point", expected_sums)
+        with page.expect_download(timeout=10000) as download_event:
+            page.locator("#download-chart-png").click()
+        line_image = scratch / "browser-line-chart.png"
+        download_event.value.save_as(line_image)
+        assert line_image.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "折线图下载内容不是 PNG 图片"
+
+        page.locator("#chart-aggregation").select_option("average")
+        assert_chart_values(".query-chart-point", expected_averages)
+        page.locator("#chart-aggregation").select_option("count")
+        assert_chart_values(".query-chart-point", expected_counts)
+
+        page.screenshot(path=str(scratch / "query-chart-page.png"), full_page=True)
+        page.locator("#return-query-table").click()
+        assert page.locator("#query-result-table").is_visible(), "返回原结果表操作没有显示查询结果"
+        browser.close()
+
+    return True
 
 
 def main() -> int:
@@ -44,6 +125,15 @@ def main() -> int:
                     "SELECT status, SUM(total_amount) FROM orders GROUP BY status ORDER BY MIN(order_id)"
                 )
             ]
+            expected_sums = dict(connection.execute(
+                "SELECT status, SUM(total_amount) FROM orders GROUP BY status ORDER BY MIN(order_id)"
+            ))
+            expected_counts = dict(connection.execute(
+                "SELECT status, COUNT(*) FROM orders GROUP BY status ORDER BY MIN(order_id)"
+            ))
+            expected_averages = dict(connection.execute(
+                "SELECT status, AVG(total_amount) FROM orders GROUP BY status ORDER BY MIN(order_id)"
+            ))
 
         help_result = subprocess.run(
             [scout, "chart", "--help"], cwd=ROOT, env=environment,
@@ -110,11 +200,15 @@ def main() -> int:
             for marker in ("chart-category", "chart-value", "chart-type", "query-chart", "柱状图", "折线图"):
                 assert marker in script_text, f"网页图表缺少操作：{marker}"
             assert "renderQueryChart(payload, rows)" in script_text and "drawQueryChart(preview" in script_text, "查询结果未接入图表绘制"
+            browser_checked = check_browser_chart_flow(
+                base_url, scratch, expected_rows, expected_sums, expected_counts, expected_averages
+            )
         finally:
             stop_server(process, log_file)
 
         assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "图表查询修改了源数据库"
-    print("查询图表冒烟通过：CLI 已导出有效柱状图和折线图，真实网页查询及图表资源正常。")
+    browser_result = "真实浏览器已生成两种 PNG 图表并验证聚合和返回结果表" if browser_checked else "真实网页查询及图表资源正常"
+    print(f"查询图表冒烟通过：CLI 已导出有效柱状图和折线图，{browser_result}。")
     return 0
 
 

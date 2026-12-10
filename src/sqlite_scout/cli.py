@@ -84,8 +84,15 @@ def build_parser() -> argparse.ArgumentParser:
     chart.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     chart.add_argument("sql", metavar="只读SQL", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
     chart.add_argument("--category", required=True, metavar="字段名", help="作为分类或横轴的字段")
-    chart.add_argument("--value", required=True, metavar="字段名", help="作为数值的字段")
-    chart.add_argument("--type", choices=("bar", "line"), default="bar", metavar="类型", help="图表类型：bar（柱状图）或 line（折线图）")
+    chart.add_argument("--value", metavar="字段名", help="作为数值的字段；计数时可以省略")
+    chart.add_argument(
+        "--type", choices=("bar", "line", "scatter"), default="bar", metavar="类型",
+        help="图表类型：bar（柱状图）、line（折线图）或 scatter（散点图）",
+    )
+    chart.add_argument(
+        "--aggregation", choices=("count", "sum", "average"), default="sum", metavar="方式",
+        help="聚合方式：count（计数）、sum（求和，默认）或 average（平均值）",
+    )
     chart.add_argument("--output", required=True, metavar="文件.svg", help="SVG 图表保存路径")
     chart.add_argument("--title", metavar="标题", help="图表标题")
     chart.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
@@ -595,6 +602,7 @@ def _chart(args: argparse.Namespace) -> int:
         args.value,
         chart_type=args.type,
         title=args.title,
+        aggregation=args.aggregation,
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(document, encoding="utf-8")

@@ -4,6 +4,7 @@
   const title = $("#table-title");
   const schema = $("#schema");
   const dataTable = $("#data-table");
+  const tableChartSlot = $("#table-chart-slot");
   const tablePanel = $("#table-panel");
   const recordPanel = $("#record-panel");
   const relatedPanel = $("#related-panel");
@@ -422,6 +423,7 @@
     activePage = page;
     filterMode = false;
     appliedRowFilter = null;
+    tableChartSlot.replaceChildren();
     currentView = { kind: "table", table, page };
     showPanel("table");
     title.textContent = table;
@@ -571,6 +573,13 @@
     activePage = payload.page;
     activePages = payload.pages;
     renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys || [], "没有符合条件的记录。", true, true);
+    tableChartSlot.replaceChildren(renderQueryChart(payload, payload.rows || [], {
+      idPrefix: "table-",
+      title: "筛选结果图表",
+      sourceLabel: "筛选结果",
+      returnTarget: "#data-table",
+      returnLabel: "返回筛选结果表",
+    }));
     $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
     $("#pager").classList.toggle("hidden", activePages <= 1);
     $("#prev-page").disabled = payload.page <= 1;
@@ -839,7 +848,10 @@
 
   const numericChartValue = (value) => {
     if (typeof value === "number" && Number.isFinite(value)) return value;
-    if (typeof value === "bigint") return Number(value);
+    if (typeof value === "bigint") {
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
+    }
     return null;
   };
 
@@ -852,41 +864,70 @@
     return element;
   };
 
-  const drawQueryChart = (preview, columns, rows, categoryField, numericField, chartType) => {
+  const drawQueryChart = (preview, columns, rows, categoryField, numericField, chartType, aggregation) => {
     preview.replaceChildren();
-    if (!columns.length || numericField.value === "") {
+    if (!columns.length || categoryField.value === "" || (chartType === "scatter" && numericField.value === "")
+      || (chartType !== "scatter" && aggregation !== "count" && numericField.value === "")) {
       const message = document.createElement("p");
       message.className = "query-chart-empty";
-      message.textContent = "查询结果中没有可用的数值字段。请运行包含数字列的查询。";
+      message.textContent = chartType === "scatter"
+        ? "散点图需要两个数值字段，请运行包含数字列的查询。"
+        : aggregation === "count"
+          ? "请选择横轴字段。"
+          : "查询结果中没有可用的数值字段。请运行包含数字列的查询。";
       preview.append(message);
       return;
     }
 
     const categoryIndex = Number(categoryField.value);
-    const numericIndex = Number(numericField.value);
-    const totals = new Map();
+    const numericIndex = numericField.value === "" ? -1 : Number(numericField.value);
+    const points = [];
     let overflow = false;
-    for (const row of rows) {
-      const category = Array.isArray(row) ? row[categoryIndex] : row[columns[categoryIndex]];
-      const rawValue = Array.isArray(row) ? row[numericIndex] : row[columns[numericIndex]];
-      const value = numericChartValue(rawValue);
-      if (category === null || category === undefined || value === null) continue;
-      const categoryKey = typeof category === "bigint" ? `integer:${category}` : JSON.stringify(category);
-      const total = (totals.get(categoryKey)?.value || 0) + value;
-      if (!Number.isFinite(total)) {
-        overflow = true;
-        break;
+    if (chartType === "scatter") {
+      for (const row of rows) {
+        const x = numericChartValue(Array.isArray(row) ? row[categoryIndex] : row[columns[categoryIndex]]);
+        const y = numericChartValue(Array.isArray(row) ? row[numericIndex] : row[columns[numericIndex]]);
+        if (x !== null && y !== null) points.push({ x, value: y, label: `(${x}, ${y})` });
       }
-      totals.set(categoryKey, { label: valueText(category), value: total });
+    } else {
+      const groups = new Map();
+      for (const row of rows) {
+        const category = Array.isArray(row) ? row[categoryIndex] : row[columns[categoryIndex]];
+        if (category === null || category === undefined) continue;
+        const rawValue = aggregation === "count"
+          ? 1
+          : Array.isArray(row) ? row[numericIndex] : row[columns[numericIndex]];
+        const value = aggregation === "count" ? 1 : numericChartValue(rawValue);
+        if (value === null) continue;
+        const categoryKey = typeof category === "bigint" ? `integer:${category}` : JSON.stringify(category);
+        const group = groups.get(categoryKey) || { label: valueText(category), total: 0, count: 0 };
+        const nextCount = group.count + 1;
+        group.total = aggregation === "average"
+          ? group.count === 0 ? value : group.total + (value / nextCount - group.total / nextCount)
+          : group.total + value;
+        if (!Number.isFinite(group.total)) {
+          overflow = true;
+          break;
+        }
+        group.count = nextCount;
+        groups.set(categoryKey, group);
+      }
+      for (const group of groups.values()) {
+        points.push({
+          label: group.label,
+          value: group.total,
+        });
+      }
     }
-    const points = Array.from(totals.values());
 
     if (overflow || !points.length) {
       const message = document.createElement("p");
       message.className = "query-chart-empty";
       message.textContent = overflow
-        ? "分类数值的合计超出可绘制范围。请在查询中缩小数值。"
-        : "所选字段没有可绘制的数据，分类须非空且数值须为数字。";
+        ? "分类数值超出可绘制范围。请在查询中缩小数值。"
+        : chartType === "scatter"
+          ? "所选数值字段没有可绘制的数据。"
+          : "所选字段没有可绘制的数据，请检查分类字段和数值字段。";
       preview.append(message);
       return;
     }
@@ -903,13 +944,18 @@
     const yPosition = (value) => margin.top + ((maximum - value / valueScale) / (maximum - minimum)) * plotHeight;
     const zeroY = yPosition(0);
     const step = plotWidth / points.length;
+    const valueLabel = chartType === "scatter"
+      ? columns[numericIndex]
+      : aggregation === "count"
+        ? "记录数"
+        : `${aggregation === "average" ? "平均值" : "合计"}（${columns[numericIndex]}）`;
     const svg = svgElement("svg", {
       class: "query-chart-svg",
       viewBox: `0 0 ${width} ${height}`,
       width,
       height,
       role: "img",
-      "aria-label": `${columns[categoryIndex]}与${columns[numericIndex]}的${chartType === "line" ? "折线图" : "柱状图"}`,
+      "aria-label": `${columns[categoryIndex]}与${valueLabel}${chartType === "bar" ? "柱状图" : chartType === "line" ? "折线图" : "散点图"}`,
     });
 
     for (let tick = 0; tick <= 4; tick += 1) {
@@ -952,7 +998,7 @@
         bar.append(svgElement("title", {}, `${point.label}：${point.value}`));
         svg.append(bar);
       });
-    } else {
+    } else if (chartType === "line") {
       const coordinates = points.map((point, index) => ({
         x: margin.left + step * (index + 0.5),
         y: yPosition(point.value),
@@ -971,26 +1017,70 @@
         point.append(svgElement("title", {}, `${points[index].label}：${points[index].value}`));
         svg.append(point);
       });
+    } else {
+      const xScale = Math.max(1, ...points.map((point) => Math.abs(point.x)));
+      const scaledX = points.map((point) => point.x / xScale);
+      const xMinimum = Math.min(...scaledX);
+      const xMaximum = Math.max(...scaledX);
+      const xRange = xMaximum - xMinimum || 1;
+      for (let tick = 0; tick <= 4; tick += 1) {
+        const fraction = tick / 4;
+        const x = margin.left + fraction * plotWidth;
+        const value = (xMinimum + fraction * (xMaximum - xMinimum)) * xScale;
+        svg.append(svgElement("line", {
+          x1: x, x2: x, y1: margin.top, y2: height - margin.bottom, class: "query-chart-gridline",
+        }));
+        svg.append(svgElement("text", {
+          x, y: height - margin.bottom + 22, "text-anchor": "middle", class: "query-chart-category",
+        }, value.toPrecision(5)));
+      }
+      points.forEach((point) => {
+        const x = margin.left + ((point.x / xScale - xMinimum) / xRange) * plotWidth;
+        const circle = svgElement("circle", {
+          cx: x,
+          cy: yPosition(point.value),
+          r: points.length > 120 ? 2 : 3.5,
+          class: "query-chart-point",
+        });
+        circle.append(svgElement("title", {}, `${columns[categoryIndex]}：${point.x}，${columns[numericIndex]}：${point.value}`));
+        svg.append(circle);
+      });
     }
 
-    const labelStride = Math.max(1, Math.ceil(points.length / 12));
-    points.forEach((point, index) => {
-      if (index % labelStride !== 0 && index !== points.length - 1) return;
-      const label = point.label.length > 18 ? `${point.label.slice(0, 17)}…` : point.label;
-      const text = svgElement("text", {
-        x: margin.left + step * (index + 0.5),
-        y: height - margin.bottom + 20,
-        "text-anchor": "end",
-        transform: `rotate(-35 ${margin.left + step * (index + 0.5)} ${height - margin.bottom + 20})`,
-        class: "query-chart-category",
-      }, label);
-      text.append(svgElement("title", {}, point.label));
-      svg.append(text);
-    });
+    if (chartType !== "scatter") {
+      const labelStride = Math.max(1, Math.ceil(points.length / 12));
+      points.forEach((point, index) => {
+        if (index % labelStride !== 0 && index !== points.length - 1) return;
+        const label = point.label.length > 18 ? `${point.label.slice(0, 17)}…` : point.label;
+        const text = svgElement("text", {
+          x: margin.left + step * (index + 0.5),
+          y: height - margin.bottom + 20,
+          "text-anchor": "end",
+          transform: `rotate(-35 ${margin.left + step * (index + 0.5)} ${height - margin.bottom + 20})`,
+          class: "query-chart-category",
+        }, label);
+        text.append(svgElement("title", {}, point.label));
+        svg.append(text);
+      });
+    }
+    svg.append(svgElement("text", {
+      x: 16,
+      y: height / 2,
+      "text-anchor": "middle",
+      transform: `rotate(-90 16 ${height / 2})`,
+      class: "query-chart-axis-label",
+    }, valueLabel));
+    svg.append(svgElement("text", {
+      x: margin.left + plotWidth / 2,
+      y: height - 5,
+      "text-anchor": "middle",
+      class: "query-chart-axis-label",
+    }, columns[categoryIndex]));
     preview.append(svg);
   };
 
-  const renderQueryChart = (payload, rows = payload.rows || []) => {
+  const renderQueryChart = (payload, rows = payload.rows || [], options = {}) => {
+    const idPrefix = options.idPrefix || "";
     const columns = payload.columns || [];
     const numericIndexes = columns.map((_column, index) => index).filter((index) =>
       rows.some((row) => numericChartValue(Array.isArray(row) ? row[index] : row[columns[index]]) !== null)
@@ -1004,11 +1094,10 @@
     const heading = document.createElement("div");
     heading.className = "query-chart-heading";
     const title = document.createElement("h3");
-    title.textContent = "图表预览";
+    title.textContent = options.title || "图表预览";
     const description = document.createElement("p");
-    description.textContent = payload.truncated
-      ? "相同分类合计，仅使用当前预览的最多 2000 行。"
-      : "相同分类合计，按分类首次出现的顺序绘制。";
+    const page = Number(payload.page || 1);
+    description.textContent = `图表使用${options.sourceLabel || "查询结果"}第 ${page} 页的 ${rows.length} 行，可通过下方分页查看其他行。`;
     heading.append(title, description);
 
     const controls = document.createElement("div");
@@ -1034,33 +1123,120 @@
     const fallbackCategory = categoryIndex >= 0
       ? categoryIndex
       : columns.findIndex((_column, index) => index !== numericIndex);
-    const categoryField = makeFieldSelect("分类字段", "chart-category", categoryIndexes, fallbackCategory >= 0 ? fallbackCategory : 0);
-    const numericField = makeFieldSelect("数值字段", "chart-value", numericIndexes, numericIndex);
+    const categoryField = makeFieldSelect("横轴字段", `${idPrefix}chart-category`, categoryIndexes, fallbackCategory >= 0 ? fallbackCategory : 0);
+    const numericField = makeFieldSelect("纵轴字段", `${idPrefix}chart-value`, numericIndexes, numericIndex);
     const typeLabel = document.createElement("label");
     typeLabel.className = "query-chart-control";
     typeLabel.append(document.createTextNode("图表类型"));
     const typeField = document.createElement("select");
-    typeField.id = "chart-type";
-    [["bar", "柱状图"], ["line", "折线图"]].forEach(([value, text]) => {
+    typeField.id = `${idPrefix}chart-type`;
+    [["bar", "柱状图"], ["line", "折线图"], ["scatter", "散点图"]].forEach(([value, text]) => {
       const option = document.createElement("option");
       option.value = value;
       option.textContent = text;
+      if (value === "scatter" && numericIndexes.length < 2) option.disabled = true;
       typeField.append(option);
     });
     typeLabel.append(typeField);
     controls.append(typeLabel);
 
+    const aggregationLabel = document.createElement("label");
+    aggregationLabel.className = "query-chart-control";
+    aggregationLabel.append(document.createTextNode("聚合方式"));
+    const aggregationField = document.createElement("select");
+    aggregationField.id = `${idPrefix}chart-aggregation`;
+    [["count", "计数"], ["sum", "求和"], ["average", "平均值"]].forEach(([value, text]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      aggregationField.append(option);
+    });
+    aggregationLabel.append(aggregationField);
+    controls.append(aggregationLabel);
+
+    const downloadButton = document.createElement("button");
+    downloadButton.id = `${idPrefix}download-chart-png`;
+    downloadButton.className = "query-chart-action";
+    downloadButton.type = "button";
+    downloadButton.textContent = "下载 PNG";
+    const returnButton = document.createElement("button");
+    returnButton.id = `${idPrefix}return-query-table`;
+    returnButton.className = "query-chart-action";
+    returnButton.type = "button";
+    returnButton.textContent = options.returnLabel || "返回原结果表";
+
     const preview = document.createElement("div");
-    preview.id = "query-chart";
+    preview.id = `${idPrefix}query-chart`;
     preview.className = "query-chart-preview";
-    const update = () => drawQueryChart(preview, columns, rows, categoryField, numericField, typeField.value);
+    const update = () => {
+      const isScatter = typeField.value === "scatter";
+      const allowedCategoryIndexes = isScatter ? numericIndexes : categoryIndexes;
+      const currentCategory = Number(categoryField.value);
+      if (!allowedCategoryIndexes.includes(currentCategory)) categoryField.value = String(allowedCategoryIndexes[0] ?? "");
+      numericField.disabled = !numericIndexes.length || (!isScatter && aggregationField.value === "count");
+      aggregationField.disabled = isScatter;
+      if (isScatter && numericField.value === categoryField.value) {
+        numericField.value = String(numericIndexes.find((index) => index !== Number(categoryField.value)) ?? numericIndexes[0] ?? "");
+      }
+      drawQueryChart(preview, columns, rows, categoryField, numericField, typeField.value, aggregationField.value);
+    };
     categoryField.addEventListener("change", update);
     numericField.addEventListener("change", update);
     typeField.addEventListener("change", update);
-    if (!numericIndexes.length) numericField.disabled = true;
-    if (!columns.length) categoryField.disabled = true;
+    aggregationField.addEventListener("change", update);
+    downloadButton.addEventListener("click", async () => {
+      const svg = preview.querySelector("svg");
+      if (!svg) {
+        showNotice("当前没有可下载的图表。", "error");
+        return;
+      }
+      try {
+        const copy = svg.cloneNode(true);
+        copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        const styles = svgElement("style", {}, ".query-chart-svg text{font-family:Arial,sans-serif}.query-chart-gridline{stroke:#dfe7ee;stroke-width:1}.query-chart-axis{stroke:#91a4b3;stroke-width:1}.query-chart-tick,.query-chart-category{fill:#526a7d;font-size:11px}.query-chart-axis-label{fill:#43586a;font-size:11px;font-weight:600}.query-chart-bar,.query-chart-point{fill:#1767a8}.query-chart-line{fill:none;stroke:#1767a8;stroke-width:2;stroke-linejoin:round}");
+        copy.insertBefore(styles, copy.firstChild);
+        const dimensions = copy.viewBox.baseVal;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.ceil(dimensions.width || Number(copy.getAttribute("width"))));
+        canvas.height = Math.max(1, Math.ceil(dimensions.height || Number(copy.getAttribute("height"))));
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("无法创建图片画布。");
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        const svgUrl = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml;charset=utf-8" }));
+        try {
+          const image = new Image();
+          await new Promise((resolve, reject) => {
+            image.onload = resolve;
+            image.onerror = () => reject(new Error("图表转图片失败。"));
+            image.src = svgUrl;
+          });
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        } finally {
+          URL.revokeObjectURL(svgUrl);
+        }
+        const png = await new Promise((resolve, reject) => canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error("PNG 图片生成失败。"));
+        }, "image/png"));
+        const link = document.createElement("a");
+        const pngUrl = URL.createObjectURL(png);
+        link.href = pngUrl;
+        link.download = "sqlite-scout-chart.png";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+      } catch (error) {
+        showNotice(error.message || "PNG 导出失败。", "error");
+      }
+    });
+    returnButton.addEventListener("click", () => document.querySelector(options.returnTarget || "#query-result-table")?.scrollIntoView({ behavior: "smooth", block: "start" }));
 
-    section.append(heading, controls, preview);
+    const actions = document.createElement("div");
+    actions.className = "query-chart-actions";
+    actions.append(downloadButton, returnButton);
+    section.append(heading, controls, actions, preview);
     update();
     return section;
   };
@@ -1073,7 +1249,7 @@
     }
     const plan = renderQueryPlan(payload.query_plan);
     queryResult.innerHTML = `${plan}
-      <div class="data-wrap"><table class="data-table query-table">
+      <div class="data-wrap"><table id="query-result-table" class="data-table query-table">
         <thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr></thead>
         <tbody>${rows.length
           ? rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(valueText(value))}</td>`).join("")}</tr>`).join("")

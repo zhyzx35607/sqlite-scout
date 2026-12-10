@@ -245,6 +245,9 @@ textarea { display: block; width: 100%; min-height: 104px; resize: vertical; pad
 .query-chart-controls { display: flex; flex-wrap: wrap; gap: 10px; }
 .query-chart-control { display: flex; flex: 1 1 140px; flex-direction: column; gap: 5px; color: var(--muted); font-size: 11px; }
 .query-chart-control select { min-width: 0; width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--ink); font: inherit; }
+.query-chart-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.query-chart-action { border: 1px solid var(--line); border-radius: 5px; padding: 7px 11px; color: var(--blue); background: #fff; cursor: pointer; font-size: 11px; }
+.query-chart-action:hover { border-color: #9abbd3; background: var(--blue-soft); }
 .query-chart-preview { margin-top: 12px; overflow-x: auto; }
 .query-chart-svg { display: block; max-width: none; font-family: inherit; }
 .query-chart-gridline { stroke: var(--line); stroke-width: 1; }
