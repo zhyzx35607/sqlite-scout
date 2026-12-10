@@ -107,8 +107,16 @@ def _record(connection: sqlite3.Connection, table: str, key: dict[str, Any]) -> 
     _require_table(connection, table)
     primary_key, rowid = record_key_fields(connection, table)
     if primary_key and set(key) == set(primary_key):
-        predicate = " AND ".join(f"{_identifier(column)} = ?" for column in primary_key)
-        parameters = [key[column] for column in primary_key]
+        predicates = []
+        parameters = []
+        for column in primary_key:
+            value = key[column]
+            if value is None:
+                predicates.append(f"{_identifier(column)} IS NULL")
+            else:
+                predicates.append(f"{_identifier(column)} = ?")
+                parameters.append(value)
+        predicate = " AND ".join(predicates)
     elif not primary_key and set(key) == {"__rowid__"}:
         if rowid is None:
             raise ValueError(f"表 {table} 没有可用于定位记录的主键或 rowid")

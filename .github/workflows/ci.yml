@@ -44,5 +44,9 @@ jobs:
           python -m playwright install --with-deps chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+      - name: 验证 SQL 修改预览真实浏览器流程
+        run: python scripts/smoke_change_sql_preview.py --require-browser
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证外键关联记录浏览
         run: python scripts/smoke_related_rows_browser.py --require-browser --output .tmp/related-rows-browser-operations.jsonl

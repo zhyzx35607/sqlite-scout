@@ -156,6 +156,22 @@ button:disabled { opacity: .4; cursor: default; }
 .back-button { border: 1px solid var(--line); border-radius: 5px; padding: 7px 10px; background: #fff; color: var(--blue); font-size: 11px; font-weight: 650; cursor: pointer; }
 .back-button:hover { background: var(--soft); }
 .record-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1px; margin: 0 0 22px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--line); }
+.change-sql-box { margin: 18px 0 22px; padding: 16px; border: 1px solid var(--line); border-radius: 7px; background: #fafcfd; }
+.change-sql-box h3 { margin: 0; font-size: 13px; }
+.change-sql-box > p { margin: 6px 0 12px; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.change-sql-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 9px; }
+.change-field { display: grid; gap: 5px; min-width: 0; }
+.change-field label { color: var(--muted); font-size: 10px; }
+.change-field input { min-width: 0; padding: 8px 9px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--ink); font: inherit; }
+.change-sql-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 11px; }
+.change-sql-actions button { border: 1px solid var(--line); border-radius: 5px; padding: 7px 10px; background: #fff; color: var(--ink); font-size: 11px; cursor: pointer; }
+.change-sql-actions .primary { border-color: var(--blue); background: var(--blue); color: #fff; }
+.change-sql-actions .danger { border-color: #efc7c7; color: #9d3030; }
+.change-sql-preview { margin-top: 11px; }
+.change-sql-preview pre { max-height: 250px; overflow: auto; margin: 7px 0 0; padding: 11px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--ink); font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.change-sql-diff { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 11px; }
+.change-sql-diff th, .change-sql-diff td { padding: 7px 9px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.change-sql-diff th { color: var(--muted); font-weight: 600; }
 .record-field { min-width: 0; padding: 11px 13px; background: #fff; }
 .record-field dt { color: var(--muted); font-size: 10px; margin-bottom: 5px; }
 .record-field dd { margin: 0; overflow-wrap: anywhere; font-size: 12px; white-space: pre-wrap; }
@@ -332,5 +348,8 @@ footer { height: 36px; color: var(--muted); text-align: center; font-size: 10px;
   .relationship-count { grid-column: 1 / 3; grid-row: 3; }
   .relationship-action { grid-column: 4; grid-row: 1 / 4; }
   .manual-relation-box { grid-template-columns: 1fr; gap: 12px; }
+  .change-sql-box { padding: 12px; }
+  .change-sql-fields { grid-template-columns: 1fr; }
+  .change-sql-diff { font-size: 10px; }
   .related-actions { align-self: stretch; justify-content: space-between; width: 100%; }
 }

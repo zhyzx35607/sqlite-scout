@@ -19,6 +19,7 @@ from urllib.parse import quote
 from flask import Flask, Response, jsonify, redirect, render_template, request
 
 from .db import DatabaseError, SQLiteReader, execute_read_only_query
+from .change_sql_builder import build_delete_sql, build_insert_sql, build_update_sql
 from .group_summary import run_group_summary
 from .related_rows import record_payload as _record_payload
 from .related_rows import record_key_fields as _record_key_fields
@@ -773,12 +774,123 @@ def create_app(db_path: str | Path) -> Flask:
                 raise ValueError("记录主键必须是 JSON 对象")
             with _connect(database) as connection:
                 payload = _record_payload(connection, table, key, db_path=database)
+                payload["writable_columns"] = [
+                    str(column[1])
+                    for column in connection.execute(f"PRAGMA table_xinfo({_identifier(table)})")
+                    if int(column[6]) == 0
+                ]
             payload["values"] = {
                 column: _json_value(value) for column, value in payload["values"].items()
             }
         except (KeyError, ValueError, json.JSONDecodeError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
+
+    @app.post("/api/change-sql/record/<path:table>")
+    def record_change_sql_api(table: str) -> Response:
+        body = request.get_json(silent=True)
+        try:
+            if not isinstance(body, dict):
+                raise ValueError("请求内容必须是 JSON 对象")
+            action = body.get("action")
+            key = body.get("key")
+            if not isinstance(key, dict):
+                raise ValueError("记录主键必须是 JSON 对象")
+            with _connect(database) as connection:
+                # 复用详情查询校验完整主键/rowid，并确认目标记录仍存在。
+                record = _record_payload(connection, table, key, db_path=database)
+                primary_key, rowid_column = _record_key_fields(connection, table)
+                if action == "delete":
+                    sql = build_delete_sql(
+                        table,
+                        key,
+                        rowid_column=rowid_column or "_rowid_",
+                        rowid=not primary_key,
+                    )
+                    result = {"sql": sql, "differences": []}
+                elif action == "update":
+                    changes = body.get("changes")
+                    if not isinstance(changes, dict):
+                        raise ValueError("修改值必须是 JSON 对象")
+                    writable_columns = {
+                        str(column[1])
+                        for column in connection.execute(
+                            f"PRAGMA table_xinfo({_identifier(table)})"
+                        )
+                        if int(column[6]) == 0
+                    }
+                    readonly = [column for column in changes if column not in writable_columns]
+                    if readonly:
+                        raise ValueError(f"字段不可修改：{readonly[0]}")
+                    original = record["values"]
+                    normalized = {}
+                    for column, value in changes.items():
+                        if not isinstance(value, str):
+                            normalized[column] = value
+                            continue
+                        if value == "NULL":
+                            normalized[column] = None
+                        elif value.startswith("TEXT:"):
+                            normalized[column] = value[5:]
+                        elif value.startswith("INTEGER:"):
+                            normalized[column] = int(value[8:])
+                        elif value.startswith("REAL:"):
+                            normalized[column] = float(value[5:])
+                        elif value.startswith("BLOB:"):
+                            normalized[column] = base64.b64decode(value[5:], validate=True)
+                        elif isinstance(original.get(column), bool):
+                            if value.casefold() not in {"true", "false", "0", "1"}:
+                                raise ValueError(f"字段 {column} 需要布尔值 true 或 false")
+                            normalized[column] = value.casefold() in {"true", "1"}
+                        elif isinstance(original.get(column), int):
+                            normalized[column] = int(value)
+                        elif isinstance(original.get(column), float):
+                            normalized[column] = float(value)
+                        else:
+                            normalized[column] = value
+                    sql = build_update_sql(
+                        table,
+                        original,
+                        normalized,
+                        key,
+                        rowid_column=rowid_column or "_rowid_",
+                        rowid=not primary_key,
+                    )
+                    from .change_sql_builder import value_differences
+
+                    result = {
+                        "sql": sql,
+                        "differences": [
+                            {
+                                **difference,
+                                "before": _json_value(difference["before"]),
+                                "after": _json_value(difference["after"]),
+                            }
+                            for difference in value_differences(original, normalized)
+                        ],
+                    }
+                else:
+                    raise ValueError("操作必须是 update 或 delete")
+        except (KeyError, ValueError, TypeError, json.JSONDecodeError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(result)
+
+    @app.get("/api/change-sql/insert/<path:table>")
+    def insert_change_sql_api(table: str) -> Response:
+        try:
+            with _connect(database) as connection:
+                object_type = connection.execute(
+                    "SELECT type FROM sqlite_master WHERE name = ? AND name NOT GLOB 'sqlite_*'",
+                    (table,),
+                ).fetchone()
+                if object_type is None or object_type[0] != "table":
+                    raise KeyError(f"找不到数据表：{table}")
+                schema = connection.execute(f"PRAGMA table_xinfo({_identifier(table)})").fetchall()
+                columns = [str(column[1]) for column in schema if int(column[6]) == 0]
+                sql = build_insert_sql(table, columns)
+        except (KeyError, ValueError, TypeError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"sql": sql, "columns": columns})
 
     @app.get("/api/related/<path:table>")
     def related_api(table: str) -> Response:

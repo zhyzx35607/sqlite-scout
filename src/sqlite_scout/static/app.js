@@ -40,6 +40,7 @@
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
   let latestQueryRequest = 0;
+  let latestChangeSqlRequest = 0;
   let queryPage = 1;
   let queryPageSize = 50;
   let queryHasMore = false;
@@ -671,6 +672,15 @@
 
   const snapshotCurrentView = () => ({ view: currentView, scrollY: window.scrollY });
 
+  const clearChangeSqlPreview = () => {
+    latestChangeSqlRequest += 1;
+    $("#change-sql-preview").classList.add("hidden");
+    $("#change-sql-diff").classList.add("hidden");
+    $("#change-sql-diff-body").innerHTML = "";
+    $("#change-sql-output").value = "";
+    return latestChangeSqlRequest;
+  };
+
   const recordUrl = (table, key) => `/api/record/${encodeURIComponent(table)}?key=${encodeURIComponent(JSON.stringify(key))}`;
 
   const openRecord = async (table, key) => {
@@ -704,6 +714,23 @@
     });
     $("#record-fields").innerHTML = fields.length ? fields.join("") : `<div class="empty">该记录没有可展示的字段。</div>`;
 
+    const values = payload.values || {};
+    const editableColumns = payload.writable_columns || payload.columns || Object.keys(values);
+    $("#record-edit-fields").innerHTML = editableColumns.length
+      ? editableColumns.map((name) => {
+        const value = values[name];
+        let inputValue;
+        if (value === null || value === undefined) inputValue = "NULL";
+        else if (typeof value === "object" && value.base64 !== undefined) inputValue = `BLOB:${value.base64}`;
+        else if (typeof value === "string") inputValue = `TEXT:${value}`;
+        else inputValue = String(value);
+        return `<label class="change-field"><span>${escapeHtml(name)}</span><textarea data-column="${escapeAttribute(name)}" rows="2" spellcheck="false">${escapeHtml(inputValue)}</textarea><small>文本以 TEXT: 开头；输入 NULL 表示空值；整数、小数和 BLOB:base64 可直接填写。</small></label>`;
+      }).join("")
+      : `<p class="empty">此记录没有可编辑字段。</p>`;
+    clearChangeSqlPreview();
+    $("#insert-sql-preview").classList.add("hidden");
+    $("#insert-sql-output").value = "";
+
     manualFieldNames = payload.columns || Object.keys(payload.values || {});
     const relationships = payload.relationships || [];
     $("#record-relations").innerHTML = relationships.length
@@ -723,6 +750,42 @@
         </button>`;
       }).join("")
       : `<p class="empty relationship-empty">此记录没有已发现的关联关系，可在下方手动配置。</p>`;
+  };
+
+  const requestChangeSql = async (action, changes = null) => {
+    if (!currentView || currentView.kind !== "record") throw new Error("请先打开一条记录。");
+    const body = { action, key: currentView.key };
+    if (changes) body.changes = changes;
+    const response = await fetch(`/api/change-sql/record/${encodeURIComponent(currentView.table)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "生成 SQL 失败");
+    return payload;
+  };
+
+  const renderChangeSql = (payload, showDiff) => {
+    $("#change-sql-output").value = payload.sql;
+    $("#change-sql-preview").classList.remove("hidden");
+    const differences = payload.differences || [];
+    $("#change-sql-diff-body").innerHTML = differences.map((difference) =>
+      `<tr><th>${escapeHtml(difference.column)}</th><td>${escapeHtml(valueText(difference.before))}</td><td>${escapeHtml(valueText(difference.after))}</td></tr>`
+    ).join("");
+    $("#change-sql-diff").classList.toggle("hidden", !showDiff || !differences.length);
+  };
+
+  const copySql = async (textarea) => {
+    if (!textarea.value) throw new Error("请先生成 SQL。");
+    try {
+      await navigator.clipboard.writeText(textarea.value);
+    } catch (_error) {
+      textarea.focus();
+      textarea.select();
+      if (!document.execCommand("copy")) throw new Error("复制失败，请手动选择并复制 SQL。");
+    }
+    showNotice("SQL 已复制，可粘贴到 SQLite 客户端执行。", "success");
   };
 
   const fieldOptions = (fields, selected = "") => fields.map((field) =>
@@ -1827,6 +1890,50 @@
   });
   $("#manual-relation-form").addEventListener("submit", saveManualRelation);
   $("#record-back").addEventListener("click", restorePreviousView);
+  $("#record-edit-fields").addEventListener("input", clearChangeSqlPreview);
+  $("#build-update-sql").addEventListener("click", async () => {
+    const requestId = clearChangeSqlPreview();
+    try {
+      const changes = Object.create(null);
+      $("#record-edit-fields").querySelectorAll("textarea[data-column]").forEach((field) => {
+        changes[field.dataset.column] = field.value;
+      });
+      const payload = await requestChangeSql("update", changes);
+      if (requestId !== latestChangeSqlRequest) return;
+      renderChangeSql(payload, true);
+      showNotice("UPDATE SQL 已生成；请检查差异后再复制到数据库客户端执行。", "success");
+    } catch (error) {
+      if (requestId === latestChangeSqlRequest) showNotice(error.message, "error");
+    }
+  });
+  $("#build-delete-sql").addEventListener("click", async () => {
+    const requestId = clearChangeSqlPreview();
+    try {
+      const payload = await requestChangeSql("delete");
+      if (requestId !== latestChangeSqlRequest) return;
+      renderChangeSql(payload, false);
+      showNotice("DELETE SQL 已生成；工具没有删除记录。", "success");
+    } catch (error) {
+      if (requestId === latestChangeSqlRequest) showNotice(error.message, "error");
+    }
+  });
+  $("#copy-change-sql").addEventListener("click", () => copySql($("#change-sql-output")).catch((error) => showNotice(error.message, "error")));
+  $("#build-insert-sql").addEventListener("click", async () => {
+    if (!currentView || currentView.kind !== "record") return;
+    const view = currentView;
+    try {
+      const response = await fetch(`/api/change-sql/insert/${encodeURIComponent(view.table)}`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "生成 INSERT 模板失败");
+      if (currentView !== view) return;
+      $("#insert-sql-output").value = payload.sql;
+      $("#insert-sql-preview").classList.remove("hidden");
+      showNotice("INSERT 模板已生成；请按需填写字段值后再执行。", "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  });
+  $("#copy-insert-sql").addEventListener("click", () => copySql($("#insert-sql-output")).catch((error) => showNotice(error.message, "error")));
   $("#related-back").addEventListener("click", restorePreviousView);
   $("#related-prev-page").addEventListener("click", () => currentView.kind === "related" && currentView.page > 1 && loadRelatedPage(currentView.page - 1));
   $("#related-next-page").addEventListener("click", () => currentView.kind === "related" && currentView.page < (currentView.payload.pages || 1) && loadRelatedPage(currentView.page + 1));

@@ -55,6 +55,22 @@ def digest(path: Path) -> str:
 
 
 class RelatedRowsTests(unittest.TestCase):
+    def test_record_with_null_composite_primary_key_can_be_opened(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "nullable-key.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.execute(
+                    "CREATE TABLE records (region TEXT, sequence INTEGER, body TEXT, PRIMARY KEY (region, sequence))"
+                )
+                connection.execute("INSERT INTO records VALUES (NULL, 7, '可查看')")
+
+            with SQLiteReader(database) as reader:
+                payload = record_payload(
+                    reader.connection, "records", {"region": None, "sequence": 7}
+                )
+
+            self.assertEqual(payload["values"], {"region": None, "sequence": 7, "body": "可查看"})
+
     def test_related_rows_keep_generated_columns_in_schema_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "generated.sqlite3"

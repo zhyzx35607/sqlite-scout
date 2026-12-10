@@ -186,6 +186,40 @@
           <button id="record-back" class="back-button" type="button">返回表数据</button>
         </div>
         <dl id="record-fields" class="record-fields"></dl>
+        <section class="change-sql-box" aria-labelledby="change-sql-title">
+          <div>
+            <h3 id="change-sql-title">修改预览</h3>
+            <p>调整字段后生成可复制的 SQL。SQLite Scout 只生成语句，不会执行或修改源数据库。</p>
+          </div>
+          <div id="record-edit-fields" class="change-sql-fields"></div>
+          <div class="change-sql-actions">
+            <button id="build-update-sql" class="primary" type="button">生成 UPDATE SQL</button>
+            <button id="build-delete-sql" type="button">生成当前记录 DELETE SQL</button>
+          </div>
+          <div id="change-sql-preview" class="change-sql-preview hidden">
+            <div id="change-sql-diff" class="change-sql-diff hidden">
+              <h4>字段差异</h4>
+              <div class="data-wrap">
+                <table class="data-table">
+                  <thead><tr><th>字段</th><th>修改前</th><th>修改后</th></tr></thead>
+                  <tbody id="change-sql-diff-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <label for="change-sql-output">可复制 SQL</label>
+            <textarea id="change-sql-output" rows="4" readonly spellcheck="false"></textarea>
+            <button id="copy-change-sql" type="button">复制 SQL</button>
+          </div>
+          <section class="change-sql-insert" aria-labelledby="insert-sql-title">
+            <h4 id="insert-sql-title">新增记录</h4>
+            <p>根据表结构生成 INSERT 模板；生成列和隐藏列会自动排除。</p>
+            <button id="build-insert-sql" type="button">生成 INSERT 模板</button>
+            <div id="insert-sql-preview" class="change-sql-preview hidden">
+              <textarea id="insert-sql-output" rows="4" readonly spellcheck="false" aria-label="INSERT SQL 模板"></textarea>
+              <button id="copy-insert-sql" type="button">复制 SQL</button>
+            </div>
+          </section>
+        </section>
         <div class="relation-heading">
           <h3>关联记录</h3>
           <span>数据库外键与本机配置关系</span>
