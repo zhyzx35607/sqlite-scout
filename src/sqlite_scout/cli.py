@@ -5,6 +5,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -70,6 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("sql", metavar="只读SQL", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
     query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
     query.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
+    query.add_argument("--explain", action="store_true", help="执行查询前显示 SQLite 查询计划、全表扫描和索引使用情况")
 
     chart = subparsers.add_parser("chart", help="执行只读 SQL 并导出结果图表为 SVG")
     chart.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
@@ -406,8 +408,20 @@ def _relationship_diagram(args: argparse.Namespace) -> int:
 def _query(args: argparse.Namespace) -> int:
     if args.csv:
         _ensure_export_does_not_overwrite_database(args.database, args.csv)
+    statement = " ".join(args.sql)
     with SQLiteReader(args.database) as reader:
-        result = reader.run_query(" ".join(args.sql), max_rows=args.max_rows)
+        if args.explain:
+            from .query_plan_viewer import explain_query_plan, format_query_plan
+
+            explain_prefix = re.match(
+                r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", statement, flags=re.IGNORECASE
+            )
+            plan_statement = statement[explain_prefix.end():] if explain_prefix else statement
+            plan = explain_query_plan(reader.connection, plan_statement)
+            print("查询计划：")
+            print(format_query_plan(plan))
+            print()
+        result = reader.run_query(statement, max_rows=args.max_rows)
     if args.csv:
         result_to_csv(result, args.csv)
         print(f"已导出 {len(result.rows)} 行到：{Path(args.csv).expanduser()}")

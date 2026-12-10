@@ -1,0 +1,184 @@
+"""SQLite 查询计划的读取与易读解释。"""
+from __future__ import annotations
+
+import re
+import sqlite3
+from typing import Any, Mapping, Sequence
+
+from ..query_notebook import validate_parameters
+
+
+_SCAN_TARGET = re.compile(r"^(SCAN|SEARCH)\s+(.+?)(?:\s+USING\b.*)?$", re.IGNORECASE)
+_INDEX_USAGE = re.compile(
+    r"\bUSING\s+(?:(AUTOMATIC)\s+)?(?:(PARTIAL)\s+)?(?:(COVERING)\s+)?INDEX"
+    r"(?:\s+(.+?))?(?:\s+\([^()]*\))?$",
+    re.IGNORECASE,
+)
+_PRIMARY_KEY_USAGE = re.compile(r"\bUSING\s+PRIMARY\s+KEY\b", re.IGNORECASE)
+_SUBQUERY_TARGET = re.compile(r"^(?:SUBQUERY\s+\S+|\(SUBQUERY-\d+\))$", re.IGNORECASE)
+_MATERIALIZED_TARGET = re.compile(r"^MATERIALIZE\s+(.+)$", re.IGNORECASE)
+
+
+def explain_query_plan(
+    connection: sqlite3.Connection,
+    sql: str,
+    parameters: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """读取 SQLite 的 EXPLAIN QUERY PLAN 行并附加扫描与索引说明。
+
+    函数只解释 SQL，不读取查询结果。参数按查询笔记约定使用 SQLite 命名参数。
+    """
+    statement = sql.strip()
+    if not statement:
+        raise ValueError("请输入 SQL 查询")
+    bound_parameters = validate_parameters(statement, parameters)
+    cursor = connection.execute(f"EXPLAIN QUERY PLAN {statement}", bound_parameters)
+    rows = cursor.fetchall()
+    materialized_targets = {
+        match.group(1).strip().upper()
+        for row in rows
+        if (match := _MATERIALIZED_TARGET.match(str(row[3]))) is not None
+    }
+    steps: list[dict[str, Any]] = []
+    for row in rows:
+        step_id, parent_id, not_used, raw_detail = row
+        detail = str(raw_detail)
+        operation, table, index = _interpret_detail(detail)
+        uses_index = index is not None
+        is_subquery_scan = (
+            operation == "SCAN" and bool(table) and bool(_SUBQUERY_TARGET.fullmatch(table))
+        )
+        is_materialized_scan = (
+            operation == "SCAN" and bool(table) and table.upper() in materialized_targets
+        )
+        is_virtual_table_scan = operation == "SCAN" and "VIRTUAL TABLE" in detail.upper()
+        full_scan = (
+            operation == "SCAN"
+            and not uses_index
+            and table != "CONSTANT ROW"
+            and not is_subquery_scan
+            and not is_materialized_scan
+            and not is_virtual_table_scan
+        )
+        if full_scan:
+            kind = "full_scan"
+            summary = f"全表扫描 {table}"
+        elif is_subquery_scan:
+            kind = "subquery_scan"
+            summary = f"扫描子查询 {table.removeprefix('SUBQUERY ')}"
+        elif is_materialized_scan:
+            kind = "materialized_scan"
+            summary = f"扫描暂存结果 {table}"
+        elif is_virtual_table_scan:
+            kind = "virtual_table_scan"
+            summary = f"扫描虚拟表 {table}"
+        elif operation == "SCAN" and table == "CONSTANT ROW":
+            kind = "constant_row"
+            summary = "读取常量行"
+        elif operation == "SEARCH" and uses_index:
+            kind = "index_search"
+            summary = f"通过索引 {index} 检索 {table}"
+        elif operation == "SCAN" and uses_index:
+            kind = "index_scan"
+            summary = f"扫描索引 {index}（{table}）"
+        elif operation == "SEARCH":
+            kind = "search"
+            summary = f"检索 {table}"
+        else:
+            kind = "other"
+            summary = _explain_other_detail(detail)
+        steps.append(
+            {
+                "id": int(step_id),
+                "parent": int(parent_id),
+                "notused": int(not_used),
+                "detail": detail,
+                "operation": operation,
+                "table": table,
+                "index": index,
+                "uses_index": uses_index,
+                "full_scan": full_scan,
+                "kind": kind,
+                "summary": summary,
+            }
+        )
+    return steps
+
+
+def summarize_query_plan(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """汇总计划是否使用索引、全表扫描表名和使用的索引名。"""
+    indexes = list(dict.fromkeys(str(step["index"]) for step in steps if step.get("index")))
+    scanned_tables = list(
+        dict.fromkeys(str(step["table"]) for step in steps if step.get("full_scan") and step.get("table"))
+    )
+    if scanned_tables and indexes:
+        headline = "查询使用了索引，同时包含全表扫描"
+    elif scanned_tables:
+        headline = "查询包含全表扫描"
+    elif indexes:
+        headline = "查询使用了索引"
+    else:
+        headline = "计划中没有识别到索引或全表扫描"
+    return {
+        "uses_index": bool(indexes),
+        "full_scan": bool(scanned_tables),
+        "indexes": indexes,
+        "scanned_tables": scanned_tables,
+        "headline": headline,
+    }
+
+
+def format_query_plan(steps: Sequence[Mapping[str, Any]]) -> str:
+    """生成 CLI 可直接展示的简体中文计划摘要。"""
+    if not steps:
+        return "（SQLite 未返回查询计划步骤）"
+    overview = summarize_query_plan(steps)
+    lines = [overview["headline"]]
+    if overview["scanned_tables"]:
+        lines.append("全表扫描：" + "、".join(overview["scanned_tables"]))
+    if overview["indexes"]:
+        lines.append("使用索引：" + "、".join(overview["indexes"]))
+    lines.extend(f"- {step['summary']}：{step['detail']}" for step in steps)
+    return "\n".join(lines)
+
+
+def _interpret_detail(detail: str) -> tuple[str | None, str | None, str | None]:
+    match = _SCAN_TARGET.match(detail)
+    if match is None:
+        return None, None, None
+    operation, target = match.groups()
+    target = target.strip()
+    index_match = _INDEX_USAGE.search(detail)
+    if index_match is not None:
+        automatic, partial, _, name = index_match.groups()
+        name = name.strip() if name and not name.strip().startswith("(") else None
+        index = (name or "自动索引").strip().strip('"`[]')
+        if automatic and partial:
+            index = f"自动部分索引（{index}）" if name else "自动部分索引"
+        elif automatic and name:
+            index = f"自动索引（{index}）"
+        return operation.upper(), _target_without_alias_suffix(target), index
+    if _PRIMARY_KEY_USAGE.search(detail):
+        return operation.upper(), _target_without_alias_suffix(target), "PRIMARY KEY"
+    if re.search(r"\bUSING\s+INTEGER\s+PRIMARY\s+KEY\b", detail, re.IGNORECASE):
+        return operation.upper(), _target_without_alias_suffix(target), "INTEGER PRIMARY KEY"
+    return operation.upper(), _target_without_alias_suffix(target), None
+
+
+def _target_without_alias_suffix(target: str) -> str:
+    """从 SQLite 的表目标部分移除虚拟表访问说明等尾部文本。"""
+    target = re.split(r"\s+VIRTUAL\s+TABLE\b", target, maxsplit=1, flags=re.IGNORECASE)[0]
+    return target.strip()
+
+
+def _explain_other_detail(detail: str) -> str:
+    if detail.startswith("USE TEMP B-TREE"):
+        return "SQLite 使用临时 B 树完成排序或分组"
+    if detail == "MULTI-INDEX OR":
+        return "SQLite 为 OR 条件合并多个索引结果"
+    if detail.startswith("MATERIALIZE "):
+        return f"SQLite 暂存子查询 {detail.removeprefix('MATERIALIZE ')}"
+    return detail
+
+
+__all__ = ["explain_query_plan", "format_query_plan", "summarize_query_plan"]

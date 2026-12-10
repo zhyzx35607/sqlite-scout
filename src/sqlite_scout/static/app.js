@@ -926,9 +926,38 @@
       rows[rowIndex][columnIndex] = BigInt(value);
     }
     const limitNote = payload.truncated ? "（网页预览最多显示 2000 行；CSV 会导出完整结果）" : "";
-    queryResult.innerHTML = `<div class="result-title">返回 ${payload.count || 0} 行${limitNote}</div><div class="data-wrap"><table class="data-table query-table"><thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr></thead><tbody>${rows.length ? rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(valueText(value))}</td>`).join("")}</tr>`).join("") : `<tr><td class="empty" colspan="${Math.max(columns.length, 1)}">查询没有返回数据。</td></tr>`}</tbody></table></div>`;
+    const plan = renderQueryPlan(payload.query_plan);
+    queryResult.innerHTML = `${plan}
+      <div class="result-title">返回 ${payload.count || 0} 行${limitNote}</div>
+      <div class="data-wrap"><table class="data-table query-table">
+        <thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr></thead>
+        <tbody>${rows.length
+          ? rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(valueText(value))}</td>`).join("")}</tr>`).join("")
+          : `<tr><td class="empty" colspan="${Math.max(columns.length, 1)}">查询没有返回数据。</td></tr>`}</tbody>
+      </table></div>`;
     const tableWrap = queryResult.querySelector(".data-wrap");
     queryResult.insertBefore(renderQueryChart(payload, rows), tableWrap);
+  };
+
+  const renderQueryPlan = (queryPlan) => {
+    if (!queryPlan) return "";
+    const summary = queryPlan.summary || {};
+    const steps = queryPlan.steps || [];
+    const scanSummary = summary.full_scan
+      ? `<div class="plan-indicator plan-scan"><strong>全表扫描</strong><span>${(summary.scanned_tables || []).map(escapeHtml).join("、")}</span></div>`
+      : '<div class="plan-indicator plan-clear"><strong>未识别到全表扫描</strong></div>';
+    const indexSummary = summary.uses_index
+      ? `<div class="plan-indicator plan-index"><strong>使用索引</strong><span>${(summary.indexes || []).map(escapeHtml).join("、")}</span></div>`
+      : '<div class="plan-indicator plan-neutral"><strong>未识别到索引</strong></div>';
+    const stepRows = steps.map((step) => {
+      const kind = step.full_scan ? "plan-step-scan" : step.uses_index ? "plan-step-index" : "";
+      return `<li class="plan-step ${kind}"><div>${escapeHtml(step.summary || step.detail)}</div><code>${escapeHtml(step.detail)}</code></li>`;
+    }).join("");
+    return `<section class="query-plan" aria-label="SQLite 查询计划">
+      <div class="query-plan-heading"><h3>SQLite 查询计划</h3><span>${escapeHtml(summary.headline || "执行计划")}</span></div>
+      <div class="plan-indicators">${scanSummary}${indexSummary}</div>
+      <ol class="query-plan-steps">${stepRows || '<li class="plan-step">SQLite 未返回计划步骤。</li>'}</ol>
+    </section>`;
   };
 
   const runQuery = async () => {

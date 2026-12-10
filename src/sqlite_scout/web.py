@@ -30,6 +30,7 @@ from .related_rows import save_manual_relation as _save_manual_relation
 from .query_notebook import QueryNotebookStore
 from .data_profile import profile_table
 from .relationship_diagram import build_diagram, render_svg
+from .query_plan_viewer import explain_query_plan, summarize_query_plan
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -290,6 +291,17 @@ def _query_payload(path: str | Path, sql: str) -> dict[str, Any]:
     statement = _validate_read_only(sql)
     with _connect(path) as connection:
         connection.set_authorizer(_read_only_authorizer)
+        query_plan = None
+        explain_prefix = re.match(
+            r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", statement, flags=re.IGNORECASE
+        )
+        plan_sql = statement[explain_prefix.end():].strip() if explain_prefix else statement
+        if plan_sql:
+            steps = explain_query_plan(connection, plan_sql)
+            query_plan = {
+                "steps": steps,
+                "summary": summarize_query_plan(steps),
+            }
         cursor = connection.execute(statement)
         columns = [description[0] for description in (cursor.description or [])]
         if not columns:
@@ -310,6 +322,7 @@ def _query_payload(path: str | Path, sql: str) -> dict[str, Any]:
             ],
             "count": len(rows),
             "truncated": truncated,
+            "query_plan": query_plan,
         }
 
 

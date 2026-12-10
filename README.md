@@ -239,6 +239,30 @@ sqlite-scout query examples/shop.sqlite \
 
 普通输出是易读的终端表格；指定 `--csv` 后会写入 UTF-8 CSV 文件，并在终端报告导出路径。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。
 
+## 查看 SQL 查询计划
+
+在 CLI 查询后添加 `--explain`，即可同时查看查询结果和 SQLite 的执行计划。计划会标出全表扫描（`SCAN`）以及使用索引检索（`SEARCH ... USING INDEX`）等步骤。网页 SQL 编辑器也会在查询结果旁自动显示计划。
+
+生成包含两张相同订单表的示例数据库。一张没有客户编号索引，另一张建有索引：
+
+```bash
+python examples/query_plan/create_demo.py
+sqlite-scout query examples/query_plan/orders.sqlite \
+  "SELECT order_id, customer_name, total_amount FROM orders_without_index WHERE customer_id = 37" \
+  --explain
+sqlite-scout query examples/query_plan/orders.sqlite \
+  "SELECT order_id, customer_name, total_amount FROM orders_with_index WHERE customer_id = 37" \
+  --explain
+```
+
+第一条查询会扫描 `orders_without_index`；第二条查询会通过 `idx_orders_customer_id` 索引查找。可在网页中打开同一数据库并粘贴相同 SQL 对照查看：
+
+```bash
+sqlite-scout open examples/query_plan/orders.sqlite
+```
+
+示例 SQL 也分别保存在 [无索引查询](examples/query_plan/without_index.sql) 和 [有索引查询](examples/query_plan/with_index.sql) 文件中。CLI 与网页均以只读方式访问数据库。
+
 ## 把查询结果绘成图表
 
 网页查询结果支持快速预览图表。在 SQL 编辑器中运行查询后，在结果区域选择一个分类字段和一个数值字段，再切换“柱状图”或“折线图”。例如，查询订单日期和金额后，可将 `order_date` 设为分类字段、`total_amount` 设为数值字段，查看每日订单金额趋势。
