@@ -567,10 +567,12 @@ def create_app(db_path: str | Path) -> Flask:
     def index() -> str:
         with _connect(database) as connection:
             tables = _table_names(connection)
+        requested_table = request.args.get("table")
         return render_template(
             "index.html",
             db_path=str(database),
             tables=tables,
+            selected_table=next((table["name"] for table in tables if table["name"] == requested_table), None),
         )
 
     @app.get("/relationship-diagram/")
@@ -582,6 +584,7 @@ def create_app(db_path: str | Path) -> Flask:
             db_path=str(database),
             tables=diagram["tables"],
             svg=render_svg(diagram),
+            selected_table=request.args.get("table", ""),
         )
 
     @app.get("/api/tables")

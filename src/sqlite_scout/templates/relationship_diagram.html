@@ -9,8 +9,12 @@
     .relationship-page { max-width: 1600px; margin: 0 auto; padding: 22px 25px 30px; }
     .relationship-panel { min-width: 0; }
     .relationship-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 330px); gap: 18px; align-items: start; }
-    .diagram-viewport { min-width: 0; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #f4f7fb; }
+    .diagram-viewport { min-width: 0; max-height: 72vh; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #f4f7fb; }
     .diagram-viewport svg { display: block; max-width: none; }
+    .diagram-controls { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+    .diagram-controls button, .table-detail-open { border: 1px solid var(--line); border-radius: 5px; padding: 6px 9px; background: #fff; color: var(--blue); font-size: 11px; font-weight: 650; text-decoration: none; cursor: pointer; }
+    .diagram-controls button:hover, .table-detail-open:hover { border-color: #acd1ec; background: var(--blue-soft); }
+    #diagram-zoom-label { min-width: 44px; color: var(--muted); text-align: center; font-size: 10px; }
     .table-details { max-height: 72vh; overflow: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
     .table-details h2 { margin: 0 0 8px; }
     .table-details > p { margin: 0 0 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
@@ -57,14 +61,23 @@
         <span class="table-meta">{{ tables|length }} 张表 · {{ db_path }}</span>
       </div>
       <div class="relationship-layout">
-        <div class="diagram-viewport" role="region" aria-label="SQLite 表关系图">{{ svg|safe }}</div>
+        <div>
+          <div class="diagram-controls" aria-label="关系图缩放控制">
+            <button id="diagram-zoom-out" type="button" aria-label="缩小关系图">−</button>
+            <span id="diagram-zoom-label" aria-live="polite">100%</span>
+            <button id="diagram-zoom-in" type="button" aria-label="放大关系图">＋</button>
+            <button id="diagram-zoom-reset" type="button">重置</button>
+          </div>
+          <div class="diagram-viewport" role="region" aria-label="SQLite 表关系图">{{ svg|safe }}</div>
+        </div>
         <aside class="table-details" aria-labelledby="table-details-title">
           <h2 id="table-details-title">表字段</h2>
           <p>点击图中的表查看字段、类型和主外键标记。</p>
           <p id="selected-table-status" class="sr-only" aria-live="polite">尚未选择数据表</p>
           {% for table in tables %}
-          <details id="table-detail-{{ loop.index0 }}">
+          <details id="table-detail-{{ loop.index0 }}" data-table-name="{{ table.name }}"{{ ' open' if table.name == selected_table else '' }}>
             <summary>{{ table.name }}</summary>
+            <a class="table-detail-open" href="{{ url_for('index', table=table.name) }}">打开表数据</a>
             <table class="field-table">
               <thead><tr><th>字段</th><th>类型</th><th>键</th></tr></thead>
               <tbody>
@@ -95,7 +108,17 @@
     (() => {
       const nodes = [...document.querySelectorAll(".table-node")];
       const details = [...document.querySelectorAll(".table-details details")];
-      const openTable = (index) => {
+      const viewport = document.querySelector(".diagram-viewport");
+      const svg = viewport.querySelector("svg");
+      const width = Number(svg.getAttribute("width"));
+      const height = Number(svg.getAttribute("height"));
+      let zoom = 1;
+      const applyZoom = () => {
+        svg.style.width = `${Math.round(width * zoom)}px`;
+        svg.style.height = `${Math.round(height * zoom)}px`;
+        document.getElementById("diagram-zoom-label").textContent = `${Math.round(zoom * 100)}%`;
+      };
+      const openTable = (index, focusNode = false) => {
         const node = nodes.find((item) => Number(item.dataset.tableIndex) === index);
         const selected = details[index];
         if (!selected || !node) return;
@@ -107,6 +130,10 @@
         });
         document.getElementById("selected-table-status").textContent = `已选择数据表 ${selected.querySelector("summary").textContent}`;
         selected.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        if (focusNode) {
+          node.scrollIntoView({ block: "nearest", inline: "nearest" });
+          node.focus({ preventScroll: true });
+        }
       };
       const clearSelection = (index) => {
         const node = nodes.find((item) => Number(item.dataset.tableIndex) === index);
@@ -138,6 +165,20 @@
           });
         });
       });
+      document.getElementById("diagram-zoom-out").addEventListener("click", () => {
+        zoom = Math.max(0.4, Math.round((zoom - 0.1) * 10) / 10);
+        applyZoom();
+      });
+      document.getElementById("diagram-zoom-in").addEventListener("click", () => {
+        zoom = Math.min(2.5, Math.round((zoom + 0.1) * 10) / 10);
+        applyZoom();
+      });
+      document.getElementById("diagram-zoom-reset").addEventListener("click", () => {
+        zoom = 1;
+        applyZoom();
+      });
+      const initialIndex = details.findIndex((detail) => detail.open);
+      if (initialIndex >= 0) openTable(initialIndex, true);
     })();
   </script>
 </body>

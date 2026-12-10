@@ -156,23 +156,24 @@ python examples/related_rows/create_demo.py && sqlite-scout open examples/relate
 
 ## 查看表关系图
 
-关系图根据 SQLite 中真实声明的主键与外键生成，显示表字段及字段间的关联。打开数据库网页后，点击顶部“关系图”入口（`/relationship-diagram/`）即可浏览结构。点击表卡片后，页面会显示字段名、类型以及主键和外键标记。未声明外键的表不会被猜测关联。
+关系图读取 SQLite 中真实声明的表、字段、主键和外键，显示字段间的关联，不会猜测未声明的关系。打开数据库后，可从表格浏览器顶部点击“关系图”，也可直接访问 `/relationship-diagram/`。图中的表节点可点击；网页提供缩放控件，并会展开所选表的字段详情和“打开表数据”入口，便于在图与表格之间切换。
 
-使用上面的原创多表订单示例打开关系图：
+使用上面的多表订单示例打开关系图。可在关系图网址后添加 `?table=orders`，让图先定位并选中 `orders` 表；点击图中的“打开表数据”可返回表格浏览器并打开该表：
 
 ```bash
 python examples/related_rows/create_demo.py
 sqlite-scout open examples/related_rows/shop.db
+# 浏览器中访问 http://127.0.0.1:8765/relationship-diagram/?table=orders
 ```
 
-也可以直接导出可离线分享的 HTML 或 SVG 文件：
+也可以用 CLI 导出可离线浏览的 HTML，或导出 SVG 矢量图。HTML 可用 `--table` 指定初始选中的表；不指定时显示全部表。`关系图` 命令也可写作 `diagram`：
 
 ```bash
-sqlite-scout 关系图 examples/related_rows/shop.db --html /tmp/shop-关系图.html
+sqlite-scout diagram examples/related_rows/shop.db --html /tmp/shop-关系图.html --table orders
 sqlite-scout 关系图 examples/related_rows/shop.db --svg /tmp/shop-关系图.svg
 ```
 
-HTML 文件可直接用浏览器打开，SVG 可嵌入文档或图片查看器。导出命令以只读模式读取数据库，不会更改源文件。
+HTML 文件可直接用浏览器打开，点击表节点即可展开字段详情；SVG 可嵌入文档或图片查看器。命令以只读模式读取数据库，不会更改源文件。
 
 原创中文数据库的在线关系图、离线文件与字段点击核对记录见[关系图浏览验收记录](docs/relationship-diagram-acceptance.md)。
 
@@ -401,6 +402,7 @@ sqlite-scout profile --help
 sqlite-scout diff --help
 sqlite-scout table-compare --help
 sqlite-scout schema-compare --help
+sqlite-scout diagram --help
 sqlite-scout chart --help
 sqlite-scout catalog --help
 ```
@@ -415,10 +417,11 @@ python3 examples/data_profile/smoke.py
 python3 scripts/smoke_query_notebook.py
 python3 scripts/smoke_query_charts.py
 python3 scripts/smoke_table_compare.py
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_relationship_diagram.py'
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_catalog.py'
 ```
 
-字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护。结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
+字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护。关系图测试会创建真实 SQLite 数据库，检查实际外键关系、CLI 导出、网页渲染和源库只读保护；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
 

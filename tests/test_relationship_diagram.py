@@ -72,11 +72,18 @@ class RelationshipDiagramTests(unittest.TestCase):
             svg_path = root / "relationship.svg"
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
-                self.assertEqual(main(["关系图", str(database), "--html", str(html_path)]), 0)
+                self.assertEqual(
+                    main(["关系图", str(database), "--html", str(html_path), "--table", "orders"]),
+                    0,
+                )
                 self.assertEqual(main(["关系图", str(database), "--svg", str(svg_path)]), 0)
 
             html_document = html_path.read_text(encoding="utf-8")
             svg_document = svg_path.read_text(encoding="utf-8")
+            self.assertRegex(
+                html_document,
+                r'<details id="table-detail-\d+" open><summary>orders</summary>',
+            )
             self.assertIn("<svg", html_document)
             self.assertIn("table-detail-", html_document)
             self.assertIn("order_items", html_document)
@@ -85,15 +92,31 @@ class RelationshipDiagramTests(unittest.TestCase):
             self.assertIn("主键", svg_document)
             self.assertIn("外键", svg_document)
 
-            response = create_app(database).test_client().get("/relationship-diagram/")
+            browser = create_app(database).test_client()
+            response = browser.get("/relationship-diagram/")
             self.assertEqual(response.status_code, 200)
             page = response.get_data(as_text=True)
             self.assertIn("table-node", page)
             self.assertIn('id="table-detail-', page)
-            self.assertIn('node.addEventListener("click"', page)
             self.assertIn('role="group"', page)
             self.assertIn("customer_id", page)
             self.assertIn("order_items", page)
+
+            focused_diagram = browser.get("/relationship-diagram/?table=orders")
+            self.assertEqual(focused_diagram.status_code, 200)
+            focused_page = focused_diagram.get_data(as_text=True)
+            self.assertRegex(
+                focused_page,
+                r'<details\b(?=[^>]*\bdata-table-name="orders")(?=[^>]*\bopen(?:\s|=|>))[^>]*>',
+            )
+            self.assertIn('href="/?table=orders"', focused_page)
+
+            table_page = browser.get("/?table=orders")
+            self.assertEqual(table_page.status_code, 200)
+            self.assertRegex(
+                table_page.get_data(as_text=True),
+                r'<a\b(?=[^>]*\bid="open-relationship-diagram")(?=[^>]*\bhref="/relationship-diagram/\?table=orders")[^>]*>',
+            )
             self.assertEqual(file_digest(database), original_digest)
 
     def test_cli_refuses_to_export_over_a_hard_link_to_the_database(self) -> None:

@@ -243,6 +243,11 @@ def build_parser() -> argparse.ArgumentParser:
     diagram_format = diagram.add_mutually_exclusive_group(required=True)
     diagram_format.add_argument("--html", metavar="文件", help="导出可离线浏览的 HTML 文件")
     diagram_format.add_argument("--svg", metavar="文件", help="导出 SVG 矢量图文件")
+    diagram.add_argument(
+        "--table",
+        metavar="表名",
+        help="HTML 打开时定位并展开指定表（仅适用于 --html）",
+    )
     return parser
 
 
@@ -414,6 +419,9 @@ def _table_compare_json_value(value: object) -> object:
 def _relationship_diagram(args: argparse.Namespace) -> int:
     from .relationship_diagram import build_diagram, render_html, render_svg
 
+    if args.table is not None and not args.html:
+        raise ValueError("--table 仅适用于 --html")
+
     database = Path(args.database).expanduser().resolve()
     destination = Path(args.html or args.svg).expanduser().resolve()
     if destination == database or (
@@ -424,7 +432,11 @@ def _relationship_diagram(args: argparse.Namespace) -> int:
     with SQLiteReader(database) as reader:
         diagram = build_diagram(reader.connection)
 
-    document = render_html(diagram) if args.html else render_svg(diagram)
+    document = (
+        render_html(diagram, focus_table=args.table)
+        if args.html
+        else render_svg(diagram)
+    )
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(document, encoding="utf-8")
     print(f"已导出表关系图：{destination}")

@@ -314,14 +314,24 @@ def render_svg(diagram: dict[str, Any]) -> str:
     if not positions:
         parts.append('<text x="380" y="112" text-anchor="middle" class="empty">数据库中没有用户表</text>')
     parts.append(
-        '<style>.table-node{cursor:pointer}.table-name{font:600 15px system-ui,sans-serif;fill:#17324f}.column-name{font:13px system-ui,sans-serif;fill:#26384b}.column-type{font:11px system-ui,sans-serif;fill:#64748b}.relation-label{font:11px system-ui,sans-serif;fill:#42566d;paint-order:stroke;stroke:#f4f7fb;stroke-width:5px;stroke-linejoin:round}.empty{font:16px system-ui,sans-serif;fill:#64748b}</style>'
+        '<style>.table-node{cursor:pointer}.table-node.selected rect{stroke:#1767a8;stroke-width:2.5}.table-name{font:600 15px system-ui,sans-serif;fill:#17324f}.column-name{font:13px system-ui,sans-serif;fill:#26384b}.column-type{font:11px system-ui,sans-serif;fill:#64748b}.relation-label{font:11px system-ui,sans-serif;fill:#42566d;paint-order:stroke;stroke:#f4f7fb;stroke-width:5px;stroke-linejoin:round}.empty{font:16px system-ui,sans-serif;fill:#64748b}</style>'
     )
     parts.append("</svg>")
     return "".join(parts)
 
 
-def render_html(diagram: dict[str, Any], title: str = "SQLite 表关系图") -> str:
+def render_html(
+    diagram: dict[str, Any],
+    title: str = "SQLite 表关系图",
+    focus_table: str | None = None,
+) -> str:
     """生成包含 SVG 图和可点击字段详情的独立 HTML 文档。"""
+    if focus_table is not None and not any(
+        _name_key(str(table["name"])) == _name_key(focus_table)
+        for table in diagram.get("tables", [])
+    ):
+        raise ValueError(f"数据库中不存在数据表：{focus_table}")
+
     svg = render_svg(diagram)
     detail_sections = []
     for index, table in enumerate(diagram.get("tables", [])):
@@ -342,7 +352,7 @@ def render_html(diagram: dict[str, Any], title: str = "SQLite 表关系图") -> 
                 + "</td></tr>"
             )
         detail_sections.append(
-            f'<details id="table-detail-{index}"><summary>{html.escape(str(table["name"]))}</summary>'
+            f'<details id="table-detail-{index}"{" open" if focus_table is not None and _name_key(str(table["name"])) == _name_key(focus_table) else ""}><summary>{html.escape(str(table["name"]))}</summary>'
             '<div class="table-wrap"><table><thead><tr><th>字段</th><th>类型</th><th>键</th></tr></thead><tbody>'
             + ("".join(fields) or '<tr><td colspan="3">该表没有字段</td></tr>')
             + "</tbody></table></div></details>"
@@ -355,18 +365,45 @@ def render_html(diagram: dict[str, Any], title: str = "SQLite 表关系图") -> 
         "*{box-sizing:border-box}body{margin:0;background:#eef2f7;color:#172b42;font:15px system-ui,sans-serif}"
         "header{padding:18px 24px;background:#fff;border-bottom:1px solid #d8e0ea}h1{margin:0;font-size:20px}"
         ".layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;padding:18px;align-items:start}"
-        ".diagram{overflow:auto;background:#f4f7fb;border:1px solid #d8e0ea;border-radius:10px;padding:8px}"
-        ".diagram svg{display:block;max-width:none}aside{position:sticky;top:18px;background:#fff;border:1px solid #d8e0ea;border-radius:10px;padding:14px}"
+        ".diagram-panel{min-width:0}.diagram-toolbar{display:flex;align-items:center;gap:8px;margin:0 0 8px}"
+        ".diagram-toolbar button{border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#172b42;padding:6px 10px;font:inherit;cursor:pointer}"
+        ".diagram-toolbar button:hover{background:#f4f7fb}.zoom-level{min-width:48px;text-align:center;color:#52657a;font-size:13px}"
+        ".diagram{max-height:72vh;overflow:auto;background:#f4f7fb;border:1px solid #d8e0ea;border-radius:10px;padding:8px}"
+        ".diagram svg{display:block;max-width:none}aside{position:sticky;top:18px;max-height:72vh;overflow:auto;background:#fff;border:1px solid #d8e0ea;border-radius:10px;padding:14px}"
         "h2{font-size:16px;margin:0 0 10px}details{border-top:1px solid #e5eaf0;padding:9px 0}summary{cursor:pointer;font-weight:600}"
         ".table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}th,td{text-align:left;padding:6px;border-bottom:1px solid #e8edf2}"
         "@media(max-width:850px){.layout{grid-template-columns:1fr}aside{position:static}}"
-        "</style></head><body><header><h1>"
+        "</style></head><body data-focus-table=\""
+        + html.escape(focus_table or "", quote=True)
+        + "\"><header><h1>"
         + html.escape(title)
-        + "</h1></header><main class=\"layout\"><section class=\"diagram\" aria-label=\"表关系图\">"
+        + "</h1></header><main class=\"layout\"><section class=\"diagram-panel\" aria-label=\"表关系图\">"
+        + '<div class="diagram-toolbar" role="group" aria-label="关系图缩放控制">'
+        + '<button type="button" data-zoom="out" aria-label="缩小关系图">−</button>'
+        + '<span class="zoom-level" aria-live="polite">100%</span>'
+        + '<button type="button" data-zoom="in" aria-label="放大关系图">+</button>'
+        + '<button type="button" data-zoom="fit">适应宽度</button>'
+        + '<button type="button" data-zoom="reset">重置</button></div>'
+        + '<div class="diagram">'
         + svg
-        + "</section><aside><h2>表字段</h2><p>点击图中的表名查看字段。</p>"
+        + "</div></section><aside><h2>表字段</h2><p>点击图中的表名查看字段。按住 Ctrl 滚动鼠标滚轮也可缩放关系图。</p>"
         + ("".join(detail_sections) or "<p>数据库中没有用户表。</p>")
-        + "</aside></main><script>document.addEventListener('click',event=>{const node=event.target.closest('.table-node');if(!node)return;const detail=document.getElementById('table-detail-'+node.dataset.tableIndex);if(detail){detail.open=true;detail.scrollIntoView({behavior:'smooth',block:'nearest'});}});</script></body></html>"
+        + "</aside></main><script>"
+        + "(()=>{const viewport=document.querySelector('.diagram');const svg=viewport.querySelector('svg');"
+        + "const label=document.querySelector('.zoom-level');const baseWidth=Number(svg.getAttribute('width'));"
+        + "const baseHeight=Number(svg.getAttribute('height'));let scale=1;"
+        + "const update=()=>{svg.style.width=`${baseWidth*scale}px`;svg.style.height=`${baseHeight*scale}px`;label.textContent=`${Math.round(scale*100)}%`;};"
+        + "const zoom=(factor)=>{scale=Math.min(2.5,Math.max(.1,scale*factor));update();};"
+        + "document.querySelector('[data-zoom=\"in\"]').addEventListener('click',()=>zoom(1.2));"
+        + "document.querySelector('[data-zoom=\"out\"]').addEventListener('click',()=>zoom(1/1.2));"
+        + "document.querySelector('[data-zoom=\"fit\"]').addEventListener('click',()=>{scale=Math.max(.1,Math.min(1,(viewport.clientWidth-16)/baseWidth));update();});"
+        + "document.querySelector('[data-zoom=\"reset\"]').addEventListener('click',()=>{scale=1;update();});"
+        + "viewport.addEventListener('wheel',event=>{if(!event.ctrlKey)return;event.preventDefault();zoom(event.deltaY<0?1.1:1/1.1);},{passive:false});})();"
+        + "document.addEventListener('click',event=>{const node=event.target.closest('.table-node');if(!node)return;document.querySelectorAll('.table-node').forEach(item=>item.classList.toggle('selected',item===node));const detail=document.getElementById('table-detail-'+node.dataset.tableIndex);if(detail){detail.open=true;detail.scrollIntoView({behavior:'smooth',block:'nearest'});}});"
+        + "const requested=new URLSearchParams(location.search).get('table')||document.body.dataset.focusTable;"
+        + "const nameKey=name=>name.replace(/[A-Z]/g,letter=>letter.toLowerCase());"
+        + "if(requested){const node=[...document.querySelectorAll('.table-node')].find(item=>nameKey(item.querySelector('.table-name').textContent)===nameKey(requested));if(node){node.classList.add('selected');document.getElementById('table-detail-'+node.dataset.tableIndex).open=true;node.scrollIntoView({block:'center',inline:'center'});}}"
+        + "</script></body></html>"
     )
 
 

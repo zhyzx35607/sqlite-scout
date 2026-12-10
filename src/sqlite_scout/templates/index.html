@@ -31,7 +31,7 @@
       <input id="table-search" class="search" type="search" placeholder="输入表名…" autocomplete="off">
       <div id="table-list" class="table-list">
         {% for table in tables %}
-        <button class="table-item" data-table="{{ table.name }}" data-table-type="{{ table.type }}" type="button">
+        <button class="table-item{{ ' active' if table.name == selected_table else '' }}" data-table="{{ table.name }}" data-table-type="{{ table.type }}" type="button">
           <span>{{ table.name }}</span><small>{{ '视图' if table.type == 'view' else '表' }}</small>
         </button>
         {% else %}
@@ -60,6 +60,7 @@
             <h1 id="table-title">选择左侧的表</h1>
           </div>
           <div class="table-heading-actions">
+            <a id="open-relationship-diagram" class="summary-open" href="{{ url_for('relationship_diagram_page', table=selected_table) }}">关系图</a>
             <button id="open-profile" class="summary-open" type="button" hidden>字段分析</button>
             <button id="open-group-summary" class="summary-open" type="button">分组汇总</button>
             <div id="pager" class="pager hidden">

@@ -427,6 +427,8 @@
     currentView = { kind: "table", table, page };
     showPanel("table");
     title.textContent = table;
+    const diagramLink = $("#open-relationship-diagram");
+    if (diagramLink) diagramLink.href = `/relationship-diagram/?table=${encodeURIComponent(table)}`;
     showNotice("正在读取表数据…");
     try {
       const response = await fetch(`/api/table/${encodeURIComponent(table)}?page=${page}&page_size=25`);
@@ -1680,8 +1682,8 @@
     }
   });
 
-  const firstTable = document.querySelector(".table-item");
-  if (firstTable) loadTable(firstTable.dataset.table);
+  const initialTable = document.querySelector(".table-item.active") || document.querySelector(".table-item");
+  if (initialTable) loadTable(initialTable.dataset.table);
   void refreshSavedViews(true);
   const querySourceTable = $("#query-source-table");
   if (querySourceTable?.value) loadQuerySourceFields(querySourceTable.value);
