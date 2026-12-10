@@ -83,6 +83,7 @@ def exercise_browser(browser, base_url: str, database: Path, scratch: Path) -> N
 
     # DELETE 使用同一条记录的完整复合主键，并只在副本执行。
     page.locator("#build-delete-sql").click()
+    page.locator("#change-sql-preview").wait_for(state="visible")
     delete_sql = page.locator("#change-sql-output").input_value()
     assert delete_sql.startswith('DELETE FROM "customers"')
     page.locator("#copy-change-sql").click()
@@ -102,6 +103,7 @@ def exercise_browser(browser, base_url: str, database: Path, scratch: Path) -> N
     template_row.locator(".record-link").click()
     page.locator("#record-title").get_by_text("sql_preview_demo · 记录详情").wait_for()
     page.locator("#build-insert-sql").click()
+    page.locator("#insert-sql-preview").wait_for(state="visible")
     insert_sql = page.locator("#insert-sql-output").input_value()
     assert insert_sql.startswith('INSERT INTO "sql_preview_demo"'), "网页没有生成 INSERT 模板"
     page.locator("#copy-insert-sql").click()
