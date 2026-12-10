@@ -53,6 +53,46 @@ class ChangeSqlBuilderTests(unittest.TestCase):
         self.assertEqual(connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0], 0)
         connection.close()
 
+    def test_generated_sql_escapes_identifiers_literals_and_composite_keys(self):
+        connection = sqlite3.connect(":memory:")
+        connection.execute(
+            'CREATE TABLE "odd"" table" ('
+            '"left key" TEXT, "right key" TEXT, "select" BLOB, '
+            'PRIMARY KEY ("left key", "right key"))'
+        )
+        # Use a quoted table with a composite key, including a nullable key part.
+        connection.execute(
+            'INSERT INTO "odd"" table" ("left key", "right key", "select") VALUES (?, ?, ?)',
+            ("O'Brien", None, b"before"),
+        )
+        update = build_update_sql(
+            'odd" table',
+            {"left key": "O'Brien", "right key": None, "select": b"before"},
+            {"select": b"after", "right key": None},
+            {"left key": "O'Brien", "right key": None},
+        )
+        self.assertEqual(
+            update,
+            'UPDATE "odd"" table" SET "select" = X\'6166746572\' WHERE "left key" = \'O\'\'Brien\' AND "right key" IS NULL;',
+        )
+        connection.execute(update)
+        self.assertEqual(
+            connection.execute('SELECT "select" FROM "odd"" table"').fetchone()[0],
+            b"after",
+        )
+
+        insert = build_insert_sql(
+            'odd" table', {"left key": "new", "right key": None, "select": b"x"}
+        )
+        connection.execute(insert)
+        self.assertEqual(
+            connection.execute(
+                'SELECT "select" FROM "odd"" table" WHERE "left key" = \'new\''
+            ).fetchone()[0],
+            b"x",
+        )
+        connection.close()
+
 
 if __name__ == "__main__":
     unittest.main()

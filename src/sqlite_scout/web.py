@@ -75,6 +75,24 @@ def _json_value(value: Any) -> Any:
     return str(value)
 
 
+def _decode_record_key(key: dict[str, Any]) -> dict[str, Any]:
+    """将浏览接口使用的 JSON BLOB 编码还原为 SQLite 可绑定值。"""
+
+    decoded = {}
+    for column, value in key.items():
+        if isinstance(value, dict):
+            if set(value) != {"base64"} or not isinstance(value["base64"], str):
+                raise ValueError("BLOB 主键必须使用 base64 编码")
+            try:
+                value = base64.b64decode(value["base64"], validate=True)
+            except (ValueError, TypeError) as exc:
+                raise ValueError("BLOB 主键的 base64 编码无效") from exc
+        elif isinstance(value, (list, tuple)):
+            raise ValueError("记录主键值格式无效")
+        decoded[column] = value
+    return decoded
+
+
 def _strip_sql_comments(sql: str) -> str:
     """移除 SQL 注释，但保留字符串和引用标识符中的注释字符。"""
     output: list[str] = []
@@ -769,9 +787,10 @@ def create_app(db_path: str | Path) -> Flask:
     @app.get("/api/record/<path:table>")
     def record_api(table: str) -> Response:
         try:
-            key = json.loads(request.args.get("key", ""))
-            if not isinstance(key, dict):
+            encoded_key = json.loads(request.args.get("key", ""))
+            if not isinstance(encoded_key, dict):
                 raise ValueError("记录主键必须是 JSON 对象")
+            key = _decode_record_key(encoded_key)
             with _connect(database) as connection:
                 payload = _record_payload(connection, table, key, db_path=database)
                 payload["writable_columns"] = [
@@ -781,6 +800,9 @@ def create_app(db_path: str | Path) -> Flask:
                 ]
             payload["values"] = {
                 column: _json_value(value) for column, value in payload["values"].items()
+            }
+            payload["record_key"] = {
+                column: _json_value(value) for column, value in payload["record_key"].items()
             }
         except (KeyError, ValueError, json.JSONDecodeError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
@@ -796,6 +818,7 @@ def create_app(db_path: str | Path) -> Flask:
             key = body.get("key")
             if not isinstance(key, dict):
                 raise ValueError("记录主键必须是 JSON 对象")
+            key = _decode_record_key(key)
             with _connect(database) as connection:
                 # 复用详情查询校验完整主键/rowid，并确认目标记录仍存在。
                 record = _record_payload(connection, table, key, db_path=database)

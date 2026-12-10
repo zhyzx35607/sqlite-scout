@@ -63,8 +63,9 @@ def exercise_browser(browser, base_url: str, database: Path, scratch: Path) -> N
     page.locator("#build-update-sql").click()
     page.locator("#change-sql-diff").wait_for(state="visible")
     differences = page.locator("#change-sql-diff-body tr").all_inner_texts()
+    difference_text = differences[0].casefold() if len(differences) == 1 else ""
     assert len(differences) == 1 and all(
-        item in differences[0] for item in ("name", "林晓", changed_name)
+        item in difference_text for item in ("name", "林晓", changed_name.casefold())
     ), f"网页字段差异不正确：{differences}"
     update_sql = page.locator("#change-sql-output").input_value()
     assert "UPDATE \"customers\"" in update_sql and "林晓''s SQL 修改" in update_sql

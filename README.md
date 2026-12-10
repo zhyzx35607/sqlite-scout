@@ -473,6 +473,7 @@ sqlite-scout catalog --help
 仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能、CLI、字段分析和查询笔记的重启持久化：
 
 ```bash
+python3 scripts/smoke_change_sql_preview.py
 python3 scripts/smoke_sqlite_scout.py
 python3 examples/data_profile/smoke.py
 python3 scripts/smoke_query_notebook.py
@@ -481,6 +482,14 @@ python3 scripts/smoke_table_compare.py
 python3 scripts/smoke_database_compare.py
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_relationship_diagram.py'
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_catalog.py'
+```
+
+数据修改 SQL 冒烟脚本会创建真实 SQLite 示例库、启动本地只读网页服务，通过网页接口读取记录并生成 `UPDATE`、`INSERT`、`DELETE`，再把语句应用到数据库副本中核对结果，同时确认源库哈希未变化。安装 Playwright 和 Chromium 后，添加 `--require-browser` 可进一步真实操作网页、检查字段差异与复制按钮：
+
+```bash
+python3 -m pip install playwright
+python3 -m playwright install chromium
+python3 scripts/smoke_change_sql_preview.py --require-browser
 ```
 
 字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。关系图测试会创建真实 SQLite 数据库，检查实际外键关系、CLI 导出、网页渲染和源库只读保护；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
