@@ -7,7 +7,7 @@ SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具�
 建议在虚拟环境中安装：
 
 ```bash
-python -m venv "${TMPDIR:-/tmp}/venv"
+python3 -m venv "${TMPDIR:-/tmp}/venv"
 source "${TMPDIR:-/tmp}/venv/bin/activate"
 python -m pip install .
 ```
@@ -210,7 +210,7 @@ sqlite-scout open examples/snapshot_diff/before.db
 仓库附带的订单快照包含新增、删除、字段修改、`NULL` 与中文值，并在两边各有一个独有列。可以重新生成快照，再按 `id` 比较并导出修改记录：
 
 ```bash
-python examples/table_compare/create_demo.py
+python3 examples/table_compare/create_demo.py
 sqlite-scout table-compare examples/table_compare/before.db examples/table_compare/after.db \
   --table orders --key id --type 修改 --csv /tmp/orders-changed.csv
 ```
@@ -332,6 +332,7 @@ sqlite-scout query --help
 sqlite-scout query-notebook --help
 sqlite-scout profile --help
 sqlite-scout diff --help
+sqlite-scout table-compare --help
 sqlite-scout schema-compare --help
 sqlite-scout chart --help
 ```
@@ -341,13 +342,14 @@ sqlite-scout chart --help
 仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能、CLI、字段分析和查询笔记的重启持久化：
 
 ```bash
-python scripts/smoke_sqlite_scout.py
-python examples/data_profile/smoke.py
-python scripts/smoke_query_notebook.py
-python scripts/smoke_query_charts.py
+python3 scripts/smoke_sqlite_scout.py
+python3 examples/data_profile/smoke.py
+python3 scripts/smoke_query_notebook.py
+python3 scripts/smoke_query_charts.py
+python3 scripts/smoke_table_compare.py
 ```
 
-字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果。GitHub Actions 会安装项目、检查 Python 语法、运行字段统计测试和上述端到端冒烟脚本。
+字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护。GitHub Actions 会安装项目、检查 Python 语法、运行字段统计测试和上述端到端冒烟脚本。
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
 
@@ -360,6 +362,8 @@ python scripts/smoke_query_notebook_browser.py
 本轮查询笔记的 CLI、网页与浏览器实测结果见 [查询笔记验收记录](docs/query-notebook-acceptance.md)。
 
 真实浏览器展开修改记录、切换差异筛选并下载 CSV 的验收记录见 [快照差异浏览器验收记录](docs/snapshot-diff-browser-acceptance.md)。
+
+表数据比较的 CLI、网页与真实浏览器筛选及 CSV 验收结果见 [表数据比较验收记录](docs/table-compare-acceptance.md)。
 
 ## 开发约定
 
