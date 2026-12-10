@@ -55,6 +55,50 @@ def digest(path: Path) -> str:
 
 
 class RelatedRowsTests(unittest.TestCase):
+    def test_related_rows_keep_generated_columns_in_schema_order(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "generated.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE customers (
+                        customer_id INTEGER PRIMARY KEY,
+                        first_name TEXT NOT NULL,
+                        last_name TEXT NOT NULL,
+                        display_name TEXT GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED,
+                        name_length INTEGER GENERATED ALWAYS AS (length(first_name || last_name)) VIRTUAL
+                    );
+                    CREATE TABLE orders (
+                        order_id INTEGER PRIMARY KEY,
+                        customer_id INTEGER REFERENCES customers(customer_id)
+                    );
+                    INSERT INTO customers (customer_id, first_name, last_name) VALUES (1, '林', '客户');
+                    INSERT INTO orders VALUES (101, 1);
+                    """
+                )
+
+            with SQLiteReader(database) as reader:
+                order = record_payload(reader.connection, "orders", {"order_id": 101})
+                relation = next(item for item in order["relationships"] if item["direction"] == "outgoing")
+                related = related_payload(
+                    reader.connection, "orders", order["record_key"], relation["id"]
+                )
+
+            self.assertEqual(
+                related["columns"],
+                ["customer_id", "first_name", "last_name", "display_name", "name_length"],
+            )
+            self.assertEqual(
+                related["rows"],
+                [{
+                    "customer_id": 1,
+                    "first_name": "林",
+                    "last_name": "客户",
+                    "display_name": "林 客户",
+                    "name_length": 3,
+                }],
+            )
+
     def test_foreign_key_column_case_uses_schema_spelling(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "case.sqlite3"

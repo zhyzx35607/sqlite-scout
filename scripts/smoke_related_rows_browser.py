@@ -119,7 +119,7 @@ def verify_browser(base_url: str, database: Path, operations: list[dict]) -> Non
         assert page.locator("#data-table tbody tr").filter(has_text="5001").count() == 1
         operations.append({"操作": "依次返回关联列表、客户详情和订单表", "结果": "原筛选条件与第 2 页位置恢复"})
 
-        # 空外键应显示 NULL 文本而不提供导航。悬空外键可尝试导航，但目标记录不存在。
+        # 空外键应显示 NULL 文本而不提供导航。悬空外键应打开空关联列表。
         page.locator("#reset-row-filter").click()
         page.locator("#table-search-keyword").fill("未关联客户")
         page.locator("#table-search-keyword").press("Enter")
@@ -133,9 +133,10 @@ def verify_browser(base_url: str, database: Path, operations: list[dict]) -> Non
         page.locator("#table-search-keyword").press("Enter")
         dangling = page.locator("#data-table tbody tr").filter(has_text="5999")
         dangling.locator(".foreign-key-link").first.click()
-        page.locator("#notice").get_by_text("找不到指定记录").wait_for()
-        assert page.locator("#data-panel").is_visible()
-        operations.append({"操作": "点击订单 5999 指向不存在客户的外键", "结果": "页面提示目标记录不存在并保留订单表"})
+        page.locator("#related-title").get_by_text("customers").wait_for()
+        page.locator("#related-count").get_by_text("0 条记录").wait_for()
+        page.locator("#related-table").get_by_text("没有匹配的关联记录").wait_for()
+        operations.append({"操作": "点击订单 5999 指向不存在客户的外键", "结果": "打开 customers 空关联列表并显示 0 条记录"})
 
         page.locator('.table-item[data-table="customers"]').click()
         page.locator("#data-table tbody tr").filter(has_text="无订单客户").locator(".record-link").click()

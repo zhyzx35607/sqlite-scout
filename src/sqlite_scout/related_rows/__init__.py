@@ -287,8 +287,8 @@ def related_payload(
         for column in relationship["columns"]
     ]
 
-    schema = connection.execute(f"PRAGMA table_info({_identifier(related_table)})").fetchall()
-    columns = [str(row[1]) for row in schema]
+    schema = connection.execute(f"PRAGMA table_xinfo({_identifier(related_table)})").fetchall()
+    columns = [str(row[1]) for row in schema if int(row[6]) != 1]
     primary_key, rowid = record_key_fields(connection, related_table)
     where = " AND ".join(f"{_identifier(column)} = ?" for column, _ in predicates)
     parameters = [value for _, value in predicates]
