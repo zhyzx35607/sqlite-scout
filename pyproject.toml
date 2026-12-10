@@ -30,6 +30,7 @@ sqlite_scout = [
   "query_notebook_ui/static/*",
   "schema_compare_ui/templates/*.html",
   "schema_compare_ui/static/*",
+  "schema_catalog_ui/templates/*.html",
   "table_compare_ui/templates/*.html",
   "table_compare_ui/static/*",
 ]

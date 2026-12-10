@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQLite Scout · 结构说明</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <style>
+    .catalog-page { max-width: 1180px; margin: 0 auto; padding: 22px 25px 36px; }
+    .catalog-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
+    .catalog-toolbar form { display: flex; flex: 1 1 400px; align-items: end; gap: 8px; }
+    .catalog-toolbar label { display: grid; flex: 1; gap: 5px; color: var(--muted); font-size: 12px; }
+    .catalog-toolbar input { width: 100%; min-height: 38px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+    .catalog-toolbar button, .catalog-toolbar a { min-height: 38px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--blue); font: inherit; text-decoration: none; cursor: pointer; }
+    .catalog-summary { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .catalog-error { padding: 12px; border: 1px solid #e4b8b8; border-radius: 6px; color: #9c2929; background: #fff6f6; }
+    .catalog-empty { padding: 24px; border: 1px dashed var(--line); border-radius: 7px; color: var(--muted); text-align: center; }
+    .catalog-table { margin: 14px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+    .catalog-table h2 { margin: 0; overflow-wrap: anywhere; }
+    .catalog-table h3 { margin: 19px 0 8px; font-size: 14px; }
+    .catalog-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .catalog-table th, .catalog-table td { padding: 8px 7px; border-bottom: 1px solid #edf1f4; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    .catalog-table th { color: var(--muted); font-weight: 600; }
+    .catalog-table code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .catalog-list { margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
+    .catalog-relations { margin-top: 24px; }
+    @media (max-width: 640px) { .catalog-page { padding: 14px; } .catalog-table { padding: 12px; overflow-x: auto; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="brand">SQLite Scout</div>
+      <div class="subtitle">本地 SQLite 浏览、查询与导出</div>
+    </div>
+    <nav class="topbar-actions" aria-label="主要导航">
+      <a class="snapshot-link" href="/">返回数据库</a>
+      <a class="snapshot-link" href="/relationship-diagram/">关系图</a>
+      <div class="readonly-badge">🔒 只读模式 · 不会修改源库</div>
+    </nav>
+  </header>
+  <main class="catalog-page">
+    <section class="panel">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">数据库结构</p>
+          <h1>结构说明书</h1>
+        </div>
+        <span class="catalog-summary">{{ catalog.tables|length }} 张表 · {{ db_path }}</span>
+      </div>
+      <div class="catalog-toolbar">
+        <form method="get" action="{{ url_for('schema_catalog.index') }}">
+          <label for="catalog-search">按表名或字段名搜索
+            <input id="catalog-search" name="q" type="search" value="{{ query }}" placeholder="例如：orders、customer_id" autocomplete="off">
+          </label>
+          <button type="submit">搜索</button>
+          {% if query %}<a href="{{ url_for('schema_catalog.index') }}">清除</a>{% endif %}
+        </form>
+        <a href="{{ url_for('schema_catalog.markdown') }}">下载 Markdown</a>
+      </div>
+      {% if error %}<p class="catalog-error" role="alert">{{ error }}</p>{% endif %}
+      {% if query and not catalog.tables %}<p class="catalog-empty">没有找到与“{{ query }}”匹配的表或字段。</p>{% endif %}
+      {% for table in catalog.tables %}
+      <article class="catalog-table">
+        <h2>{{ table.name }}</h2>
+        <h3>字段</h3>
+        <table>
+          <thead><tr><th>名称</th><th>类型</th><th>约束</th><th>默认值</th></tr></thead>
+          <tbody>
+            {% for column in table.columns %}
+            <tr>
+              <td><code>{{ column.name }}</code></td>
+              <td>{{ column.type or '无类型' }}</td>
+              <td>{% if column.pk %}主键（第 {{ column.pk }} 列）{% endif %}{% if column.notnull %}{{ '、' if column.pk else '' }}非空{% endif %}{% if column.hidden %}{{ '、' if column.pk or column.notnull else '' }}生成/隐藏字段{% endif %}{% if not column.pk and not column.notnull and not column.hidden %}—{% endif %}</td>
+              <td>{{ column.default if column.default is not none else '—' }}</td>
+            </tr>
+            {% else %}<tr><td colspan="4">没有匹配字段。</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        <h3>索引</h3>
+        {% if table.indexes %}
+        <table>
+          <thead><tr><th>名称</th><th>类型</th><th>字段</th></tr></thead>
+          <tbody>{% for index in table.indexes %}
+            <tr><td><code>{{ index.name }}</code></td><td>{{ '唯一' if index.unique else '普通' }}{{ ' · 部分索引' if index.partial else '' }}</td><td>{% for term in index.columns %}{{ ', ' if not loop.first else '' }}{{ term.name or '表达式' }}{{ ' ↓' if term.descending else '' }}{% endfor %}</td></tr>
+          {% endfor %}</tbody>
+        </table>
+        {% else %}<p class="catalog-summary">无索引。</p>{% endif %}
+        <h3>外键</h3>
+        {% if table.foreign_keys %}
+        <ul class="catalog-list">{% for foreign_key in table.foreign_keys %}
+          <li>{% for pair in foreign_key.columns %}{{ ', ' if not loop.first else '' }}<code>{{ table.name }}.{{ pair['from'] }} → {{ foreign_key.to_table }}.{{ pair.to }}</code>{% endfor %}（删除：{{ foreign_key.on_delete }}；更新：{{ foreign_key.on_update }}）</li>
+        {% endfor %}</ul>
+        {% else %}<p class="catalog-summary">无外键。</p>{% endif %}
+      </article>
+      {% else %}
+        {% if not query and not error %}<p class="catalog-empty">数据库中没有用户表。</p>{% endif %}
+      {% endfor %}
+      {% if catalog.relationships %}
+      <section class="catalog-relations" aria-labelledby="catalog-relations-title">
+        <h2 id="catalog-relations-title">表间关联</h2>
+        <ul class="catalog-list">{% for relation in catalog.relationships %}
+          <li><code>{{ relation.from_table }}.{{ relation['from'] }} → {{ relation.to_table }}.{{ relation.to }}</code>（删除：{{ relation.on_delete }}；更新：{{ relation.on_update }}）</li>
+        {% endfor %}</ul>
+      </section>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

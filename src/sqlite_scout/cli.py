@@ -96,6 +96,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="导出每字段一行的 UTF-8 CSV，包含空值、唯一值、范围和常见值统计",
     )
 
+    catalog = subparsers.add_parser(
+        "catalog",
+        aliases=["schema-catalog"],
+        help="查看并搜索 SQLite 结构说明书，或导出为 Markdown",
+        description="列出表、字段类型、索引和外键关系；可按表名或字段名搜索。数据库以只读方式打开。",
+    )
+    catalog.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    catalog.add_argument("--search", metavar="名称", help="按表名或字段名搜索，只显示匹配的表和字段")
+    catalog.add_argument("--markdown", metavar="文件", help="将说明书导出为 Markdown；使用 - 可写入标准输出")
+
     notebook = subparsers.add_parser("query-notebook", help="管理并运行已保存的参数查询")
     notebook_commands = notebook.add_subparsers(dest="notebook_command", required=True)
     notebook_commands.add_parser("list", help="列出已保存的查询")
@@ -232,6 +242,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _chart(args)
         if args.command == "profile":
             return _profile(args)
+        if args.command in {"catalog", "schema-catalog"}:
+            return _schema_catalog(args)
         if args.command == "query-notebook":
             return _query_notebook(args)
         if args.command == "filter":
@@ -402,6 +414,29 @@ def _relationship_diagram(args: argparse.Namespace) -> int:
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(document, encoding="utf-8")
     print(f"已导出表关系图：{destination}")
+    return 0
+
+
+def _schema_catalog(args: argparse.Namespace) -> int:
+    from .schema_catalog import build_catalog, render_markdown, search_catalog, write_markdown
+
+    with SQLiteReader(args.database) as reader:
+        catalog = build_catalog(reader.connection, source=str(reader.path))
+        if args.search:
+            catalog = search_catalog(catalog, args.search)
+
+    markdown = render_markdown(catalog)
+    if not args.markdown or args.markdown == "-":
+        print(markdown, end="" if markdown.endswith("\n") else "\n")
+        return 0
+
+    destination = Path(args.markdown).expanduser().resolve()
+    if destination == reader.path or (
+        destination.exists() and os.path.samefile(destination, reader.path)
+    ):
+        raise ValueError("Markdown 导出路径不能覆盖源数据库文件")
+    path = write_markdown(catalog, destination)
+    print(f"已导出 SQLite 结构说明书：{path}")
     return 0
 
 

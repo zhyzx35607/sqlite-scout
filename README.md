@@ -154,6 +154,21 @@ HTML 文件可直接用浏览器打开，SVG 可嵌入文档或图片查看器�
 
 原创中文数据库的在线关系图、离线文件与字段点击核对记录见[关系图浏览验收记录](docs/relationship-diagram-acceptance.md)。
 
+## 生成 SQLite 结构说明书
+
+结构说明书适合随项目文档共享，集中列出数据库中的表、字段声明类型、索引与外键关系。它也可从本地网页导航打开，按表名或字段名搜索；CLI 可以在终端查看说明、按名称筛选，或导出 Markdown 文件。所有入口都以只读模式打开数据库。
+
+使用已有的多表示例生成结构说明书并导出 Markdown：
+
+```bash
+python examples/related_rows/create_demo.py
+sqlite-scout catalog examples/related_rows/shop.db
+sqlite-scout catalog examples/related_rows/shop.db --search customer
+sqlite-scout catalog examples/related_rows/shop.db --markdown docs/database-schema.md
+```
+
+`--search` 按表名或字段名过滤，只显示匹配的表和字段；`--markdown 文件` 将说明书写入指定路径，`--markdown -` 可将 Markdown 输出到标准输出。网页入口在打开数据库后，从顶部导航选择“结构说明”（`/schema-catalog/`），即可搜索表名或字段名并浏览结构；搜索词也可通过 `?q=表名或字段名` 传入，Markdown 下载路径为 `/schema-catalog/markdown`。示例库包含主键、普通索引、复合外键和单列外键，可用于检查生成的表、字段与关联内容。
+
 ## 比较两个 SQLite 数据库的表结构
 
 `schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示易读报告，也可以同时导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
@@ -335,6 +350,7 @@ sqlite-scout diff --help
 sqlite-scout table-compare --help
 sqlite-scout schema-compare --help
 sqlite-scout chart --help
+sqlite-scout catalog --help
 ```
 
 ## 从源码验证
@@ -347,9 +363,10 @@ python3 examples/data_profile/smoke.py
 python3 scripts/smoke_query_notebook.py
 python3 scripts/smoke_query_charts.py
 python3 scripts/smoke_table_compare.py
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_catalog.py'
 ```
 
-字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护。GitHub Actions 会安装项目、检查 Python 语法、运行字段统计测试和上述端到端冒烟脚本。
+字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护。结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
 
