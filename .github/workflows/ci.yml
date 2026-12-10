@@ -38,10 +38,14 @@ jobs:
         run: python scripts/smoke_database_compare.py
       - name: 验证网页表浏览器
         run: python scripts/smoke_table_browser.py
-      - name: 安装关联记录浏览器验证依赖
+      - name: 安装真实浏览器验证依赖
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+      - name: 验证保存表格视图重启恢复
+        run: python scripts/smoke_saved_table_views_browser.py --require-browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证 SQL 修改预览真实浏览器流程
