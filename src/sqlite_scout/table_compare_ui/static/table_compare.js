@@ -14,6 +14,8 @@
   let afterTables = [];
   let selectedResult = null;
   let page = 1;
+  let inspectionVersion = 0;
+  let comparisonVersion = 0;
 
   const escapeHtml = (value) => {
     const node = document.createElement("span");
@@ -52,20 +54,36 @@
   };
 
   const inspectFiles = async () => {
+    const version = ++inspectionVersion;
+    comparisonVersion += 1;
     clearResults();
     if (!hasBothFiles()) {
+      beforeTables = [];
+      afterTables = [];
       beforeTableSelect.disabled = true;
       afterTableSelect.disabled = true;
+      beforeTableSelect.innerHTML = '<option value="">先选择两份数据库</option>';
+      afterTableSelect.innerHTML = '<option value="">先选择两份数据库</option>';
+      $("#key-fields").innerHTML = "";
+      $("#table-counts").textContent = "";
       compareButton.disabled = true;
+      showNotice(beforeFile.files[0] || afterFile.files[0] ? "请再选择另一份 SQLite 数据库。" : "");
       return;
     }
     beforeTableSelect.disabled = true;
     afterTableSelect.disabled = true;
     compareButton.disabled = true;
+    beforeTableSelect.innerHTML = '<option value="">正在读取…</option>';
+    afterTableSelect.innerHTML = '<option value="">正在读取…</option>';
+    beforeTables = [];
+    afterTables = [];
+    $("#key-fields").innerHTML = "";
+    $("#table-counts").textContent = "";
     showNotice("正在读取两份数据库的表结构…");
     try {
       const response = await fetch("/table-compare/api/inspect", { method: "POST", body: uploadForm() });
       const payload = await response.json();
+      if (version !== inspectionVersion) return;
       if (!response.ok) throw new Error(payload.error || "无法读取数据库");
       beforeTables = payload.before_tables || [];
       afterTables = payload.after_tables || [];
@@ -89,8 +107,16 @@
         showNotice("至少一份数据库没有可比较的用户表。", "error");
       }
     } catch (error) {
+      if (version !== inspectionVersion) return;
       beforeTables = [];
       afterTables = [];
+      beforeTableSelect.innerHTML = '<option value="">无法读取数据库</option>';
+      afterTableSelect.innerHTML = '<option value="">无法读取数据库</option>';
+      beforeTableSelect.disabled = true;
+      afterTableSelect.disabled = true;
+      $("#key-fields").innerHTML = "";
+      $("#table-counts").textContent = "";
+      compareButton.disabled = true;
       showNotice(error.message, "error");
     }
   };
@@ -129,6 +155,7 @@
   const compare = async () => {
     const { before, after } = activeTables();
     if (!before || !after || !hasBothFiles()) return;
+    const version = ++comparisonVersion;
     clearResults();
     const form = uploadForm();
     form.append("table", before.name);
@@ -139,6 +166,7 @@
     try {
       const response = await fetch("/table-compare/api/compare", { method: "POST", body: form });
       const payload = await response.json();
+      if (version !== comparisonVersion) return;
       if (!response.ok) throw new Error(payload.error || "比较失败");
       selectedResult = payload;
       page = 1;
@@ -148,9 +176,10 @@
       results.classList.remove("hidden");
       showNotice("比较完成，原数据库保持不变。", "success");
     } catch (error) {
+      if (version !== comparisonVersion) return;
       showNotice(error.message, "error");
     } finally {
-      updateSelection();
+      if (version === comparisonVersion) updateSelection();
     }
   };
 
@@ -235,13 +264,14 @@
   beforeFile.addEventListener("change", inspectFiles);
   afterFile.addEventListener("change", inspectFiles);
   beforeTableSelect.addEventListener("change", () => {
+    comparisonVersion += 1;
     clearResults();
     if (afterTables.some((table) => table.name === beforeTableSelect.value)) afterTableSelect.value = beforeTableSelect.value;
     renderKeys();
     updateSelection();
   });
-  afterTableSelect.addEventListener("change", () => { clearResults(); renderKeys(); updateSelection(); });
-  $("#key-fields").addEventListener("change", () => { clearResults(); updateSelection(); });
+  afterTableSelect.addEventListener("change", () => { comparisonVersion += 1; clearResults(); renderKeys(); updateSelection(); });
+  $("#key-fields").addEventListener("change", () => { comparisonVersion += 1; clearResults(); updateSelection(); });
   compareButton.addEventListener("click", compare);
   statusFilter.addEventListener("change", () => { page = 1; renderResults(); });
   recordFilter.addEventListener("input", () => { page = 1; renderResults(); });
