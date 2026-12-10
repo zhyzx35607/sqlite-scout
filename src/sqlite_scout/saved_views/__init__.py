@@ -159,6 +159,7 @@ def _validate_state(state: dict[str, Any]) -> dict[str, Any]:
     sort_by = state.get("sort_by")
     descending = state.get("descending", False)
     columns = state.get("columns")
+    column_order = state.get("column_order")
     if not isinstance(search, str):
         raise ValueError("视图关键词必须是文本")
     if sort_by is not None and not isinstance(sort_by, str):
@@ -169,6 +170,13 @@ def _validate_state(state: dict[str, Any]) -> dict[str, Any]:
         not isinstance(columns, list) or any(not isinstance(column, str) for column in columns)
     ):
         raise ValueError("视图展示字段格式错误")
+    if column_order is not None and (
+        not isinstance(column_order, list)
+        or any(not isinstance(column, str) for column in column_order)
+        or len(column_order) != len(set(column_order))
+        or columns is not None and not set(columns).issubset(column_order)
+    ):
+        raise ValueError("视图字段顺序格式错误")
     return {
         "table": table.strip(),
         "filters": filters,
@@ -176,6 +184,7 @@ def _validate_state(state: dict[str, Any]) -> dict[str, Any]:
         "sort_by": sort_by,
         "descending": descending,
         "columns": columns,
+        "column_order": column_order,
     }
 
 

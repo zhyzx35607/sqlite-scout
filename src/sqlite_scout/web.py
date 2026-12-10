@@ -639,6 +639,15 @@ def create_app(db_path: str | Path) -> Flask:
             if not isinstance(body, dict):
                 raise ValueError("保存视图请求格式错误")
             options = _browser_options(body)
+            column_order = body.get("column_order", options["columns"])
+            if column_order is not None and (
+                not isinstance(column_order, list)
+                or any(not isinstance(column, str) for column in column_order)
+                or len(column_order) != len(set(column_order))
+                or options["columns"] is not None
+                and not set(options["columns"]).issubset(column_order)
+            ):
+                raise ValueError("视图字段顺序格式错误")
             _table_payload(
                 database,
                 options["table"],
@@ -650,7 +659,11 @@ def create_app(db_path: str | Path) -> Flask:
                 filters=options["filters"],
                 columns=options["columns"],
             )
-            view = saved_views.create(database, body.get("name"), options)
+            view = saved_views.create(
+                database,
+                body.get("name"),
+                {**options, "column_order": column_order},
+            )
         except (KeyError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify({"view": saved_view_payload(view)}), 201

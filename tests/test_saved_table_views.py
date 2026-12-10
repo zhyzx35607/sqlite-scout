@@ -1,0 +1,102 @@
+"""通过真实 Flask 与 SQLite 验证命名表格视图的保存和恢复。"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from sqlite_scout.web import create_app
+
+
+class SavedTableViewsTests(unittest.TestCase):
+    def test_two_table_views_survive_restart_and_restore_browser_state(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "orders-and-jobs.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE orders (order_id INTEGER, status TEXT, total REAL, customer TEXT);
+                    INSERT INTO orders VALUES
+                        (1, '未支付', 18.5, '林一'),
+                        (2, '已支付', 42.0, '周二'),
+                        (3, '未支付', 75.0, '陈三');
+                    CREATE TABLE jobs (task_id INTEGER, status TEXT, failed_at TEXT, worker TEXT);
+                    INSERT INTO jobs VALUES
+                        (11, '失败', '2026-12-08', 'worker-a'),
+                        (12, '完成', '2026-12-09', 'worker-b'),
+                        (13, '失败', '2026-12-10', 'worker-c');
+                    """
+                )
+
+            orders_state = {
+                "table": "orders",
+                "filters": [{"field": "status", "op": "eq", "value": "未支付"}],
+                "search": "",
+                "sort_by": "total",
+                "descending": True,
+                "columns": ["order_id", "total"],
+                "column_order": ["order_id", "status", "total", "customer"],
+            }
+            jobs_state = {
+                "table": "jobs",
+                "filters": [{"field": "status", "op": "eq", "value": "失败"}],
+                "search": "",
+                "sort_by": "failed_at",
+                "descending": True,
+                "columns": ["task_id", "worker"],
+                "column_order": ["task_id", "failed_at", "worker", "status"],
+            }
+
+            with patch.dict(os.environ, {"SQLITE_SCOUT_DATA_DIR": str(root / "app-data")}):
+                first_client = create_app(database).test_client()
+                orders_created = first_client.post(
+                    "/api/saved-views", json={"name": "未支付订单", **orders_state}
+                )
+                jobs_created = first_client.post(
+                    "/api/saved-views", json={"name": "最近失败任务", **jobs_state}
+                )
+                self.assertEqual(orders_created.status_code, 201)
+                self.assertEqual(jobs_created.status_code, 201)
+
+                orders_id = orders_created.json["view"]["id"]
+                renamed = first_client.patch(
+                    f"/api/saved-views/{orders_id}", json={"name": "待付款订单"}
+                )
+                self.assertEqual(renamed.status_code, 200)
+                self.assertEqual(renamed.json["view"]["name"], "待付款订单")
+
+                # 新建应用实例模拟 Web 服务重启，再从持久化清单读取并逐个应用视图状态。
+                reopened_client = create_app(database).test_client()
+                saved_views = {view["name"]: view for view in reopened_client.get(
+                    "/api/saved-views"
+                ).json["views"]}
+                self.assertEqual(set(saved_views), {"待付款订单", "最近失败任务"})
+
+                for name, expected_state, expected_rows in (
+                    ("待付款订单", orders_state, [[3, 75.0], [1, 18.5]]),
+                    ("最近失败任务", jobs_state, [[13, "worker-c"], [11, "worker-a"]]),
+                ):
+                    view = saved_views[name]
+                    state = {key: view[key] for key in expected_state}
+                    self.assertEqual(state, expected_state)
+                    result = reopened_client.post("/api/table-browser", json=state)
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.json["columns"], expected_state["columns"])
+                    self.assertEqual(result.json["rows"], expected_rows)
+
+                deleted = reopened_client.delete(f"/api/saved-views/{jobs_created.json['view']['id']}")
+                self.assertEqual(deleted.status_code, 200)
+                self.assertEqual(deleted.json, {"deleted": True})
+                self.assertEqual(
+                    [view["name"] for view in reopened_client.get("/api/saved-views").json["views"]],
+                    ["待付款订单"],
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

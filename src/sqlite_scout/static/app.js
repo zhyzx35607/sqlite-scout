@@ -72,6 +72,10 @@
   const renderSavedViews = () => {
     const list = $("#saved-view-list");
     $("#saved-view-count").textContent = String(savedViews.length);
+    const activeView = savedViews.find((view) => String(view.id) === String(activeSavedViewId));
+    const activeViewLabel = $("#active-view-label");
+    activeViewLabel.textContent = activeView ? `正在使用常用视图：${activeView.name}` : "";
+    activeViewLabel.hidden = !activeView;
     if (!savedViews.length) {
       list.innerHTML = '<p class="saved-view-empty">保存后可从这里一键打开。</p>';
       return;
@@ -83,12 +87,18 @@
         view.sort_by ? `按 ${view.sort_by}${view.descending ? "降序" : "升序"}` : "",
       ].filter(Boolean).join(" · ");
       const id = escapeAttribute(view.id);
-      return `<div class="saved-view-item${view.id === activeSavedViewId ? " active" : ""}" data-saved-view-id="${id}">
+      return `<div class="saved-view-item${String(view.id) === String(activeSavedViewId) ? " active" : ""}" data-saved-view-id="${id}">
         <button class="saved-view-open" type="button" title="打开视图：${escapeAttribute(view.name)}"><strong>${escapeHtml(view.name)}</strong><small>${escapeHtml(details)}</small></button>
         <button class="saved-view-action" type="button" data-saved-view-rename aria-label="重命名视图 ${escapeAttribute(view.name)}">重命名</button>
         <button class="saved-view-action" type="button" data-saved-view-delete aria-label="删除视图 ${escapeAttribute(view.name)}">删除</button>
       </div>`;
     }).join("");
+  };
+
+  const clearActiveSavedView = () => {
+    if (activeSavedViewId === null) return;
+    activeSavedViewId = null;
+    renderSavedViews();
   };
 
   const savedViewRequest = async (url, method = "GET", body) => {
@@ -129,6 +139,7 @@
         filters: state.filters,
         search: state.search,
         columns: state.columns,
+        column_order: state.column_order,
         sort_by: state.sort_by,
         descending: state.descending,
       };
@@ -150,7 +161,8 @@
     }
     try {
       viewHistory.length = 0;
-      await loadTable(view.table);
+      clearActiveSavedView();
+      if (!await loadTable(view.table)) return;
       restoreRowFilter(view);
       await fetchFilteredRows(1);
       activeSavedViewId = view.id;
@@ -489,8 +501,10 @@
       $("#table-meta").textContent = `共 ${payload.total} 行 · 每页 ${payload.page_size} 行`;
       showNotice("已加载，数据库保持只读。", "success");
       document.querySelectorAll(".table-item").forEach((button) => button.classList.toggle("active", button.dataset.table === table));
+      return true;
     } catch (error) {
       showNotice(error.message, "error");
+      return false;
     }
   };
 
@@ -507,8 +521,23 @@
     filterFields = columns;
     const options = columns.map((column) => `<option value="${escapeAttribute(column)}">${escapeHtml(column)}</option>`).join("");
     $("#filter-conditions").innerHTML = "";
-    $("#filter-columns").innerHTML = columns.map((column) => `<label><input type="checkbox" value="${escapeAttribute(column)}" checked><span>${escapeHtml(column)}</span></label>`).join("");
+    $("#filter-columns").innerHTML = columns.map((column) => `<div class="filter-column">
+      <label><input type="checkbox" value="${escapeAttribute(column)}" checked><span>${escapeHtml(column)}</span></label>
+      <span class="filter-column-order">
+        <button type="button" data-column-move="up" aria-label="将字段“${escapeAttribute(column)}”上移" title="上移">↑</button>
+        <button type="button" data-column-move="down" aria-label="将字段“${escapeAttribute(column)}”下移" title="下移">↓</button>
+      </span>
+    </div>`).join("");
+    updateColumnOrderControls();
     $("#filter-sort-column").innerHTML = `<option value="">保持原顺序</option>${options}`;
+  };
+
+  const updateColumnOrderControls = () => {
+    const rows = [...$("#filter-columns").children];
+    rows.forEach((row, index) => {
+      row.querySelector('[data-column-move="up"]').disabled = index === 0;
+      row.querySelector('[data-column-move="down"]').disabled = index === rows.length - 1;
+    });
   };
 
   const renderConditionValues = (row) => {
@@ -560,11 +589,13 @@
     }
     const columns = Array.from($("#filter-columns").querySelectorAll("input:checked"), (input) => input.value);
     if (!columns.length) throw new Error("请至少选择一个展示列。");
+    const columnOrder = Array.from($("#filter-columns").querySelectorAll("input"), (input) => input.value);
     return {
       table: activeTable,
       filters,
       search: $("#table-search-keyword").value.trim(),
       columns,
+      column_order: columnOrder,
       sort_by: $("#filter-sort-column").value || null,
       descending: $("#filter-sort-direction").value === "desc",
       page,
@@ -582,10 +613,24 @@
     $("#table-search-keyword").value = state.search || "";
     $("#filter-sort-column").value = state.sort_by || "";
     $("#filter-sort-direction").value = state.descending ? "desc" : "asc";
-    const selectedColumns = new Set(state.columns || []);
-    $("#filter-columns").querySelectorAll("input").forEach((input) => {
+    const columnList = $("#filter-columns");
+    const columnRows = new Map([...columnList.children].map((row) => [row.querySelector("input").value, row]));
+    const savedColumns = Array.isArray(state.columns)
+      ? [...new Set(state.columns.filter((column) => typeof column === "string" && columnRows.has(column)))]
+      : [];
+    const selectedColumns = new Set(savedColumns.length ? savedColumns : filterFields);
+    const savedOrder = Array.isArray(state.column_order)
+      ? [...new Set(state.column_order.filter((column) => typeof column === "string" && columnRows.has(column)))]
+      : savedColumns;
+    const orderedColumns = [
+      ...savedOrder,
+      ...filterFields.filter((column) => !savedOrder.includes(column)),
+    ];
+    orderedColumns.forEach((column) => columnList.append(columnRows.get(column)));
+    columnList.querySelectorAll("input").forEach((input) => {
       input.checked = selectedColumns.has(input.value);
     });
+    updateColumnOrderControls();
     $("#filter-conditions").innerHTML = "";
     for (const filter of state.filters || []) {
       addFilterCondition();
@@ -1839,11 +1884,30 @@
   });
   $("#add-filter-condition").addEventListener("click", addFilterCondition);
   $("#filter-conditions").addEventListener("change", (event) => {
+    clearActiveSavedView();
     if (event.target.matches(".filter-operation")) renderConditionValues(event.target.closest(".filter-condition"));
   });
+  $("#filter-conditions").addEventListener("input", clearActiveSavedView);
   $("#filter-conditions").addEventListener("click", (event) => {
-    if (event.target.matches(".remove-condition")) event.target.closest(".filter-condition").remove();
+    if (event.target.matches(".remove-condition")) {
+      event.target.closest(".filter-condition").remove();
+      clearActiveSavedView();
+    }
   });
+  $("#add-filter-condition").addEventListener("click", clearActiveSavedView);
+  $("#filter-columns").addEventListener("change", clearActiveSavedView);
+  $("#filter-columns").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-column-move]");
+    if (!button || button.disabled) return;
+    const row = button.closest(".filter-column");
+    if (button.dataset.columnMove === "up") row.previousElementSibling.before(row);
+    else row.nextElementSibling.after(row);
+    updateColumnOrderControls();
+    clearActiveSavedView();
+  });
+  $("#table-search-keyword").addEventListener("input", clearActiveSavedView);
+  $("#filter-sort-column").addEventListener("change", clearActiveSavedView);
+  $("#filter-sort-direction").addEventListener("change", clearActiveSavedView);
   $("#apply-row-filter").addEventListener("click", () => fetchFilteredRows(1).catch((error) => showNotice(error.message, "error")));
   $("#save-current-view").addEventListener("click", saveCurrentView);
   $("#table-search-keyword").addEventListener("keydown", (event) => {
@@ -1857,9 +1921,11 @@
     const sameColumn = sortColumn.value === button.dataset.sortField;
     sortColumn.value = button.dataset.sortField;
     sortDirection.value = sameColumn && sortDirection.value === "asc" ? "desc" : "asc";
+    clearActiveSavedView();
     fetchFilteredRows(1).catch((error) => showNotice(error.message, "error"));
   });
   $("#reset-row-filter").addEventListener("click", () => {
+    clearActiveSavedView();
     $("#filter-conditions").innerHTML = "";
     $("#table-search-keyword").value = "";
     $("#filter-sort-column").value = "";
