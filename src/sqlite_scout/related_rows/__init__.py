@@ -46,6 +46,11 @@ def _primary_key(connection: sqlite3.Connection, table: str) -> list[str]:
     return [str(row[1]) for row in sorted(rows, key=lambda row: int(row[5])) if int(row[5]) > 0]
 
 
+def _canonical_column_names(connection: sqlite3.Connection, table: str) -> dict[str, str]:
+    rows = connection.execute(f"PRAGMA table_info({_identifier(table)})").fetchall()
+    return {str(row[1]).casefold(): str(row[1]) for row in rows}
+
+
 def _rowid_alias(connection: sqlite3.Connection, table: str) -> str | None:
     columns = {
         str(row[1]).casefold()
@@ -67,20 +72,33 @@ def _foreign_keys(connection: sqlite3.Connection, table: str) -> list[ForeignKey
     for row in rows:
         groups.setdefault(int(row[0]), []).append(row)
 
+    table_names = _table_names(connection)
+    source_columns = _canonical_column_names(connection, table)
     foreign_keys = []
     for identifier, group in groups.items():
         group.sort(key=lambda row: int(row[1]))
-        target_table = str(group[0][2])
+        declared_target_table = str(group[0][2])
+        target_table = next(
+            (name for name in table_names if name.casefold() == declared_target_table.casefold()),
+            declared_target_table,
+        )
+        target_columns = _canonical_column_names(connection, target_table)
         target_primary_key = _primary_key(connection, target_table)
         columns = []
         for row in group:
+            source_column = str(row[3])
             target_column = row[4]
             if target_column is None:
                 sequence = int(row[1])
                 if sequence >= len(target_primary_key):
                     raise ValueError(f"外键目标表 {target_table} 没有匹配的主键列")
                 target_column = target_primary_key[sequence]
-            columns.append((str(row[3]), str(target_column)))
+            columns.append(
+                (
+                    source_columns.get(source_column.casefold(), source_column),
+                    target_columns.get(str(target_column).casefold(), str(target_column)),
+                )
+            )
         foreign_keys.append(ForeignKey(identifier, table, target_table, tuple(columns)))
     return foreign_keys
 

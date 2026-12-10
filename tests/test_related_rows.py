@@ -1,0 +1,193 @@
+"""外键关联记录查询的精简真实 SQLite 烟测。"""
+
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from sqlite_scout.db import SQLiteReader
+from sqlite_scout.related_rows import record_payload, related_payload
+
+
+def create_database(path: Path) -> None:
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE customers (
+                region TEXT NOT NULL,
+                customer_no INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                PRIMARY KEY (region, customer_no)
+            );
+            CREATE TABLE orders (
+                store_id TEXT NOT NULL,
+                order_id INTEGER NOT NULL,
+                region TEXT,
+                customer_no INTEGER,
+                PRIMARY KEY (store_id, order_id),
+                FOREIGN KEY (region, customer_no)
+                    REFERENCES customers (region, customer_no)
+            );
+            CREATE TABLE order_items (
+                store_id TEXT NOT NULL,
+                order_id INTEGER NOT NULL,
+                line_no INTEGER NOT NULL,
+                sku TEXT NOT NULL,
+                PRIMARY KEY (store_id, order_id, line_no),
+                FOREIGN KEY (store_id, order_id)
+                    REFERENCES orders (store_id, order_id)
+            );
+            INSERT INTO customers VALUES ('北区', 10, '林客户');
+            INSERT INTO customers VALUES ('南区', 20, '周客户');
+            INSERT INTO orders VALUES ('A', 101, '北区', 10);
+            INSERT INTO orders VALUES ('A', 102, NULL, 10);
+            INSERT INTO orders VALUES ('A', 103, '无此区域', 999);
+            INSERT INTO order_items VALUES ('A', 101, 1, '商品-1');
+            """
+        )
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class RelatedRowsTests(unittest.TestCase):
+    def test_foreign_key_column_case_uses_schema_spelling(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "case.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE Parent (ID INTEGER PRIMARY KEY, name TEXT);
+                    CREATE TABLE Child (
+                        child_id INTEGER PRIMARY KEY,
+                        parent_ID INTEGER,
+                        FOREIGN KEY (parent_ID) REFERENCES parent(id)
+                    );
+                    INSERT INTO Parent VALUES (1, '上级记录');
+                    INSERT INTO Child VALUES (10, 1);
+                    """
+                )
+
+            with SQLiteReader(database) as reader:
+                child = record_payload(reader.connection, "Child", {"child_id": 10})
+                parent_relation = next(
+                    item for item in child["relationships"] if item["direction"] == "outgoing"
+                )
+                self.assertEqual(parent_relation["table"], "Parent")
+                self.assertEqual(parent_relation["count"], 1)
+                self.assertEqual(
+                    parent_relation["columns"],
+                    [
+                        {"record_column": "parent_ID", "related_column": "ID"},
+                    ],
+                )
+                related_parent = related_payload(
+                    reader.connection, "Child", child["record_key"], parent_relation["id"]
+                )
+                self.assertEqual(related_parent["rows"], [{"ID": 1, "name": "上级记录"}])
+
+                parent = record_payload(reader.connection, "Parent", {"ID": 1})
+                child_relation = next(
+                    item
+                    for item in parent["relationships"]
+                    if item["direction"] == "incoming" and item["table"] == "Child"
+                )
+                self.assertEqual(child_relation["count"], 1)
+                related_child = related_payload(
+                    reader.connection, "Parent", parent["record_key"], child_relation["id"]
+                )
+                self.assertEqual(related_child["rows"][0]["parent_ID"], 1)
+
+    def test_composite_foreign_keys_work_in_both_directions_on_readonly_database(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "orders.sqlite3"
+            create_database(database)
+            original_digest = digest(database)
+
+            with SQLiteReader(database) as reader:
+                connection = reader.connection
+                self.assertEqual(connection.execute("PRAGMA query_only").fetchone()[0], 1)
+
+                order = record_payload(connection, "orders", {"store_id": "A", "order_id": 101})
+                customer_relation = next(
+                    item for item in order["relationships"] if item["direction"] == "outgoing"
+                )
+                self.assertEqual(customer_relation["table"], "customers")
+                self.assertEqual(customer_relation["count"], 1)
+                self.assertEqual(
+                    customer_relation["columns"],
+                    [
+                        {"record_column": "region", "related_column": "region"},
+                        {"record_column": "customer_no", "related_column": "customer_no"},
+                    ],
+                )
+                customer_rows = related_payload(
+                    connection, "orders", order["record_key"], customer_relation["id"]
+                )
+                self.assertEqual(customer_rows["rows"], [{"region": "北区", "customer_no": 10, "name": "林客户"}])
+
+                customer = record_payload(
+                    connection, "customers", {"region": "北区", "customer_no": 10}
+                )
+                orders_relation = next(
+                    item
+                    for item in customer["relationships"]
+                    if item["direction"] == "incoming" and item["table"] == "orders"
+                )
+                self.assertEqual(orders_relation["count"], 1)
+                orders = related_payload(
+                    connection,
+                    "customers",
+                    customer["record_key"],
+                    orders_relation["id"],
+                )
+                self.assertEqual(orders["rows"][0]["order_id"], 101)
+                self.assertEqual(orders["relation"]["columns"][0]["related_column"], "region")
+
+                item = record_payload(
+                    connection,
+                    "order_items",
+                    {"store_id": "A", "order_id": 101, "line_no": 1},
+                )
+                order_relation = next(
+                    item for item in item["relationships"] if item["direction"] == "outgoing"
+                )
+                self.assertEqual(order_relation["table"], "orders")
+                self.assertEqual(order_relation["count"], 1)
+
+            self.assertEqual(digest(database), original_digest)
+
+    def test_null_and_unmatched_composite_foreign_keys_have_no_related_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "orders.sqlite3"
+            create_database(database)
+
+            with SQLiteReader(database) as reader:
+                for order_id in (102, 103):
+                    payload = record_payload(
+                        reader.connection,
+                        "orders",
+                        {"store_id": "A", "order_id": order_id},
+                    )
+                    customer_relation = next(
+                        item
+                        for item in payload["relationships"]
+                        if item["direction"] == "outgoing"
+                    )
+                    self.assertEqual(customer_relation["count"], 0)
+                    rows = related_payload(
+                        reader.connection,
+                        "orders",
+                        payload["record_key"],
+                        customer_relation["id"],
+                    )
+                    self.assertEqual(rows["total"], 0)
+                    self.assertEqual(rows["rows"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

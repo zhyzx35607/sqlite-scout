@@ -22,6 +22,7 @@
   const queryHistorySelect = $("#query-history-select");
   const queryHistoryById = new Map();
   const recordKeysByTable = new WeakMap();
+  const foreignKeysByTable = new Map();
   const viewHistory = [];
   let savedViews = [];
   let activeSavedViewId = null;
@@ -32,6 +33,7 @@
   let activePages = 1;
   let filterMode = false;
   let appliedRowFilter = null;
+  let activeForeignKeys = [];
   let filterFields = [];
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
@@ -164,7 +166,7 @@
 
   const cellValue = (row, column, index) => Array.isArray(row) ? row[index] : row[column];
 
-  const renderDataTable = (table, columns, rows, recordKeys, emptyMessage, showRecordActions = true, sortable = false) => {
+  const renderDataTable = (table, columns, rows, recordKeys, emptyMessage, showRecordActions = true, sortable = false, foreignKeys = []) => {
     const actionHeading = showRecordActions ? '<th class="record-action-heading">记录</th>' : "";
     const sortedColumn = sortable ? $("#filter-sort-column").value : "";
     const sortDirection = $("#filter-sort-direction").value;
@@ -177,12 +179,35 @@
     }).join("")}${actionHeading}</tr>`;
     const keys = Array.isArray(recordKeys) ? recordKeys : [];
     recordKeysByTable.set(table, keys);
+    const foreignKeysByColumn = new Map();
+    for (const foreignKey of foreignKeys) {
+      for (const mapping of foreignKey.columns || []) {
+        const links = foreignKeysByColumn.get(mapping.source_column) || [];
+        links.push(foreignKey);
+        foreignKeysByColumn.set(mapping.source_column, links);
+      }
+    }
     table.querySelector("tbody").innerHTML = rows.length
       ? rows.map((row, rowIndex) => {
         const action = !showRecordActions ? "" : keys[rowIndex]
           ? `<button class="record-link" type="button" data-record-index="${rowIndex}">查看</button>`
           : `<span class="record-unavailable" aria-label="该行没有主键">—</span>`;
-        const cells = columns.map((column, index) => `<td>${escapeHtml(valueText(cellValue(row, column, index)))}</td>`).join("");
+        const cells = columns.map((column, index) => {
+          const value = cellValue(row, column, index);
+          const text = escapeHtml(valueText(value));
+          const links = foreignKeysByColumn.get(column) || [];
+          if (!showRecordActions || !keys[rowIndex] || !links.length) return `<td>${text}</td>`;
+          const buttons = links.filter((foreignKey) => {
+            const mappings = foreignKey.columns || [];
+            return mappings.length && mappings.every((mapping) => columns.includes(mapping.source_column))
+              && mappings.every((mapping) => {
+                const sourceIndex = columns.indexOf(mapping.source_column);
+                return cellValue(row, mapping.source_column, sourceIndex) !== null
+                  && cellValue(row, mapping.source_column, sourceIndex) !== undefined;
+              });
+          }).map((foreignKey) => `<button class="foreign-key-link" type="button" data-fk-row-index="${rowIndex}" data-fk-relation="${escapeAttribute(foreignKey.id)}" title="打开 ${escapeAttribute(foreignKey.table)} 中的关联记录" aria-label="通过 ${escapeAttribute(column)} 查看 ${escapeAttribute(foreignKey.table)} 记录，当前值 ${escapeAttribute(valueText(value))}">${text}</button>`);
+          return `<td>${buttons.length ? buttons.join(" ") : text}</td>`;
+        }).join("");
         const actionCell = showRecordActions ? `<td class="record-action">${action}</td>` : "";
         return `<tr>${cells}${actionCell}</tr>`;
       }).join("")
@@ -193,6 +218,16 @@
     schema.innerHTML = fields && fields.length
       ? fields.map((field) => `<div class="field"><span class="field-name">${escapeHtml(field.name)}</span><span class="field-type">${escapeHtml(field.type)}</span>${field.pk ? '<span class="field-key">主键</span>' : ""}</div>`).join("")
       : `<span class="schema-empty">该表没有可展示的字段信息。</span>`;
+  };
+
+  const loadForeignKeys = async (table) => {
+    if (foreignKeysByTable.has(table)) return foreignKeysByTable.get(table);
+    const response = await fetch(`/api/foreign-keys/${encodeURIComponent(table)}`);
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "读取外键关系失败");
+    const foreignKeys = payload.foreign_keys || [];
+    foreignKeysByTable.set(table, foreignKeys);
+    return foreignKeys;
   };
 
   const renderProfile = (payload) => {
@@ -431,14 +466,18 @@
     if (diagramLink) diagramLink.href = `/relationship-diagram/?table=${encodeURIComponent(table)}`;
     showNotice("正在读取表数据…");
     try {
-      const response = await fetch(`/api/table/${encodeURIComponent(table)}?page=${page}&page_size=25`);
+      const [response, foreignKeys] = await Promise.all([
+        fetch(`/api/table/${encodeURIComponent(table)}?page=${page}&page_size=25`),
+        loadForeignKeys(table),
+      ]);
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "读取表失败");
+      activeForeignKeys = foreignKeys;
       renderSchema(payload.fields);
       configureRowFilter(payload.columns || (payload.fields || []).map((field) => field.name), tableChanged);
       $("#filter-sql").classList.add("hidden");
       if (tableChanged) fillGroupFields(payload.fields || []);
-      renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys, "这一页没有数据。", true, true);
+      renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys, "这一页没有数据。", true, true, activeForeignKeys);
       activePages = payload.pages || 1;
       $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
       $("#pager").classList.toggle("hidden", activePages <= 1);
@@ -574,7 +613,7 @@
     appliedRowFilter = { ...body, page: payload.page };
     activePage = payload.page;
     activePages = payload.pages;
-    renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys || [], "没有符合条件的记录。", true, true);
+    renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys || [], "没有符合条件的记录。", true, true, activeForeignKeys);
     tableChartSlot.replaceChildren(renderQueryChart(payload, payload.rows || [], {
       idPrefix: "table-",
       title: "筛选结果图表",
@@ -640,10 +679,10 @@
       const response = await fetch(recordUrl(table, key));
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "读取记录详情失败");
+      await loadManualRelationChoices(table);
       currentView = { kind: "record", table, key, payload };
       renderRecord(currentView);
       showPanel("record");
-      await loadManualRelationChoices(table);
       showNotice("已加载记录详情。", "success");
       window.scrollTo(0, 0);
     } catch (error) {
@@ -767,16 +806,54 @@
     return `/api/related/${encodeURIComponent(record.table)}?${params}`;
   };
 
-  const fetchRelated = async (record, relationship, page) => {
+  const requestRelated = async (record, relationship, page) => {
     const response = await fetch(relatedUrl(record, relationship, page));
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "读取关联记录失败");
+    return payload;
+  };
+
+  const fetchRelated = async (record, relationship, page) => {
+    const payload = await requestRelated(record, relationship, page);
     const view = { kind: "related", record, relationship, page, payload };
     currentView = view;
     renderRelated(view);
     showPanel("related");
     showNotice("已加载关联记录。", "success");
     return view;
+  };
+
+  const openForeignKeyRecord = async (button) => {
+    const keys = recordKeysByTable.get(dataTable) || [];
+    const key = keys[Number(button.dataset.fkRowIndex)];
+    if (!key || !activeTable) return;
+
+    const source = { table: activeTable, key };
+    const relationship = { id: button.dataset.fkRelation };
+    showNotice("正在读取关联记录…");
+    try {
+      const payload = await requestRelated(source, relationship, 1);
+      const targetKey = payload.record_keys?.[0];
+      if (targetKey) {
+        await openRecord(payload.table, targetKey);
+        return;
+      }
+
+      viewHistory.push(snapshotCurrentView());
+      currentView = {
+        kind: "related",
+        record: source,
+        relationship: payload.relation,
+        page: 1,
+        payload,
+      };
+      renderRelated(currentView);
+      showPanel("related");
+      showNotice(payload.total ? "关联记录没有可用于打开详情的主键。" : "没有匹配的关联记录。", payload.total ? "" : "success");
+      window.scrollTo(0, 0);
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
   };
 
   const openRelated = async (relationship) => {
@@ -805,7 +882,7 @@
     $("#related-pager").classList.toggle("hidden", pages <= 1);
     $("#related-prev-page").disabled = (payload.page || 1) <= 1;
     $("#related-next-page").disabled = (payload.page || 1) >= pages;
-    $("#related-back").textContent = "返回记录详情";
+    $("#related-back").textContent = viewHistory.at(-1)?.view.kind === "table" ? "返回表数据" : "返回记录详情";
     const query = payload.query || {};
     const parameters = query.parameters || [];
     $("#related-query-details").textContent = query.sql
@@ -1465,6 +1542,11 @@
   };
 
   const openTableRow = async (table, event) => {
+    const foreignKeyButton = event.target.closest("[data-fk-relation]");
+    if (table === dataTable && foreignKeyButton) {
+      await openForeignKeyRecord(foreignKeyButton);
+      return;
+    }
     const button = event.target.closest("[data-record-index]");
     if (!button) return;
     const keys = recordKeysByTable.get(table) || [];

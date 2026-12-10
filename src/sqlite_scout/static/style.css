@@ -143,6 +143,9 @@ h2 { font-size: 15px; }
 .record-action-heading, .record-action { width: 76px; text-align: center !important; }
 .record-link { border: 0; padding: 3px 7px; border-radius: 4px; color: var(--blue); background: var(--blue-soft); font-size: 11px; cursor: pointer; }
 .record-link:hover { background: #d9ecfa; }
+.foreign-key-link { min-height: 28px; border: 0; border-radius: 4px; padding: 3px 6px; color: var(--blue); background: var(--blue-soft); font: inherit; cursor: pointer; vertical-align: middle; }
+.foreign-key-link:hover { background: #d9ecfa; text-decoration: underline; }
+.foreign-key-link:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .record-unavailable { color: #a3afba; }
 .empty { padding: 18px !important; color: var(--muted); text-align: center; }
 .pager { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 11px; }

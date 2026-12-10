@@ -23,6 +23,7 @@ from .group_summary import run_group_summary
 from .related_rows import record_payload as _record_payload
 from .related_rows import record_key_fields as _record_key_fields
 from .related_rows import related_payload as _related_payload
+from .related_rows import _foreign_keys as _foreign_keys
 from .row_filter_ui import stream_csv as _stream_filter_csv
 from .row_filter import build_select_query as _build_table_query
 from .row_filter import query_rows as _query_table_rows
@@ -667,6 +668,29 @@ def create_app(db_path: str | Path) -> Flask:
         except (KeyError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
+
+    @app.get("/api/foreign-keys/<path:table>")
+    def foreign_keys_api(table: str) -> Response:
+        try:
+            with _connect(database) as connection:
+                _ensure_table(connection, table)
+                foreign_keys = _foreign_keys(connection, table)
+            return jsonify({
+                "table": table,
+                "foreign_keys": [
+                    {
+                        "id": f"out:{foreign_key.identifier}",
+                        "table": foreign_key.table,
+                        "columns": [
+                            {"source_column": source, "target_column": target}
+                            for source, target in foreign_key.columns
+                        ],
+                    }
+                    for foreign_key in foreign_keys
+                ],
+            })
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.post("/api/table-browser")
     def browse_table_api() -> Response:
