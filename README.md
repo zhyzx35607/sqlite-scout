@@ -492,6 +492,14 @@ python3 -m playwright install chromium
 python3 scripts/smoke_change_sql_preview.py --require-browser
 ```
 
+保存表格视图的浏览器脚本会用真实 SQLite 示例库创建筛选和列布局视图、切换到其他表，再重启网页服务并确认视图可恢复。运行前需安装 Playwright 和 Chromium；该流程也会在 CI 中执行：
+
+```bash
+python3 -m pip install playwright
+python3 -m playwright install chromium
+python3 scripts/smoke_saved_table_views_browser.py --require-browser
+```
+
 字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。关系图测试会创建真实 SQLite 数据库，检查实际外键关系、CLI 导出、网页渲染和源库只读保护；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
