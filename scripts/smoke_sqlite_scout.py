@@ -736,7 +736,7 @@ def main() -> int:
         status, _, page = request(base_url + "/")
         html = page.decode("utf-8")
         assert status == 200 and "只读模式" in html, "网页没有显示只读状态"
-        assert all(text in html for text in ("lang=\"zh-CN\"", "搜索与筛选", "添加条件", "应用筛选")), (
+        assert all(text in html for text in ("lang=\"zh-CN\"", "按条件筛选", "添加条件", "搜索 / 应用筛选")), (
             "网页简体中文文案或语言标记不正确"
         )
 

@@ -21,6 +21,7 @@ def build_select_query(
     descending: bool = False,
     page: int | None = None,
     page_size: int = 25,
+    search: str = "",
 ) -> tuple[str, list[Any]]:
     """构造字段筛选查询。
 
@@ -30,7 +31,7 @@ def build_select_query(
 
     field_names = _table_columns(connection, table)
     selected = _selected_columns(field_names, columns)
-    where_sql, params = _where_clause(field_names, filters or [])
+    where_sql, params = _where_clause(field_names, filters or [], search)
 
     sql = f"SELECT {', '.join(_identifier(name) for name in selected)} FROM {_identifier(table)}"
     if where_sql:
@@ -59,6 +60,7 @@ def query_rows(
     descending: bool = False,
     page: int = 1,
     page_size: int = 25,
+    search: str = "",
 ) -> dict[str, Any]:
     """执行筛选分页查询并返回结果、总数及实际查询 SQL 和参数。"""
 
@@ -71,8 +73,9 @@ def query_rows(
         descending,
         page,
         page_size,
+        search,
     )
-    where_sql, where_params = _where_clause(_table_columns(connection, table), filters or [])
+    where_sql, where_params = _where_clause(_table_columns(connection, table), filters or [], search)
     count_sql = f"SELECT COUNT(*) FROM {_identifier(table)}"
     if where_sql:
         count_sql += f" WHERE {where_sql}"
@@ -91,6 +94,7 @@ def query_rows(
         descending,
         page,
         page_size,
+        search,
     )
     cursor = connection.execute(sql, params)
     result_columns = [str(item[0]) for item in (cursor.description or [])]
@@ -115,11 +119,12 @@ def export_csv(
     columns: Sequence[str] | None = None,
     sort_by: str | None = None,
     descending: bool = False,
+    search: str = "",
 ) -> int:
     """将完整筛选结果分批写入 UTF-8 CSV，返回导出行数。"""
 
     sql, params = build_select_query(
-        connection, table, filters, columns, sort_by, descending
+        connection, table, filters, columns, sort_by, descending, search=search
     )
     cursor = connection.execute(sql, params)
     result_columns = [str(item[0]) for item in (cursor.description or [])]
@@ -167,7 +172,7 @@ def _selected_columns(field_names: Sequence[str], columns: Sequence[str] | None)
 
 
 def _where_clause(
-    field_names: Sequence[str], filters: Sequence[dict[str, Any]]
+    field_names: Sequence[str], filters: Sequence[dict[str, Any]], search: str = ""
 ) -> tuple[str, list[Any]]:
     expressions: list[str] = []
     params: list[Any] = []
@@ -208,6 +213,17 @@ def _where_clause(
             expressions.append(f"{quoted} IS NULL")
         else:
             expressions.append(f"{quoted} IS NOT NULL")
+    if not isinstance(search, str):
+        raise ValueError("关键词搜索内容必须是文本")
+    keyword = search.strip()
+    if keyword:
+        escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        search_columns = " OR ".join(
+            f"CAST({_identifier(name)} AS TEXT) LIKE ? ESCAPE '\\' COLLATE NOCASE"
+            for name in field_names
+        )
+        expressions.append(f"({search_columns})")
+        params.extend([f"%{escaped}%"] * len(field_names))
     return " AND ".join(expressions), params
 
 

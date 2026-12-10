@@ -38,6 +38,12 @@
         <p class="empty">没有发现用户表。</p>
         {% endfor %}
       </div>
+      <section class="saved-views" aria-labelledby="saved-views-title">
+        <div class="side-title saved-views-title"><span id="saved-views-title">常用视图</span><span id="saved-view-count">0</span></div>
+        <div id="saved-view-list" class="saved-view-list">
+          <p class="saved-view-empty">保存后可从这里一键打开。</p>
+        </div>
+      </section>
       <div class="db-note">
         <strong>当前文件</strong>
         <code>{{ db_path }}</code>
@@ -95,6 +101,7 @@
           <div class="filter-actions">
             <button id="apply-row-filter" class="primary" type="button">搜索 / 应用筛选</button>
             <button id="reset-row-filter" type="button">清除条件</button>
+            <button id="save-current-view" type="button">保存当前视图</button>
             <button id="download-filter-csv" type="button">导出全部结果 CSV</button>
           </div>
         </section>

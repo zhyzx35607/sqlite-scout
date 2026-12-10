@@ -24,10 +24,11 @@ from .related_rows import record_payload as _record_payload
 from .related_rows import record_key_fields as _record_key_fields
 from .related_rows import related_payload as _related_payload
 from .row_filter_ui import stream_csv as _stream_filter_csv
-from .table_browser import build_select_query as _build_table_query
-from .table_browser import query_rows as _query_table_rows
+from .row_filter import build_select_query as _build_table_query
+from .row_filter import query_rows as _query_table_rows
 from .related_rows import save_manual_relation as _save_manual_relation
 from .query_notebook import QueryNotebookStore
+from .saved_views import SavedViewsStore
 from .data_profile import profile_table
 from .relationship_diagram import build_diagram, render_svg
 from .query_plan_viewer import explain_query_plan, summarize_query_plan
@@ -516,6 +517,7 @@ def create_app(db_path: str | Path) -> Flask:
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.config["SQLITE_SCOUT_DB"] = str(database)
     query_history = QueryHistoryStore()
+    saved_views = SavedViewsStore()
     from .snapshot_diff_ui import create_blueprint
     from .query_notebook_ui import create_blueprint as create_query_notebook_blueprint
     from .schema_compare_ui import create_blueprint as create_schema_compare_blueprint
@@ -586,6 +588,61 @@ def create_app(db_path: str | Path) -> Flask:
     def tables_api() -> Response:
         with _connect(database) as connection:
             return jsonify({"tables": _table_names(connection)})
+
+    def saved_view_payload(view: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": view["id"],
+            "name": view["name"],
+            **view["state"],
+            "created_at": view["created_at"],
+            "updated_at": view["updated_at"],
+        }
+
+    @app.get("/api/saved-views")
+    def list_saved_views_api() -> Response:
+        return jsonify({"views": [saved_view_payload(view) for view in saved_views.list(database)]})
+
+    @app.post("/api/saved-views")
+    def create_saved_view_api() -> Response:
+        body = request.get_json(silent=True)
+        try:
+            if not isinstance(body, dict):
+                raise ValueError("保存视图请求格式错误")
+            options = _browser_options(body)
+            _table_payload(
+                database,
+                options["table"],
+                1,
+                25,
+                sort_by=options["sort_by"],
+                descending=options["descending"],
+                search=options["search"],
+                filters=options["filters"],
+                columns=options["columns"],
+            )
+            view = saved_views.create(database, body.get("name"), options)
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"view": saved_view_payload(view)}), 201
+
+    @app.patch("/api/saved-views/<view_id>")
+    def rename_saved_view_api(view_id: str) -> Response:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"error": "重命名请求格式错误"}), 400
+        try:
+            view = saved_views.rename(database, view_id, body.get("name"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        if view is None:
+            return jsonify({"error": "找不到已保存的视图"}), 404
+        return jsonify({"view": saved_view_payload(view)})
+
+    @app.delete("/api/saved-views/<view_id>")
+    def delete_saved_view_api(view_id: str) -> Response:
+        if not saved_views.delete(database, view_id):
+            return jsonify({"error": "找不到已保存的视图"}), 404
+        return jsonify({"deleted": True})
 
     @app.get("/api/table/<path:table>")
     def table_api(table: str) -> Response:

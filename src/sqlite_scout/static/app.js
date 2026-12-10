@@ -22,6 +22,8 @@
   const queryHistoryById = new Map();
   const recordKeysByTable = new WeakMap();
   const viewHistory = [];
+  let savedViews = [];
+  let activeSavedViewId = null;
   let manualFieldNames = [];
   let manualRelatedFieldNames = [];
   let activeTable = null;
@@ -59,6 +61,97 @@
   const showNotice = (message, kind = "") => {
     notice.textContent = message || "";
     notice.className = `notice ${kind}`;
+  };
+
+  const renderSavedViews = () => {
+    const list = $("#saved-view-list");
+    $("#saved-view-count").textContent = String(savedViews.length);
+    if (!savedViews.length) {
+      list.innerHTML = '<p class="saved-view-empty">保存后可从这里一键打开。</p>';
+      return;
+    }
+    list.innerHTML = savedViews.map((view) => {
+      const details = [
+        view.table,
+        `${(view.filters || []).length} 个条件`,
+        view.sort_by ? `按 ${view.sort_by}${view.descending ? "降序" : "升序"}` : "",
+      ].filter(Boolean).join(" · ");
+      const id = escapeAttribute(view.id);
+      return `<div class="saved-view-item${view.id === activeSavedViewId ? " active" : ""}" data-saved-view-id="${id}">
+        <button class="saved-view-open" type="button" title="打开视图：${escapeAttribute(view.name)}"><strong>${escapeHtml(view.name)}</strong><small>${escapeHtml(details)}</small></button>
+        <button class="saved-view-action" type="button" data-saved-view-rename aria-label="重命名视图 ${escapeAttribute(view.name)}">重命名</button>
+        <button class="saved-view-action" type="button" data-saved-view-delete aria-label="删除视图 ${escapeAttribute(view.name)}">删除</button>
+      </div>`;
+    }).join("");
+  };
+
+  const savedViewRequest = async (url, method = "GET", body) => {
+    const options = { method, headers: {} };
+    if (body !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, options);
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "保存视图操作失败");
+    return payload;
+  };
+
+  const refreshSavedViews = async (silent = false) => {
+    try {
+      const payload = await savedViewRequest("/api/saved-views");
+      savedViews = Array.isArray(payload.views) ? payload.views : [];
+      renderSavedViews();
+    } catch (error) {
+      if (!silent) showNotice(error.message, "error");
+    }
+  };
+
+  const saveCurrentView = async () => {
+    if (!activeTable) {
+      showNotice("请先打开一张表，再保存当前视图。", "error");
+      return;
+    }
+    try {
+      const state = readRowFilter(1);
+      const name = window.prompt("请为当前视图命名：", `${activeTable}视图`);
+      if (name === null) return;
+      if (!name.trim()) throw new Error("视图名称不能为空。");
+      const payload = {
+        name: name.trim(),
+        table: state.table,
+        filters: state.filters,
+        search: state.search,
+        columns: state.columns,
+        sort_by: state.sort_by,
+        descending: state.descending,
+      };
+      const result = await savedViewRequest("/api/saved-views", "POST", payload);
+      activeSavedViewId = result.view?.id || null;
+      await refreshSavedViews();
+      showNotice(`已保存视图“${name.trim()}”。`, "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
+  const openSavedView = async (id) => {
+    const view = savedViews.find((item) => String(item.id) === String(id));
+    if (!view) return;
+    if (![...document.querySelectorAll(".table-item")].some((button) => button.dataset.table === view.table)) {
+      showNotice(`当前数据库中找不到视图使用的表“${view.table}”。`, "error");
+      return;
+    }
+    try {
+      viewHistory.length = 0;
+      await loadTable(view.table);
+      restoreRowFilter(view);
+      await fetchFilteredRows(1);
+      activeSavedViewId = view.id;
+      renderSavedViews();
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
   };
 
   const showPanel = (kind) => {
@@ -424,9 +517,8 @@
     return {
       table: activeTable,
       filters,
-      search: $("#filter-keyword").value.trim(),
-      columns,
       search: $("#table-search-keyword").value.trim(),
+      columns,
       sort_by: $("#filter-sort-column").value || null,
       descending: $("#filter-sort-direction").value === "desc",
       page,
@@ -1215,8 +1307,46 @@
 
   document.querySelectorAll(".table-item").forEach((button) => button.addEventListener("click", () => {
     viewHistory.length = 0;
+    activeSavedViewId = null;
+    renderSavedViews();
     loadTable(button.dataset.table);
   }));
+  $("#saved-view-list").addEventListener("click", async (event) => {
+    const item = event.target.closest(".saved-view-item");
+    if (!item) return;
+    const id = item.dataset.savedViewId;
+    const view = savedViews.find((savedView) => String(savedView.id) === String(id));
+    if (!view) return;
+    if (event.target.closest("[data-saved-view-rename]")) {
+      const name = window.prompt("修改视图名称：", view.name);
+      if (name === null) return;
+      if (!name.trim()) {
+        showNotice("视图名称不能为空。", "error");
+        return;
+      }
+      try {
+        await savedViewRequest(`/api/saved-views/${encodeURIComponent(id)}`, "PATCH", { name: name.trim() });
+        await refreshSavedViews();
+        showNotice("视图名称已更新。", "success");
+      } catch (error) {
+        showNotice(error.message, "error");
+      }
+      return;
+    }
+    if (event.target.closest("[data-saved-view-delete]")) {
+      if (!window.confirm(`删除视图“${view.name}”？`)) return;
+      try {
+        await savedViewRequest(`/api/saved-views/${encodeURIComponent(id)}`, "DELETE");
+        if (String(activeSavedViewId) === String(id)) activeSavedViewId = null;
+        await refreshSavedViews();
+        showNotice("视图已删除。", "success");
+      } catch (error) {
+        showNotice(error.message, "error");
+      }
+      return;
+    }
+    if (event.target.closest(".saved-view-open")) await openSavedView(id);
+  });
   $("#open-group-summary").addEventListener("click", () => {
     groupSummaryPanel.classList.remove("hidden");
     groupSummaryPanel.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1298,6 +1428,7 @@
     if (event.target.matches(".remove-condition")) event.target.closest(".filter-condition").remove();
   });
   $("#apply-row-filter").addEventListener("click", () => fetchFilteredRows(1).catch((error) => showNotice(error.message, "error")));
+  $("#save-current-view").addEventListener("click", saveCurrentView);
   $("#table-search-keyword").addEventListener("keydown", (event) => {
     if (event.key === "Enter") fetchFilteredRows(1).catch((error) => showNotice(error.message, "error"));
   });
@@ -1312,7 +1443,6 @@
     fetchFilteredRows(1).catch((error) => showNotice(error.message, "error"));
   });
   $("#reset-row-filter").addEventListener("click", () => {
-    $("#filter-keyword").value = "";
     $("#filter-conditions").innerHTML = "";
     $("#table-search-keyword").value = "";
     $("#filter-sort-column").value = "";
@@ -1376,6 +1506,7 @@
 
   const firstTable = document.querySelector(".table-item");
   if (firstTable) loadTable(firstTable.dataset.table);
+  void refreshSavedViews(true);
   const querySourceTable = $("#query-source-table");
   if (querySourceTable?.value) loadQuerySourceFields(querySourceTable.value);
   void loadQueryHistory();
