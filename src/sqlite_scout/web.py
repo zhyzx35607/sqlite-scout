@@ -29,6 +29,7 @@ from .row_filter import build_select_query as _build_table_query
 from .row_filter import query_rows as _query_table_rows
 from .related_rows import save_manual_relation as _save_manual_relation
 from .query_notebook import QueryNotebookStore
+from .query_bookmarks import QueryBookmarkStore
 from .saved_views import SavedViewsStore
 from .data_profile import profile_table
 from .relationship_diagram import build_diagram, render_svg
@@ -518,6 +519,7 @@ def create_app(db_path: str | Path) -> Flask:
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.config["SQLITE_SCOUT_DB"] = str(database)
     query_history = QueryHistoryStore()
+    query_bookmarks = QueryBookmarkStore()
     saved_views = SavedViewsStore()
     from .snapshot_diff_ui import create_blueprint
     from .query_notebook_ui import create_blueprint as create_query_notebook_blueprint
@@ -888,6 +890,49 @@ def create_app(db_path: str | Path) -> Flask:
     def query_history_api() -> Response:
         queries = query_history.list(database)
         return jsonify({"queries": queries})
+
+    @app.get("/api/query-bookmarks")
+    def query_bookmarks_api() -> Response:
+        return jsonify({"queries": query_bookmarks.list()})
+
+    @app.post("/api/query-bookmarks")
+    def create_query_bookmark_api() -> tuple[Response, int] | Response:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"error": "收藏查询格式无效。"}), 400
+        try:
+            query = query_bookmarks.create(body.get("name"), body.get("sql"), body.get("note", ""))
+            return jsonify({"query": query}), 201
+        except (TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.get("/api/query-bookmarks/<query_id>")
+    def get_query_bookmark_api(query_id: str) -> tuple[Response, int] | Response:
+        query = query_bookmarks.get(query_id)
+        if query is None:
+            return jsonify({"error": "找不到这条收藏查询。"}), 404
+        return jsonify({"query": query})
+
+    @app.put("/api/query-bookmarks/<query_id>")
+    def update_query_bookmark_api(query_id: str) -> tuple[Response, int] | Response:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"error": "收藏查询格式无效。"}), 400
+        try:
+            query = query_bookmarks.update(
+                query_id, body.get("name"), body.get("sql"), body.get("note", "")
+            )
+        except (TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        if query is None:
+            return jsonify({"error": "找不到这条收藏查询。"}), 404
+        return jsonify({"query": query})
+
+    @app.delete("/api/query-bookmarks/<query_id>")
+    def delete_query_bookmark_api(query_id: str) -> tuple[Response, int] | Response:
+        if not query_bookmarks.delete(query_id):
+            return jsonify({"error": "找不到这条收藏查询。"}), 404
+        return jsonify({"deleted": True})
 
     @app.post("/api/query-from-table")
     def query_from_table_api() -> Response:

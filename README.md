@@ -36,7 +36,7 @@ sqlite-scout open /path/to/your.sqlite
 - 选择结果列、排序和分页，查看带参数的实际 SQL，并将全部匹配记录导出为 CSV；
 - 在记录详情中打开外键指向的记录，也可查看引用当前记录的记录；
 - 在“关系图”中浏览表、字段、主键及数据库声明的外键关系；
-- 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史；
+- 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史，并可收藏带中文名称与备注的常用 SQL，稍后再次执行；
 - 从表名与字段生成基础查询，定位 SQL 错误，并将查询结果导出为 CSV 或 JSON；
 - 从当前查询结果选择横轴、纵轴和聚合方式，预览柱状图、折线图或散点图，并下载 PNG 图片；
 - 在“查询笔记”中创建、编辑、复制和删除具名 SQL 查询，保存命名参数的中文说明，再次打开时填写参数即可运行并下载结果；
@@ -352,6 +352,41 @@ sqlite-scout chart examples/shop.sqlite \
 ```
 
 `--category` 和 `--value` 指定查询结果中的列名。`--type` 可设为 `bar`（柱状图）、`line`（折线图）或 `scatter`（散点图）；`--aggregation` 可设为 `count`（计数）、`sum`（求和）或 `average`（平均值），计数时可以省略 `--value`。CLI 默认读取前 1000 行，可通过 `--max-rows` 调整；结果超过上限时会提示截断。CLI 导出 SVG，网页可下载 PNG。
+
+## 收藏并再次运行常用 SQL
+
+在网页顶部导航打开“SQL 查询”，运行只读 SQL 后，在编辑器下方点“新建收藏”，填写中文名称和备注，再点“保存收藏”。已有收藏可从列表选择，随后编辑 SQL、名称或备注并点“保存更新”；点“选择并运行”会在当前数据库重新执行所选 SQL，结果仍显示在 SQL 查询结果表中，可继续分页查看或导出。收藏支持删除。CLI 也能列出和维护收藏，并在指定数据库上运行收藏中的 SQL。
+
+启动示例数据库并打开网页：
+
+```bash
+sqlite-scout demo
+```
+
+在“SQL 查询”中运行下面的查询，将其保存为“客户名单”，备注填写“查看客户名称及编号”。关闭并重新打开 SQLite Scout 后，收藏仍保留；打开同一个或另一个数据库，再从收藏列表重新运行查询。收藏不绑定数据库，执行收藏时会使用当前打开数据库的只读连接。
+
+```sql
+SELECT id, name
+FROM customers
+ORDER BY id
+```
+
+CLI 可在查询成功后同时保存收藏，也可单独列出、编辑、删除和重新运行。重新运行时指定要查询的数据库；收藏不绑定数据库，执行仍通过只读查询入口，结果支持分页和 CSV、JSON 导出。
+
+```bash
+sqlite-scout query examples/shop.sqlite \
+  "SELECT id, name FROM customers ORDER BY id" \
+  --save-as "客户名单" --note "查看客户名称及编号"
+
+sqlite-scout query-bookmark list
+sqlite-scout query examples/shop.sqlite --bookmark "客户名单"
+sqlite-scout query examples/shop.sqlite --bookmark "客户名单" --csv /tmp/customers.csv
+sqlite-scout query examples/shop.sqlite --bookmark "客户名单" --csv /tmp/customers.json --format json
+sqlite-scout query-bookmark edit "客户名单" --name "客户列表" --note "客户编号和名称"
+sqlite-scout query-bookmark delete "客户列表"
+```
+
+收藏保存在 SQLite Scout 的本机应用数据目录，不会写入正在查看的数据库。默认目录为 `$XDG_DATA_HOME/sqlite-scout`，未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/sqlite-scout`；设置 `SQLITE_SCOUT_DATA_DIR` 可指定其他存储目录。
 
 ## 保存常用参数查询
 

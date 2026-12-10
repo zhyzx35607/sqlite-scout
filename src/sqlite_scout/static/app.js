@@ -20,7 +20,9 @@
   const queryResult = $("#query-result");
   const queryError = $("#query-error");
   const queryHistorySelect = $("#query-history-select");
+  const queryBookmarkSelect = $("#query-bookmark-select");
   const queryHistoryById = new Map();
+  const queryBookmarksById = new Map();
   const recordKeysByTable = new WeakMap();
   const foreignKeysByTable = new Map();
   const viewHistory = [];
@@ -1493,6 +1495,98 @@
     }
   };
 
+  const queryBookmarkRequest = async (method = "GET", bookmarkId = "", body) => {
+    const options = { method, headers: {} };
+    if (body !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(body);
+    }
+    const suffix = bookmarkId ? `/${encodeURIComponent(bookmarkId)}` : "";
+    const response = await fetch(`/api/query-bookmarks${suffix}`, options);
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "收藏查询操作失败");
+    return payload;
+  };
+
+  const updateQueryBookmarkControls = () => {
+    const selected = Boolean(queryBookmarkSelect.value);
+    $("#run-query-bookmark").disabled = !selected;
+    $("#delete-query-bookmark").disabled = !selected;
+    $("#save-query-bookmark").textContent = selected ? "保存更新" : "保存收藏";
+  };
+
+  const refreshQueryBookmarks = async (selectedId = queryBookmarkSelect.value, silent = false) => {
+    try {
+      const payload = await queryBookmarkRequest();
+      const queries = Array.isArray(payload.queries) ? payload.queries : [];
+      queryBookmarksById.clear();
+      queryBookmarkSelect.replaceChildren();
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = queries.length ? "选择收藏查询" : "暂无收藏查询";
+      queryBookmarkSelect.append(placeholder);
+      for (const query of queries) {
+        queryBookmarksById.set(String(query.id), query);
+        const option = document.createElement("option");
+        option.value = String(query.id);
+        option.textContent = query.note ? `${query.name} · ${query.note}` : query.name;
+        queryBookmarkSelect.append(option);
+      }
+      if (selectedId && queryBookmarksById.has(String(selectedId))) {
+        queryBookmarkSelect.value = String(selectedId);
+      } else {
+        queryBookmarkSelect.value = "";
+      }
+      updateQueryBookmarkControls();
+    } catch (error) {
+      queryBookmarkSelect.replaceChildren(new Option("读取收藏失败", ""));
+      updateQueryBookmarkControls();
+      if (!silent) showNotice(error.message, "error");
+    }
+  };
+
+  const selectQueryBookmark = () => {
+    const query = queryBookmarksById.get(queryBookmarkSelect.value);
+    $("#query-bookmark-name").value = query?.name || "";
+    $("#query-bookmark-note").value = query?.note || "";
+    if (query) editor.value = query.sql;
+    updateQueryBookmarkControls();
+  };
+
+  const saveQueryBookmark = async () => {
+    const bookmarkId = queryBookmarkSelect.value;
+    const name = $("#query-bookmark-name").value.trim();
+    const sql = editor.value.trim();
+    const note = $("#query-bookmark-note").value.trim();
+    try {
+      const payload = { name, sql, note };
+      const result = await queryBookmarkRequest(bookmarkId ? "PUT" : "POST", bookmarkId, payload);
+      const query = result.query;
+      await refreshQueryBookmarks(query.id, true);
+      selectQueryBookmark();
+      showNotice(`已${bookmarkId ? "更新" : "保存"}查询收藏“${query.name}”。`, "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
+  const deleteQueryBookmark = async () => {
+    const bookmarkId = queryBookmarkSelect.value;
+    const query = queryBookmarksById.get(bookmarkId);
+    if (!bookmarkId || !query) return;
+    try {
+      await queryBookmarkRequest("DELETE", bookmarkId);
+      queryBookmarkSelect.value = "";
+      $("#query-bookmark-name").value = "";
+      $("#query-bookmark-note").value = "";
+      await refreshQueryBookmarks("", true);
+      updateQueryBookmarkControls();
+      showNotice(`已删除查询收藏“${query.name}”。`, "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
   const loadQuerySourceFields = async (table) => {
     const request = ++querySourceFieldsRequest;
     const container = $("#query-source-fields");
@@ -1737,6 +1831,22 @@
   $("#related-prev-page").addEventListener("click", () => currentView.kind === "related" && currentView.page > 1 && loadRelatedPage(currentView.page - 1));
   $("#related-next-page").addEventListener("click", () => currentView.kind === "related" && currentView.page < (currentView.payload.pages || 1) && loadRelatedPage(currentView.page + 1));
   $("#run-query").addEventListener("click", runQuery);
+  queryBookmarkSelect.addEventListener("change", selectQueryBookmark);
+  $("#run-query-bookmark").addEventListener("click", () => {
+    const query = queryBookmarksById.get(queryBookmarkSelect.value);
+    if (!query) return;
+    editor.value = query.sql;
+    runQuery(1, query.sql);
+  });
+  $("#new-query-bookmark").addEventListener("click", () => {
+    queryBookmarkSelect.value = "";
+    $("#query-bookmark-name").value = "";
+    $("#query-bookmark-note").value = "";
+    updateQueryBookmarkControls();
+    $("#query-bookmark-name").focus();
+  });
+  $("#save-query-bookmark").addEventListener("click", saveQueryBookmark);
+  $("#delete-query-bookmark").addEventListener("click", deleteQueryBookmark);
   $("#download-csv").addEventListener("click", () => downloadQuery("csv"));
   $("#download-json").addEventListener("click", () => downloadQuery("json"));
   $("#query-prev-page").addEventListener("click", () => queryPage > 1 && runQuery(queryPage - 1, latestSql));
@@ -1767,6 +1877,7 @@
   const initialTable = document.querySelector(".table-item.active") || document.querySelector(".table-item");
   if (initialTable) loadTable(initialTable.dataset.table);
   void refreshSavedViews(true);
+  void refreshQueryBookmarks("", true);
   const querySourceTable = $("#query-source-table");
   if (querySourceTable?.value) loadQuerySourceFields(querySourceTable.value);
   void loadQueryHistory();

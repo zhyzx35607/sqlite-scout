@@ -19,6 +19,7 @@ from .examples import create_demo_database
 from .row_filter import build_select_query, export_csv, query_rows
 from .group_summary import run_group_summary
 from .query_notebook import QueryNotebookStore
+from .query_bookmarks import QueryBookmarkStore
 from .data_profile import profile_table
 
 DEFAULT_PORT = 8765
@@ -76,9 +77,23 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--format", choices=("csv", "json"), default="csv", metavar="格式", help="导出格式：csv 或 json（默认：csv）")
     query.add_argument("--history", action="store_true", help="列出此数据库的历史查询")
     query.add_argument("--open", metavar="编号", type=int, help="重新执行一条历史查询")
+    query.add_argument("--bookmark", metavar="名称或编号", help="在此数据库重新执行一条收藏查询")
+    query.add_argument("--save-as", metavar="名称", help="执行成功后将 SQL 保存为收藏查询")
+    query.add_argument("--note", metavar="备注", help="收藏查询备注，只能与 --save-as 一起使用")
     query.add_argument("--table", metavar="表名", help="从表名生成基础 SELECT 查询")
     query.add_argument("--columns", metavar="字段,字段", help="指定基础查询字段，默认选择全部字段")
     query.add_argument("--explain", action="store_true", help="执行查询前显示 SQLite 查询计划、全表扫描和索引使用情况")
+
+    bookmarks = subparsers.add_parser("query-bookmark", help="列出、编辑或删除收藏查询")
+    bookmark_commands = bookmarks.add_subparsers(dest="bookmark_command", required=True)
+    bookmark_commands.add_parser("list", help="列出收藏查询")
+    bookmark_edit = bookmark_commands.add_parser("edit", help="编辑收藏查询")
+    bookmark_edit.add_argument("query", metavar="名称或编号", help="要编辑的收藏查询")
+    bookmark_edit.add_argument("--name", metavar="名称", help="新的中文名称")
+    bookmark_edit.add_argument("--sql", metavar="SQL", help="新的只读 SQL")
+    bookmark_edit.add_argument("--note", metavar="备注", help="新的备注")
+    bookmark_delete = bookmark_commands.add_parser("delete", help="删除收藏查询")
+    bookmark_delete.add_argument("query", metavar="名称或编号", help="要删除的收藏查询")
 
     chart = subparsers.add_parser("chart", help="执行只读 SQL 并导出结果图表为 SVG")
     chart.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
@@ -269,6 +284,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _schema_catalog(args)
         if args.command == "query-notebook":
             return _query_notebook(args)
+        if args.command == "query-bookmark":
+            return _query_bookmark(args)
         if args.command == "filter":
             return _filter(args)
         if args.command == "summarize":
@@ -477,6 +494,9 @@ def _query(args: argparse.Namespace) -> int:
         if (
             args.sql
             or args.open is not None
+            or args.bookmark is not None
+            or args.save_as is not None
+            or args.note is not None
             or args.table is not None
             or args.columns is not None
             or args.output is not None
@@ -497,6 +517,18 @@ def _query(args: argparse.Namespace) -> int:
 
     if args.open is not None and (args.sql or args.table is not None or args.columns is not None):
         raise ValueError("--open 不能与 SQL、--table 或 --columns 同时使用")
+    if args.bookmark is not None and (
+        args.sql or args.open is not None or args.table is not None or args.columns is not None
+    ):
+        raise ValueError("--bookmark 不能与 SQL、--open、--table 或 --columns 同时使用")
+    if args.bookmark is not None and args.save_as is not None:
+        raise ValueError("--bookmark 不能与 --save-as 同时使用")
+    if args.save_as is not None and not args.save_as.strip():
+        raise ValueError("收藏名称不能为空")
+    if args.note is not None and args.save_as is None:
+        raise ValueError("--note 只能与 --save-as 一起使用")
+    if args.bookmark is not None and not args.bookmark.strip():
+        raise ValueError("收藏查询名称或编号不能为空")
     if args.table is not None and args.sql:
         raise ValueError("--table 不能与 SQL 同时使用")
     if args.columns is not None and args.table is None:
@@ -510,7 +542,12 @@ def _query(args: argparse.Namespace) -> int:
     if args.page_size is not None and args.max_rows is not None:
         raise ValueError("--page-size 不能与兼容选项 --max-rows 同时使用")
 
-    if args.open is not None:
+    if args.bookmark is not None:
+        bookmark = QueryBookmarkStore().find(args.bookmark)
+        if bookmark is None:
+            raise ValueError(f"找不到收藏查询：{args.bookmark}")
+        statement = bookmark["sql"]
+    elif args.open is not None:
         record = next(
             (item for item in history.list(args.database, limit=500) if item["id"] == args.open),
             None,
@@ -572,6 +609,9 @@ def _query(args: argparse.Namespace) -> int:
         return 2
 
     history.record(statement, args.database)
+    if args.save_as is not None:
+        bookmark = QueryBookmarkStore().create(args.save_as, statement, args.note or "")
+        print(f"已收藏查询：{bookmark['name']}\t{bookmark['id']}")
     if args.output is not None:
         print(f"已导出完整结果 {row_count} 行到：{Path(args.output).expanduser()}")
         print(f"格式：{args.format.upper()}，耗时：{elapsed_ms:.3f} 毫秒")
@@ -774,6 +814,41 @@ def _query_notebook(args: argparse.Namespace) -> int:
         with SQLiteReader(args.database) as reader:
             result = reader.run_query(query["sql"], max_rows=args.max_rows, parameters=parameters)
         print(format_table(result))
+    return 0
+
+
+def _query_bookmark(args: argparse.Namespace) -> int:
+    store = QueryBookmarkStore()
+    if args.bookmark_command == "list":
+        bookmarks = store.list()
+        if not bookmarks:
+            print("还没有收藏查询。")
+            return 0
+        for bookmark in bookmarks:
+            note = f"\t备注：{bookmark['note']}" if bookmark["note"] else ""
+            print(f"{bookmark['name']}\t{bookmark['id']}{note}\t{bookmark['sql']}")
+        return 0
+
+    bookmark = store.find(args.query)
+    if bookmark is None:
+        raise ValueError(f"找不到收藏查询：{args.query}")
+
+    if args.bookmark_command == "delete":
+        store.delete(bookmark["id"])
+        print(f"已删除收藏查询：{bookmark['name']}")
+        return 0
+
+    if args.name is None and args.sql is None and args.note is None:
+        raise ValueError("编辑收藏查询时至少需要指定 --name、--sql 或 --note")
+    updated = store.update(
+        bookmark["id"],
+        args.name if args.name is not None else bookmark["name"],
+        args.sql if args.sql is not None else bookmark["sql"],
+        args.note if args.note is not None else bookmark["note"],
+    )
+    if updated is None:
+        raise ValueError(f"找不到收藏查询：{args.query}")
+    print(f"已更新收藏查询：{updated['name']}\t{updated['id']}")
     return 0
 
 
