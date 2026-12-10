@@ -69,9 +69,17 @@
 
   const cellValue = (row, column, index) => Array.isArray(row) ? row[index] : row[column];
 
-  const renderDataTable = (table, columns, rows, recordKeys, emptyMessage, showRecordActions = true) => {
+  const renderDataTable = (table, columns, rows, recordKeys, emptyMessage, showRecordActions = true, sortable = false) => {
     const actionHeading = showRecordActions ? '<th class="record-action-heading">记录</th>' : "";
-    table.querySelector("thead").innerHTML = `<tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}${actionHeading}</tr>`;
+    const sortedColumn = sortable ? $("#filter-sort-column").value : "";
+    const sortDirection = $("#filter-sort-direction").value;
+    table.querySelector("thead").innerHTML = `<tr>${columns.map((column) => {
+      if (!sortable) return `<th>${escapeHtml(column)}</th>`;
+      const isSorted = column === sortedColumn;
+      const directionLabel = sortDirection === "desc" ? "降序" : "升序";
+      const indicator = isSorted ? (sortDirection === "desc" ? " ↓" : " ↑") : "";
+      return `<th aria-sort="${isSorted ? (sortDirection === "desc" ? "descending" : "ascending") : "none"}"><button class="table-sort" type="button" data-sort-field="${escapeAttribute(column)}"${isSorted ? ` aria-label="${escapeAttribute(column)}，${directionLabel}"` : ""}>${escapeHtml(column)}${indicator}</button></th>`;
+    }).join("")}${actionHeading}</tr>`;
     const keys = Array.isArray(recordKeys) ? recordKeys : [];
     recordKeysByTable.set(table, keys);
     table.querySelector("tbody").innerHTML = rows.length
@@ -314,6 +322,7 @@
       $("#profile-table tbody").innerHTML = '<tr><td class="empty" colspan="9">选择字段分析以生成概览。</td></tr>';
       $("#profile-row-count").textContent = "";
       $("#profile-search").value = "";
+      $("#table-search-keyword").value = "";
     }
     activeTable = table;
     activePage = page;
@@ -330,7 +339,7 @@
       configureRowFilter(payload.columns || (payload.fields || []).map((field) => field.name));
       $("#filter-sql").classList.add("hidden");
       if (tableChanged) fillGroupFields(payload.fields || []);
-      renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys, "这一页没有数据。");
+      renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys, "这一页没有数据。", true, true);
       activePages = payload.pages || 1;
       $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
       $("#pager").classList.toggle("hidden", activePages <= 1);
@@ -359,7 +368,6 @@
     $("#filter-conditions").innerHTML = "";
     $("#filter-columns").innerHTML = columns.map((column) => `<label><input type="checkbox" value="${escapeAttribute(column)}" checked><span>${escapeHtml(column)}</span></label>`).join("");
     $("#filter-sort-column").innerHTML = `<option value="">保持原顺序</option>${options}`;
-    addFilterCondition();
   };
 
   const renderConditionValues = (row) => {
@@ -404,7 +412,7 @@
         filter.max = max;
       } else if (op !== "is_null" && op !== "not_null") {
         const value = row.querySelector(".condition-value").value;
-        if (!value.trim()) throw new Error("请填写筛选条件的匹配值。");
+        if (op === "contains" && !value.trim()) throw new Error("请填写筛选条件的匹配值。");
         filter.value = value;
       }
       filters.push(filter);
@@ -415,6 +423,7 @@
       table: activeTable,
       filters,
       columns,
+      search: $("#table-search-keyword").value.trim(),
       sort_by: $("#filter-sort-column").value || null,
       descending: $("#filter-sort-direction").value === "desc",
       page,
@@ -428,10 +437,34 @@
     $("#filter-sql").classList.remove("hidden");
   };
 
+  const restoreRowFilter = (state) => {
+    $("#table-search-keyword").value = state.search || "";
+    $("#filter-sort-column").value = state.sort_by || "";
+    $("#filter-sort-direction").value = state.descending ? "desc" : "asc";
+    const selectedColumns = new Set(state.columns || []);
+    $("#filter-columns").querySelectorAll("input").forEach((input) => {
+      input.checked = selectedColumns.has(input.value);
+    });
+    $("#filter-conditions").innerHTML = "";
+    for (const filter of state.filters || []) {
+      addFilterCondition();
+      const row = $("#filter-conditions").lastElementChild;
+      row.querySelector(".filter-field").value = filter.field;
+      row.querySelector(".filter-operation").value = filter.op;
+      renderConditionValues(row);
+      if (filter.op === "range" || filter.op === "date_range") {
+        row.querySelector(".condition-min").value = filter.min;
+        row.querySelector(".condition-max").value = filter.max;
+      } else if (filter.op !== "is_null" && filter.op !== "not_null") {
+        row.querySelector(".condition-value").value = filter.value;
+      }
+    }
+  };
+
   const fetchFilteredRows = async (page = 1) => {
     const body = readRowFilter(page);
     showNotice("正在按条件筛选…");
-    const response = await fetch("/api/filter", {
+    const response = await fetch("/api/table-browser", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -441,13 +474,19 @@
     filterMode = true;
     activePage = payload.page;
     activePages = payload.pages;
-    renderDataTable(dataTable, payload.columns || [], payload.rows || [], [], "没有符合条件的记录。", false);
+    renderDataTable(dataTable, payload.columns || [], payload.rows || [], payload.record_keys || [], "没有符合条件的记录。", true, true);
     $("#page-label").textContent = `第 ${payload.page} / ${activePages} 页`;
     $("#pager").classList.toggle("hidden", activePages <= 1);
     $("#prev-page").disabled = payload.page <= 1;
     $("#next-page").disabled = payload.page >= activePages;
     $("#table-meta").textContent = `符合条件 ${payload.total} 行 · 每页 ${payload.page_size} 行`;
-    showFilterSql(payload);
+    $("#filter-sql").classList.add("hidden");
+    currentView = {
+      kind: "table",
+      table: activeTable,
+      page: payload.page,
+      filterState: { ...body, page: payload.page },
+    };
     showNotice(`筛选完成，共 ${payload.total} 行。`, "success");
   };
 
@@ -461,7 +500,7 @@
     }
     showNotice("正在导出全部筛选结果…");
     try {
-      const response = await fetch("/filter.csv", {
+      const response = await fetch("/api/table-browser.csv", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -476,7 +515,7 @@
       link.download = "sqlite-scout-filter.csv";
       link.click();
       URL.revokeObjectURL(link.href);
-      showNotice("全部筛选结果已导出为 CSV。", "success");
+      showNotice("当前筛选结果已导出为 CSV。", "success");
     } catch (error) {
       showNotice(error.message, "error");
     }
@@ -683,7 +722,12 @@
     if (!previous) return;
     currentView = previous.view;
     if (currentView.kind === "table") {
-      await loadTable(currentView.table, currentView.page);
+      const tableView = currentView;
+      await loadTable(tableView.table, tableView.page);
+      if (tableView.filterState) {
+        restoreRowFilter(tableView.filterState);
+        await fetchFilteredRows(tableView.filterState.page);
+      }
     } else if (currentView.kind === "record") {
       renderRecord(currentView);
       showPanel("record");
@@ -1250,8 +1294,22 @@
     if (event.target.matches(".remove-condition")) event.target.closest(".filter-condition").remove();
   });
   $("#apply-row-filter").addEventListener("click", () => fetchFilteredRows(1).catch((error) => showNotice(error.message, "error")));
+  $("#table-search-keyword").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") fetchFilteredRows(1).catch((error) => showNotice(error.message, "error"));
+  });
+  dataTable.querySelector("thead").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-sort-field]");
+    if (!button) return;
+    const sortColumn = $("#filter-sort-column");
+    const sortDirection = $("#filter-sort-direction");
+    const sameColumn = sortColumn.value === button.dataset.sortField;
+    sortColumn.value = button.dataset.sortField;
+    sortDirection.value = sameColumn && sortDirection.value === "asc" ? "desc" : "asc";
+    fetchFilteredRows(1).catch((error) => showNotice(error.message, "error"));
+  });
   $("#reset-row-filter").addEventListener("click", () => {
     $("#filter-conditions").innerHTML = "";
+    $("#table-search-keyword").value = "";
     $("#filter-sort-column").value = "";
     $("#filter-sort-direction").value = "asc";
     $("#filter-columns").querySelectorAll("input").forEach((input) => { input.checked = true; });

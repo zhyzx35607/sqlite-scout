@@ -32,3 +32,5 @@ jobs:
         run: python scripts/smoke_schema_compare.py
       - name: 验证表数据快照比较
         run: python scripts/smoke_table_compare.py
+      - name: 验证网页表浏览器
+        run: python scripts/smoke_table_browser.py

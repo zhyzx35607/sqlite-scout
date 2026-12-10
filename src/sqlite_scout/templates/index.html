@@ -68,9 +68,13 @@
           <div class="filter-heading">
             <div>
               <h2 id="row-filter-title">按条件筛选</h2>
-              <p>多个条件取交集。日期范围按文本字典顺序比较，建议使用 YYYY-MM-DD 格式。</p>
+              <p>可搜索所有字段，多个筛选条件取交集。日期范围建议使用 YYYY-MM-DD 格式。</p>
             </div>
             <button id="add-filter-condition" type="button">添加条件</button>
+          </div>
+          <div class="table-browser-search">
+            <label for="table-search-keyword">关键词搜索</label>
+            <input id="table-search-keyword" type="search" placeholder="搜索当前表的所有字段…" autocomplete="off">
           </div>
           <div id="filter-conditions" class="filter-conditions"></div>
           <div class="filter-options">
@@ -89,7 +93,7 @@
             </div>
           </div>
           <div class="filter-actions">
-            <button id="apply-row-filter" class="primary" type="button">应用筛选</button>
+            <button id="apply-row-filter" class="primary" type="button">搜索 / 应用筛选</button>
             <button id="reset-row-filter" type="button">清除条件</button>
             <button id="download-filter-csv" type="button">导出全部结果 CSV</button>
           </div>

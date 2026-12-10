@@ -32,6 +32,10 @@ from .data_profile import profile_table
 from .relationship_diagram import build_diagram, render_svg
 from .query_plan_viewer import explain_query_plan, summarize_query_plan
 from .query_runner import QueryError, QueryHistoryStore, QueryRunner, build_select
+from .table_browser import browse_table as _browse_table
+from .table_browser import build_browse_query as _build_browse_query
+from .table_browser import csv_value as _csv_browser_value
+from .table_browser import list_tables as _list_browser_tables
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -144,15 +148,7 @@ def _validate_read_only(sql: str) -> str:
 
 
 def _table_names(connection: sqlite3.Connection) -> list[dict[str, str]]:
-    rows = connection.execute(
-        """
-        SELECT name, type
-        FROM sqlite_master
-        WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*'
-        ORDER BY name COLLATE NOCASE
-        """
-    ).fetchall()
-    return [{"name": str(row[0]), "type": str(row[1])} for row in rows]
+    return _list_browser_tables(connection)
 
 
 def _ensure_table(connection: sqlite3.Connection, table: str) -> None:
@@ -167,60 +163,30 @@ def _ensure_table(connection: sqlite3.Connection, table: str) -> None:
         raise KeyError(f"找不到表：{table}")
 
 
-def _table_payload(path: str | Path, table: str, page: int, page_size: int) -> dict[str, Any]:
-    page = max(1, int(page))
-    page_size = min(100, max(1, int(page_size)))
+def _table_payload(
+    path: str | Path,
+    table: str,
+    page: int,
+    page_size: int,
+    *,
+    sort_by: str | None = None,
+    descending: bool = False,
+    search: str = "",
+    filters: list[dict[str, Any]] | None = None,
+    columns: list[str] | None = None,
+) -> dict[str, Any]:
     with _connect(path) as connection:
-        _ensure_table(connection, table)
-        quoted = _identifier(table)
-        schema = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
-        total = int(connection.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
-        object_type = connection.execute(
-            "SELECT type FROM sqlite_master WHERE name = ? AND name NOT GLOB 'sqlite_*'", (table,)
-        ).fetchone()[0]
-        if object_type == "table":
-            primary_key, rowid = _record_key_fields(connection, table)
-        else:
-            primary_key, rowid = [], None
-        rowid_prefix = f"{_identifier(rowid)}, " if rowid else ""
-        raw_rows = connection.execute(
-            f"SELECT {rowid_prefix}* FROM {quoted} LIMIT ? OFFSET ?",
-            (page_size, (page - 1) * page_size),
-        ).fetchall()
-        columns = [column[1] for column in schema]
-        # 视图的 PRAGMA table_info 在少数 SQLite 版本可能为空，使用结果列兜底。
-        if not columns and raw_rows:
-            columns = list(raw_rows[0].keys())
-        if rowid:
-            rows = [row[1:] for row in raw_rows]
-            record_keys = [{"__rowid__": row[0]} for row in raw_rows]
-        else:
-            rows = raw_rows
-            record_keys = [
-                {column: row[column] for column in primary_key} if primary_key else None
-                for row in rows
-            ]
-        fields = [
-            {
-                "name": str(column[1]),
-                "type": str(column[2] or "（未声明）"),
-                "notnull": bool(column[3]),
-                "pk": bool(column[5]),
-            }
-            for column in schema
-        ]
-        return {
-            "table": table,
-            "fields": fields,
-            "primary_key": primary_key,
-            "record_keys": record_keys,
-            "columns": columns,
-            "rows": [[_json_value(value) for value in row] for row in rows],
-            "page": page,
-            "page_size": page_size,
-            "total": total,
-            "pages": max(1, (total + page_size - 1) // page_size),
-        }
+        return _browse_table(
+            connection,
+            table,
+            page=page,
+            page_size=page_size,
+            sort_by=sort_by,
+            descending=descending,
+            search=search,
+            filters=filters,
+            columns=columns,
+        )
 
 
 def _profile_csv_response(payload: dict[str, Any]) -> Response:
@@ -288,6 +254,89 @@ def _filter_options(body: Any) -> dict[str, Any]:
         "page": page,
         "page_size": page_size,
     }
+
+
+def _browser_options(body: Any) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise ValueError("浏览请求格式错误")
+    table = body.get("table")
+    page = body.get("page", 1)
+    page_size = body.get("page_size", 25)
+    search = body.get("search", "")
+    filters = body.get("filters", [])
+    columns = body.get("columns")
+    sort_by = body.get("sort_by")
+    descending = body.get("descending", False)
+    if not isinstance(table, str) or not table:
+        raise ValueError("请选择要浏览的数据表")
+    if not isinstance(page, int) or isinstance(page, bool):
+        raise ValueError("页码格式错误")
+    if not isinstance(page_size, int) or isinstance(page_size, bool):
+        raise ValueError("每页数量格式错误")
+    if not isinstance(search, str):
+        raise ValueError("关键词格式错误")
+    if not isinstance(filters, list):
+        raise ValueError("筛选条件格式错误")
+    if columns is not None and (
+        not isinstance(columns, list) or any(not isinstance(column, str) for column in columns)
+    ):
+        raise ValueError("展示字段格式错误")
+    if sort_by is not None and not isinstance(sort_by, str):
+        raise ValueError("排序字段格式错误")
+    if not isinstance(descending, bool):
+        raise ValueError("排序方向格式错误")
+    return {
+        "table": table,
+        "page": page,
+        "page_size": page_size,
+        "search": search,
+        "filters": filters,
+        "columns": columns,
+        "sort_by": sort_by,
+        "descending": descending,
+    }
+
+
+def _browse_csv_response(path: str | Path, options: dict[str, Any]) -> Response:
+    connection = _connect(path)
+    try:
+        sql, parameters, columns = _build_browse_query(
+            connection,
+            options["table"],
+            sort_by=options["sort_by"],
+            descending=options["descending"],
+            search=options["search"],
+            filters=options["filters"],
+            columns=options["columns"],
+        )
+        cursor = connection.execute(sql, parameters)
+    except Exception:
+        connection.close()
+        raise
+
+    def chunks():
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        try:
+            writer.writerow(columns)
+            yield "\ufeff" + output.getvalue()
+            while rows := cursor.fetchmany(_CSV_CHUNK_SIZE):
+                output.seek(0)
+                output.truncate(0)
+                writer.writerows(
+                    [
+                        [value.hex() if isinstance(value, bytes) else _csv_browser_value(value) for value in row]
+                        for row in rows
+                    ]
+                )
+                yield output.getvalue()
+        finally:
+            cursor.close()
+            connection.close()
+
+    response = Response(chunks(), mimetype="text/csv; charset=utf-8")
+    response.headers["Content-Disposition"] = "attachment; filename=sqlite-scout-table.csv"
+    return response
 
 
 def _query_payload(
@@ -542,10 +591,30 @@ def create_app(db_path: str | Path) -> Flask:
                 table,
                 request.args.get("page", 1, type=int),
                 request.args.get("page_size", 25, type=int),
+                sort_by=request.args.get("sort_by") or None,
+                descending=request.args.get("descending", "false").lower() in {"1", "true", "yes"},
+                search=request.args.get("search", ""),
             )
         except (KeyError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
+
+    @app.post("/api/table-browser")
+    def browse_table_api() -> Response:
+        try:
+            options = _browser_options(request.get_json(silent=True))
+            payload = _table_payload(database, **options)
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(payload)
+
+    @app.post("/api/table-browser.csv")
+    def browse_table_csv_api() -> Response:
+        try:
+            options = _browser_options(request.get_json(silent=True))
+            return _browse_csv_response(database, options)
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.get("/api/profile")
     @app.get("/api/profile/<path:table>")
