@@ -17,6 +17,9 @@
   const notice = $("#notice");
   const editor = $("#sql-editor");
   const queryResult = $("#query-result");
+  const queryError = $("#query-error");
+  const queryHistorySelect = $("#query-history-select");
+  const queryHistoryById = new Map();
   const recordKeysByTable = new WeakMap();
   const viewHistory = [];
   let manualFieldNames = [];
@@ -29,6 +32,10 @@
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
   let latestQueryRequest = 0;
+  let queryPage = 1;
+  let queryPageSize = 50;
+  let queryHasMore = false;
+  let querySourceFieldsRequest = 0;
   let latestGroupSummaryRequest = null;
   let latestGroupSummarySql = "";
   let latestGroupSummaryPayload = null;
@@ -919,16 +926,13 @@
   };
 
   const renderQuery = (payload) => {
-    latestSql = payload.sql || editor.value;
     const columns = payload.columns || [];
     const rows = (payload.rows || []).map((row) => [...row]);
     for (const [rowIndex, columnIndex, value] of payload.integer_cells || []) {
       rows[rowIndex][columnIndex] = BigInt(value);
     }
-    const limitNote = payload.truncated ? "（网页预览最多显示 2000 行；CSV 会导出完整结果）" : "";
     const plan = renderQueryPlan(payload.query_plan);
     queryResult.innerHTML = `${plan}
-      <div class="result-title">返回 ${payload.count || 0} 行${limitNote}</div>
       <div class="data-wrap"><table class="data-table query-table">
         <thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr></thead>
         <tbody>${rows.length
@@ -937,6 +941,19 @@
       </table></div>`;
     const tableWrap = queryResult.querySelector(".data-wrap");
     queryResult.insertBefore(renderQueryChart(payload, rows), tableWrap);
+    const page = Number(payload.page || 1);
+    const pageSize = Number(payload.page_size || queryPageSize);
+    const elapsed = Number(payload.elapsed_ms || 0).toFixed(3);
+    const meta = $("#query-result-meta");
+    meta.textContent = `第 ${page} 页 · 本页 ${rows.length} 行 · 每页 ${pageSize} 行 · 执行 ${elapsed} 毫秒`;
+    meta.classList.remove("hidden");
+    queryPage = page;
+    queryPageSize = pageSize;
+    queryHasMore = Boolean(payload.has_more);
+    $("#query-pager").classList.toggle("hidden", page === 1 && !queryHasMore);
+    $("#query-page-label").textContent = `第 ${page} 页${queryHasMore ? "，还有更多结果" : "，已到末页"}`;
+    $("#query-prev-page").disabled = page <= 1;
+    $("#query-next-page").disabled = !queryHasMore;
   };
 
   const renderQueryPlan = (queryPlan) => {
@@ -960,53 +977,170 @@
     </section>`;
   };
 
-  const runQuery = async () => {
+  const clearQueryError = () => {
+    queryError.classList.add("hidden");
+    queryError.replaceChildren();
+  };
+
+  const showQueryError = (payload) => {
+    const message = typeof payload === "string" ? payload : payload.error || "查询失败";
+    const location = typeof payload === "object" && payload ? payload.location : null;
+    const line = Number(location?.line || payload.line || 0);
+    const column = Number(location?.column || payload.column || 0);
+    queryError.replaceChildren();
+    const detail = document.createElement("span");
+    detail.textContent = line > 0 && column > 0
+      ? `${message}（第 ${line} 行，第 ${column} 列）`
+      : message;
+    queryError.append(detail);
+    if (line > 0 && column > 0) {
+      const jump = document.createElement("button");
+      jump.type = "button";
+      jump.textContent = "定位到错误";
+      jump.addEventListener("click", () => {
+        const lines = editor.value.split("\n");
+        const offset = lines.slice(0, line - 1).reduce((total, value) => total + value.length + 1, 0)
+          + Math.max(0, Math.min(column - 1, (lines[line - 1] || "").length));
+        editor.focus();
+        editor.setSelectionRange(offset, offset);
+      });
+      queryError.append(jump);
+    }
+    queryError.classList.remove("hidden");
+  };
+
+  const runQuery = async (requestedPage = 1, requestedSql = null) => {
     const request = ++latestQueryRequest;
-    const sql = editor.value.trim();
+    const sql = (requestedSql == null ? editor.value : requestedSql).trim();
     if (!sql) {
       showNotice("请输入 SQL 查询。", "error");
       return;
     }
+    clearQueryError();
     showNotice("正在执行只读查询…");
     try {
       const response = await fetch("/api/query", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sql }),
+        body: JSON.stringify({ sql, page: requestedPage, page_size: queryPageSize }),
       });
       const payload = await response.json();
       if (request !== latestQueryRequest) return;
-      if (!response.ok) throw new Error(payload.error || "查询失败");
+      if (!response.ok) {
+        showQueryError(payload);
+        throw new Error(payload.error || "查询失败");
+      }
+      latestSql = payload.sql || sql;
       renderQuery(payload);
-      showNotice(`查询完成，返回 ${payload.count} 行。`, "success");
+      showNotice("查询完成。", "success");
+      void loadQueryHistory();
     } catch (error) {
       if (request === latestQueryRequest) showNotice(error.message, "error");
     }
   };
 
-  const downloadCsv = async () => {
-    const sql = editor.value.trim() || latestSql;
+  const downloadQuery = async (format) => {
+    const sql = latestSql || editor.value.trim();
     if (!sql) {
       showNotice("请输入要导出的 SQL 查询。", "error");
       return;
     }
     try {
-      const response = await fetch("/query.csv", {
+      const response = await fetch(`/query.${format}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sql }),
       });
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.error || "CSV 导出失败");
+        showQueryError(error);
+        throw new Error(error.error || `${format.toUpperCase()} 导出失败`);
       }
       const blob = await response.blob();
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = "sqlite-scout-query.csv";
+      link.download = `sqlite-scout-query.${format}`;
+      document.body.append(link);
       link.click();
-      URL.revokeObjectURL(link.href);
-      showNotice("CSV 已下载。", "success");
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      clearQueryError();
+      showNotice(`${format.toUpperCase()} 已下载。`, "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
+  const loadQueryHistory = async () => {
+    try {
+      const response = await fetch("/api/query/history");
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "读取查询历史失败");
+      queryHistoryById.clear();
+      const queries = payload.queries || [];
+      queryHistorySelect.replaceChildren();
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = queries.length ? "选择历史查询" : "暂无历史查询";
+      queryHistorySelect.append(placeholder);
+      for (const query of queries) {
+        queryHistoryById.set(String(query.id), query);
+        const option = document.createElement("option");
+        option.value = String(query.id);
+        const created = query.created_at ? new Date(query.created_at).toLocaleString() : "";
+        option.textContent = `${created} · ${query.sql.replace(/\s+/g, " ").slice(0, 100)}`;
+        queryHistorySelect.append(option);
+      }
+      $("#reopen-query").disabled = !queries.length || !queryHistorySelect.value;
+    } catch (error) {
+      queryHistorySelect.replaceChildren(new Option("读取查询历史失败", ""));
+      $("#reopen-query").disabled = true;
+    }
+  };
+
+  const loadQuerySourceFields = async (table) => {
+    const request = ++querySourceFieldsRequest;
+    const container = $("#query-source-fields");
+    container.textContent = "正在读取字段…";
+    try {
+      const response = await fetch(`/api/table/${encodeURIComponent(table)}?page=1&page_size=1`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "读取字段失败");
+      if (request !== querySourceFieldsRequest) return;
+      const fields = payload.fields || [];
+      container.replaceChildren();
+      for (const field of fields) {
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.value = field.name;
+        const name = document.createElement("span");
+        name.textContent = field.name;
+        label.append(input, name);
+        container.append(label);
+      }
+      if (!fields.length) container.textContent = "该表没有字段。";
+    } catch (error) {
+      if (request === querySourceFieldsRequest) container.textContent = error.message;
+    }
+  };
+
+  const generateQueryFromTable = async () => {
+    const table = $("#query-source-table").value;
+    const columns = [...$("#query-source-fields").querySelectorAll("input:checked")].map((input) => input.value);
+    if (!table) return;
+    try {
+      const response = await fetch("/api/query-from-table", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ table, columns }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "生成查询失败");
+      editor.value = payload.sql;
+      clearQueryError();
+      editor.focus();
+      showNotice("SQL 已生成，可以编辑后运行。", "success");
     } catch (error) {
       showNotice(error.message, "error");
     }
@@ -1150,7 +1284,22 @@
   $("#related-prev-page").addEventListener("click", () => currentView.kind === "related" && currentView.page > 1 && loadRelatedPage(currentView.page - 1));
   $("#related-next-page").addEventListener("click", () => currentView.kind === "related" && currentView.page < (currentView.payload.pages || 1) && loadRelatedPage(currentView.page + 1));
   $("#run-query").addEventListener("click", runQuery);
-  $("#download-csv").addEventListener("click", downloadCsv);
+  $("#download-csv").addEventListener("click", () => downloadQuery("csv"));
+  $("#download-json").addEventListener("click", () => downloadQuery("json"));
+  $("#query-prev-page").addEventListener("click", () => queryPage > 1 && runQuery(queryPage - 1, latestSql));
+  $("#query-next-page").addEventListener("click", () => queryHasMore && runQuery(queryPage + 1, latestSql));
+  $("#query-source-table").addEventListener("change", (event) => loadQuerySourceFields(event.target.value));
+  $("#generate-query").addEventListener("click", generateQueryFromTable);
+  queryHistorySelect.addEventListener("change", () => {
+    $("#reopen-query").disabled = !queryHistorySelect.value;
+  });
+  $("#reopen-query").addEventListener("click", () => {
+    const query = queryHistoryById.get(queryHistorySelect.value);
+    if (!query) return;
+    editor.value = query.sql;
+    editor.focus();
+    runQuery();
+  });
   document.querySelectorAll("[data-sql]").forEach((button) => button.addEventListener("click", () => {
     editor.value = button.dataset.sql;
     runQuery();
@@ -1164,4 +1313,7 @@
 
   const firstTable = document.querySelector(".table-item");
   if (firstTable) loadTable(firstTable.dataset.table);
+  const querySourceTable = $("#query-source-table");
+  if (querySourceTable?.value) loadQuerySourceFields(querySourceTable.value);
+  void loadQueryHistory();
 })();

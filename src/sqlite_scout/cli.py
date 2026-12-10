@@ -66,11 +66,18 @@ def build_parser() -> argparse.ArgumentParser:
     open_cmd.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
     open_cmd.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
 
-    query = subparsers.add_parser("query", help="在终端执行只读 SQL，或导出为 CSV")
+    query = subparsers.add_parser("query", help="在终端执行只读 SQL、查看历史或导出结果")
     query.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
-    query.add_argument("sql", metavar="只读SQL", nargs="+", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）")
-    query.add_argument("--csv", metavar="文件", help="将结果写入 CSV 文件（UTF-8）")
-    query.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="最多读取的结果行数（默认：1000）")
+    query.add_argument("sql", metavar="只读SQL", nargs="*", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）；省略时进入 SQL 输入提示")
+    query.add_argument("--page", metavar="页码", type=int, default=1, help="查看结果页码（默认：1）")
+    query.add_argument("--page-size", metavar="每页行数", type=int, help="每页读取行数（默认：50）")
+    query.add_argument("--max-rows", metavar="最大行数", type=int, help="兼容旧用法，设置每页行数")
+    query.add_argument("--csv", "--output", dest="output", metavar="文件", help="将完整查询结果导出到文件")
+    query.add_argument("--format", choices=("csv", "json"), default="csv", metavar="格式", help="导出格式：csv 或 json（默认：csv）")
+    query.add_argument("--history", action="store_true", help="列出此数据库的历史查询")
+    query.add_argument("--open", metavar="编号", type=int, help="重新执行一条历史查询")
+    query.add_argument("--table", metavar="表名", help="从表名生成基础 SELECT 查询")
+    query.add_argument("--columns", metavar="字段,字段", help="指定基础查询字段，默认选择全部字段")
     query.add_argument("--explain", action="store_true", help="执行查询前显示 SQLite 查询计划、全表扫描和索引使用情况")
 
     chart = subparsers.add_parser("chart", help="执行只读 SQL 并导出结果图表为 SVG")
@@ -441,28 +448,131 @@ def _schema_catalog(args: argparse.Namespace) -> int:
 
 
 def _query(args: argparse.Namespace) -> int:
-    if args.csv:
-        _ensure_export_does_not_overwrite_database(args.database, args.csv)
-    statement = " ".join(args.sql)
-    with SQLiteReader(args.database) as reader:
-        if args.explain:
-            from .query_plan_viewer import explain_query_plan, format_query_plan
+    from .query_runner import QueryError, QueryHistoryStore, QueryRunner, build_select
 
-            explain_prefix = re.match(
-                r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", statement, flags=re.IGNORECASE
-            )
-            plan_statement = statement[explain_prefix.end():] if explain_prefix else statement
-            plan = explain_query_plan(reader.connection, plan_statement)
-            print("查询计划：")
-            print(format_query_plan(plan))
-            print()
-        result = reader.run_query(statement, max_rows=args.max_rows)
-    if args.csv:
-        result_to_csv(result, args.csv)
-        print(f"已导出 {len(result.rows)} 行到：{Path(args.csv).expanduser()}")
+    history = QueryHistoryStore()
+    if args.history:
+        if (
+            args.sql
+            or args.open is not None
+            or args.table is not None
+            or args.columns is not None
+            or args.output is not None
+            or args.page != 1
+            or args.page_size is not None
+            or args.max_rows is not None
+            or args.format != "csv"
+            or args.explain
+        ):
+            raise ValueError("--history 不能与 SQL、查询来源或导出选项同时使用")
+        records = history.list(args.database)
+        if not records:
+            print("此数据库还没有历史查询。")
+            return 0
+        for record in records:
+            print(f"{record['id']}\t{record['created_at']}\t{record['sql']}")
+        return 0
+
+    if args.open is not None and (args.sql or args.table is not None or args.columns is not None):
+        raise ValueError("--open 不能与 SQL、--table 或 --columns 同时使用")
+    if args.table is not None and args.sql:
+        raise ValueError("--table 不能与 SQL 同时使用")
+    if args.columns is not None and args.table is None:
+        raise ValueError("--columns 只能与 --table 同时使用")
+    if args.table is not None and not args.table.strip():
+        raise ValueError("--table 的表名不能为空")
+    if args.output is not None and not args.output.strip():
+        raise ValueError("导出文件路径不能为空")
+    if args.format != "csv" and args.output is None:
+        raise ValueError("--format 只能与 --csv 或 --output 一起使用")
+    if args.page_size is not None and args.max_rows is not None:
+        raise ValueError("--page-size 不能与兼容选项 --max-rows 同时使用")
+
+    if args.open is not None:
+        record = next(
+            (item for item in history.list(args.database, limit=500) if item["id"] == args.open),
+            None,
+        )
+        if record is None:
+            raise ValueError(f"找不到此数据库的历史查询：{args.open}")
+        statement = record["sql"]
+    elif args.table is not None:
+        columns = (
+            [column.strip() for column in args.columns.split(",") if column.strip()]
+            if args.columns is not None
+            else None
+        )
+        if args.columns is not None and not columns:
+            raise ValueError("--columns 至少需要一个字段名")
+        statement = build_select(args.table, columns)
+    elif args.sql:
+        statement = " ".join(args.sql)
+    elif sys.stdin.isatty():
+        try:
+            statement = input("SQL> ")
+        except EOFError:
+            raise ValueError("没有输入 SQL 查询") from None
     else:
-        print(format_table(result))
+        statement = sys.stdin.read()
+
+    if args.page_size is not None:
+        page_size = args.page_size
+    elif args.max_rows is not None:
+        page_size = args.max_rows
+    else:
+        page_size = 50
+    if args.output is not None:
+        _ensure_export_does_not_overwrite_database(args.database, args.output)
+
+    try:
+        with SQLiteReader(args.database) as reader:
+            runner = QueryRunner(reader)
+            if args.explain:
+                from .query_plan_viewer import explain_query_plan, format_query_plan
+
+                explain_prefix = re.match(
+                    r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", statement, flags=re.IGNORECASE
+                )
+                plan_statement = statement[explain_prefix.end():] if explain_prefix else statement
+                plan = explain_query_plan(reader.connection, plan_statement)
+                print("查询计划：")
+                print(format_query_plan(plan))
+                print()
+
+            if args.output is not None:
+                started = time.perf_counter()
+                row_count = runner.export(statement, args.output, format=args.format)
+                elapsed_ms = (time.perf_counter() - started) * 1000
+            else:
+                result = runner.run(statement, page=args.page, page_size=page_size)
+    except QueryError as exc:
+        _print_query_error(statement, exc)
+        return 2
+
+    history.record(statement, args.database)
+    if args.output is not None:
+        print(f"已导出完整结果 {row_count} 行到：{Path(args.output).expanduser()}")
+        print(f"格式：{args.format.upper()}，耗时：{elapsed_ms:.3f} 毫秒")
+    else:
+        print(format_table(QueryResult(result.columns, result.rows, result.has_more)))
+        more = "有下一页" if result.has_more else "没有更多结果"
+        print(f"第 {result.page} 页，每页 {result.page_size} 行，{more}，耗时 {result.elapsed_ms:.3f} 毫秒")
     return 0
+
+
+def _print_query_error(statement: str, error: ValueError) -> None:
+    location = getattr(error, "location", None)
+    if location is None:
+        print(f"错误：{error}", file=sys.stderr)
+        return
+    line_number = location["line"]
+    column_number = location["column"]
+    print(f"错误：{error}（第 {line_number} 行，第 {column_number} 列）", file=sys.stderr)
+    lines = statement.splitlines()
+    if 1 <= line_number <= len(lines):
+        prefix = f"{line_number} | "
+        print(prefix + lines[line_number - 1], file=sys.stderr)
+        print(" " * (len(prefix) + column_number - 1) + "^", file=sys.stderr)
 
 
 def _chart(args: argparse.Namespace) -> int:
@@ -651,7 +761,7 @@ def _ensure_export_does_not_overwrite_database(database: str | Path, destination
     if destination_path == database_path or (
         destination_path.exists() and os.path.samefile(destination_path, database_path)
     ):
-        raise ValueError("CSV 导出路径不能覆盖源数据库文件")
+        raise ValueError("导出路径不能覆盖源数据库文件")
 
 
 def _query_descriptions(specifications: Sequence[str]) -> dict[str, str]:

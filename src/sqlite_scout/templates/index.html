@@ -238,9 +238,25 @@
           <div class="query-actions">
             <button id="run-query" class="primary" type="button">运行查询 <span>Ctrl ↵</span></button>
             <button id="download-csv" type="button">下载 CSV</button>
+            <button id="download-json" type="button">下载 JSON</button>
           </div>
         </div>
+        <div class="query-source">
+          <label for="query-source-table">从表或字段生成查询</label>
+          <select id="query-source-table">
+            {% for table in tables %}<option value="{{ table.name }}">{{ table.name }}{{ '（视图）' if table.type == 'view' else '' }}</option>{% endfor %}
+          </select>
+          <div id="query-source-fields" class="query-source-fields" aria-label="选择查询字段"></div>
+          <button id="generate-query" type="button">生成 SQL</button>
+          <span>不选字段时查询整张表。</span>
+        </div>
         <textarea id="sql-editor" spellcheck="false" aria-label="SQL 查询编辑器">SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name;</textarea>
+        <div id="query-error" class="query-error hidden" role="alert"></div>
+        <div class="query-history">
+          <label for="query-history-select">历史查询</label>
+          <select id="query-history-select"><option value="">暂无历史查询</option></select>
+          <button id="reopen-query" type="button" disabled>重新打开并运行</button>
+        </div>
         <div class="sample-row">
           <span>查询样例：</span>
           <button type="button" data-sql="SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name;">列出所有表</button>
@@ -251,8 +267,14 @@
           <button type="button" data-sql="SELECT status, COUNT(*) AS order_count, ROUND(SUM(total_amount), 2) AS total_amount FROM orders GROUP BY status ORDER BY order_count DESC;">订单状态汇总</button>
           {% endif %}
         </div>
+        <div id="query-result-meta" class="query-result-meta hidden"></div>
         <div id="query-result" class="query-result">
-          <div class="result-placeholder">运行一条 SELECT 查询，结果会显示在这里。</div>
+          <div class="result-placeholder">运行一条只读 SQL 查询，结果会显示在这里。</div>
+        </div>
+        <div id="query-pager" class="query-pager hidden">
+          <button id="query-prev-page" type="button" aria-label="上一页">‹</button>
+          <span id="query-page-label"></span>
+          <button id="query-next-page" type="button" aria-label="下一页">›</button>
         </div>
       </section>
     </section>

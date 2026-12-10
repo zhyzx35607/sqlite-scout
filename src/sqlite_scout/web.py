@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 from flask import Flask, Response, jsonify, render_template, request
 
-from .db import DatabaseError, execute_read_only_query
+from .db import DatabaseError, SQLiteReader, execute_read_only_query
 from .group_summary import run_group_summary
 from .related_rows import record_payload as _record_payload
 from .related_rows import record_key_fields as _record_key_fields
@@ -31,6 +31,7 @@ from .query_notebook import QueryNotebookStore
 from .data_profile import profile_table
 from .relationship_diagram import build_diagram, render_svg
 from .query_plan_viewer import explain_query_plan, summarize_query_plan
+from .query_runner import QueryError, QueryHistoryStore, QueryRunner, build_select
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -137,7 +138,9 @@ def _validate_read_only(sql: str) -> str:
     statement = cleaned
     if not _READ_ONLY_START.match(statement):
         raise ValueError("为保护源数据库，只允许 SELECT、WITH、EXPLAIN 或 VALUES 查询。")
-    return statement
+    # Keep comments and whitespace intact so SQLite's error offsets still point
+    # into the SQL shown in the editor.
+    return sql
 
 
 def _table_names(connection: sqlite3.Connection) -> list[dict[str, str]]:
@@ -287,41 +290,50 @@ def _filter_options(body: Any) -> dict[str, Any]:
     }
 
 
-def _query_payload(path: str | Path, sql: str) -> dict[str, Any]:
+def _query_payload(
+    path: str | Path,
+    sql: str,
+    page: int = 1,
+    page_size: int = 50,
+) -> dict[str, Any]:
     statement = _validate_read_only(sql)
-    with _connect(path) as connection:
-        connection.set_authorizer(_read_only_authorizer)
+    with SQLiteReader(path) as reader:
+        reader.connection.set_authorizer(_read_only_authorizer)
+        result = QueryRunner(reader).run(statement, page=page, page_size=page_size)
         query_plan = None
-        explain_prefix = re.match(
-            r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", statement, flags=re.IGNORECASE
-        )
-        plan_sql = statement[explain_prefix.end():].strip() if explain_prefix else statement
-        if plan_sql:
-            steps = explain_query_plan(connection, plan_sql)
-            query_plan = {
-                "steps": steps,
-                "summary": summarize_query_plan(steps),
-            }
-        cursor = connection.execute(statement)
-        columns = [description[0] for description in (cursor.description or [])]
-        if not columns:
+        if page == 1:
+            plan_statement = _strip_sql_comments(statement)
+            explain_plan_prefix = re.match(
+                r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", plan_statement, flags=re.IGNORECASE
+            )
+            plan_sql = (
+                plan_statement[explain_plan_prefix.end():].strip()
+                if explain_plan_prefix
+                else plan_statement
+            )
+            if plan_sql and not explain_plan_prefix:
+                steps = explain_query_plan(reader.connection, plan_sql)
+                query_plan = {
+                    "steps": steps,
+                    "summary": summarize_query_plan(steps),
+                }
+        if not result.columns:
             raise ValueError("该语句没有可显示的查询结果。")
-        rows = cursor.fetchmany(_QUERY_PREVIEW_LIMIT + 1)
-        truncated = len(rows) > _QUERY_PREVIEW_LIMIT
-        if truncated:
-            rows = rows[:_QUERY_PREVIEW_LIMIT]
         return {
             "sql": statement,
-            "columns": columns,
-            "rows": [[_json_value(value) for value in row] for row in rows],
+            "columns": result.columns,
+            "rows": [[_json_value(value) for value in row] for row in result.rows],
             "integer_cells": [
                 [row_index, column_index, str(value)]
-                for row_index, row in enumerate(rows)
+                for row_index, row in enumerate(result.rows)
                 for column_index, value in enumerate(row)
                 if isinstance(value, int) and abs(value) > 2**53 - 1
             ],
-            "count": len(rows),
-            "truncated": truncated,
+            "count": len(result.rows),
+            "page": result.page,
+            "page_size": result.page_size,
+            "has_more": result.has_more,
+            "elapsed_ms": result.elapsed_ms,
             "query_plan": query_plan,
         }
 
@@ -361,6 +373,47 @@ def _stream_csv_response(
 
     response = Response(chunks(), mimetype="text/csv; charset=utf-8")
     response.headers["Content-Disposition"] = "attachment; filename=sqlite-scout-query.csv"
+    return response
+
+
+def _stream_json_response(path: str | Path, sql: str) -> Response:
+    statement = _validate_read_only(sql)
+    connection = _connect(path)
+    connection.set_authorizer(_read_only_authorizer)
+    try:
+        cursor = execute_read_only_query(connection, statement)
+        columns = [description[0] for description in (cursor.description or [])]
+        if not columns:
+            raise ValueError("该语句没有可导出的查询结果。")
+    except Exception:
+        connection.close()
+        raise
+
+    def chunks():
+        try:
+            yield '{"columns":'
+            yield json.dumps(columns, ensure_ascii=False)
+            yield ',"rows":['
+            first = True
+            while rows := cursor.fetchmany(_CSV_CHUNK_SIZE):
+                for row in rows:
+                    if not first:
+                        yield ","
+                    first = False
+                    values = [
+                        {"$type": "blob", "base64": base64.b64encode(value).decode("ascii")}
+                        if isinstance(value, bytes)
+                        else value
+                        for value in row
+                    ]
+                    yield json.dumps(values, ensure_ascii=False)
+            yield "]}\n"
+        finally:
+            cursor.close()
+            connection.close()
+
+    response = Response(chunks(), mimetype="application/json; charset=utf-8")
+    response.headers["Content-Disposition"] = "attachment; filename=sqlite-scout-query.json"
     return response
 
 
@@ -409,6 +462,7 @@ def create_app(db_path: str | Path) -> Flask:
 
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.config["SQLITE_SCOUT_DB"] = str(database)
+    query_history = QueryHistoryStore()
     from .snapshot_diff_ui import create_blueprint
     from .query_notebook_ui import create_blueprint as create_query_notebook_blueprint
     from .schema_compare_ui import create_blueprint as create_schema_compare_blueprint
@@ -643,11 +697,59 @@ def create_app(db_path: str | Path) -> Flask:
 
     @app.post("/api/query")
     def query_api() -> Response:
-        body = request.get_json(silent=True) or {}
-        sql = body.get("sql", "") if isinstance(body, dict) else ""
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("sql", ""), str):
+            return jsonify({"error": "查询请求格式无效。"}), 400
+        sql = body.get("sql", "")
+        page = body.get("page", 1)
+        page_size = body.get("page_size", 50)
+        if (
+            not isinstance(page, int) or isinstance(page, bool)
+            or not isinstance(page_size, int) or isinstance(page_size, bool)
+        ):
+            return jsonify({"error": "页码或每页数量格式无效。"}), 400
         try:
-            return jsonify(_query_payload(database, str(sql)))
+            payload = _query_payload(database, sql, page=page, page_size=page_size)
+            query_history.record(payload["sql"], database)
+            return jsonify(payload)
+        except QueryError as exc:
+            payload = {"error": str(exc)}
+            if exc.location:
+                payload["location"] = exc.location
+                payload.update(exc.location)
+            return jsonify(payload), 400
         except (ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.get("/api/query/history")
+    def query_history_api() -> Response:
+        queries = query_history.list(database)
+        return jsonify({"queries": queries})
+
+    @app.post("/api/query-from-table")
+    def query_from_table_api() -> Response:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("table"), str):
+            return jsonify({"error": "请选择要查询的数据表。"}), 400
+        table = body["table"]
+        columns = body.get("columns")
+        if columns is not None and (
+            not isinstance(columns, list) or any(not isinstance(column, str) for column in columns)
+        ):
+            return jsonify({"error": "查询字段格式无效。"}), 400
+        try:
+            with _connect(database) as connection:
+                _ensure_table(connection, table)
+                fields = [
+                    str(row[1])
+                    for row in connection.execute(f"PRAGMA table_info({_identifier(table)})")
+                ]
+            if columns:
+                unknown = [column for column in columns if column not in fields]
+                if unknown:
+                    raise ValueError(f"找不到字段：{unknown[0]}")
+            return jsonify({"sql": build_select(table, columns)})
+        except (KeyError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 
     @app.route("/query.csv", methods=["GET", "POST"])
@@ -663,7 +765,22 @@ def create_app(db_path: str | Path) -> Flask:
                     return jsonify({"error": "查询参数格式无效。"}), 400
                 parameters = supplied
         try:
-            return _stream_csv_response(database, str(sql), parameters)
+            response = _stream_csv_response(database, str(sql), parameters)
+            query_history.record(str(sql), database)
+            return response
+        except (ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.post("/query.json")
+    def query_json() -> Response:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("sql", ""), str):
+            return jsonify({"error": "查询请求格式无效。"}), 400
+        sql = body.get("sql", "")
+        try:
+            response = _stream_json_response(database, sql)
+            query_history.record(sql, database)
+            return response
         except (ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 

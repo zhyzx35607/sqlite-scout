@@ -1,6 +1,6 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具。安装后执行一条命令即可打开中文网页：查看表结构、预览分页数据、分析字段分布、运行只读 SQL、将结果绘成图表或下载为 CSV。数据库连接使用 SQLite 的只读模式，查询不会修改源文件；程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询与导出工具。安装后执行一条命令即可打开中文网页：查看表结构、预览分页数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON。数据库连接使用 SQLite 的只读模式，查询不会修改源文件；程序不需要账号、云服务或模型密钥。
 
 ## 安装与第一次运行
 
@@ -35,8 +35,8 @@ sqlite-scout open /path/to/your.sqlite
 - 选择结果列、排序和分页，查看带参数的实际 SQL，并将全部匹配记录导出为 CSV；
 - 在记录详情中打开外键指向的记录，也可查看引用当前记录的记录；
 - 在“关系图”中浏览表、字段、主键及数据库声明的外键关系；
-- 在 SQL 编辑器中执行只读查询，结果显示在页面中；
-- 一键下载当前查询结果 CSV；
+- 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史；
+- 从表名与字段生成基础查询，定位 SQL 错误，并将查询结果导出为 CSV 或 JSON；
 - 从查询结果选择分类字段和数值字段，切换柱状图或折线图并预览；
 - 在“查询笔记”中创建、编辑、复制和删除具名 SQL 查询，保存命名参数的中文说明，再次打开时填写参数即可运行并下载结果；
 - 页面和终端都会明确提示数据库以只读方式打开。
@@ -243,16 +243,29 @@ sqlite-scout open examples/table_compare/before.db
 
 ## 命令行查询与导出
 
-不启动网页也可以在终端执行查询：
+不启动网页也可以在终端执行查询。可直接输入 SQL，也可以根据表和字段生成基础查询：
 
 ```bash
 sqlite-scout query examples/shop.sqlite "SELECT name FROM customers ORDER BY id"
-sqlite-scout query examples/shop.sqlite \
-  "SELECT name FROM customers ORDER BY id" \
-  --csv /tmp/sqlite-scout-customers.csv
+sqlite-scout query examples/query_notebook/orders.sqlite \
+  --table orders --columns order_id,customer_id,order_date,total_amount \
+  --page 2 --page-size 2
 ```
 
-普通输出是易读的终端表格；指定 `--csv` 后会写入 UTF-8 CSV 文件，并在终端报告导出路径。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。
+结果以分页表格显示，并报告执行耗时。网页的 SQL 编辑器提供相同的只读查询能力，支持翻页、查看历史记录、重新打开历史 SQL，以及从当前表或字段生成查询；SQL 语法错误会显示错误位置，便于返回编辑器修正。
+
+导出时可指定 CSV 或 JSON 文件：
+
+```bash
+sqlite-scout query examples/query_notebook/orders.sqlite \
+  "SELECT order_id, order_date, total_amount FROM orders ORDER BY order_id" \
+  --format csv --output /tmp/orders.csv
+sqlite-scout query examples/query_notebook/orders.sqlite \
+  "SELECT order_id, order_date, total_amount FROM orders ORDER BY order_id" \
+  --format json --output /tmp/orders.json
+```
+
+`--csv` 可作为 CSV 输出的简写。CLI 和网页都可以查看历史查询并通过编号重新打开。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。首次使用查询示例数据库时，先运行 `python examples/query_notebook/create_demo.py`；该脚本生成包含 `customers` 和 `orders` 两张表的本地订单库。更多数据说明见[客户订单参数查询示例](examples/query_notebook/README.md)。
 
 ## 查看 SQL 查询计划
 

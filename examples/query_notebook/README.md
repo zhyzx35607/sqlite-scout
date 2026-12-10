@@ -1,5 +1,36 @@
 # 客户订单参数查询示例
 
+本目录中的生成脚本会创建 `orders.sqlite`，包含 3 位客户和 6 笔订单，适合演示表格查询、分页、导出和历史记录。数据库由脚本重新生成，不需要下载额外文件。
+
+安装本项目后，可在 CLI 中从表和字段生成查询，并查看第二页结果：
+
+```bash
+python examples/query_notebook/create_demo.py
+sqlite-scout query examples/query_notebook/orders.sqlite \
+  --table orders --columns order_id,customer_id,order_date,total_amount \
+  --page 2 --page-size 2
+```
+
+将同一结果导出为 CSV 或 JSON：
+
+```bash
+sqlite-scout query examples/query_notebook/orders.sqlite \
+  "SELECT order_id, customer_id, order_date, total_amount FROM orders ORDER BY order_id" \
+  --format csv --output /tmp/orders.csv
+sqlite-scout query examples/query_notebook/orders.sqlite \
+  "SELECT order_id, customer_id, order_date, total_amount FROM orders ORDER BY order_id" \
+  --format json --output /tmp/orders.json
+```
+
+查询历史保存在 SQLite Scout 的本地用户数据目录，不会写入 `orders.sqlite`。查看历史列表后，可以用列表中的编号重新执行 SQL：
+
+```bash
+sqlite-scout query examples/query_notebook/orders.sqlite --history
+sqlite-scout query examples/query_notebook/orders.sqlite --open 查询编号
+```
+
+重开历史会重新执行该 SQL，并从第一页显示最新结果。
+
 先生成示例数据库并在本机网页中打开：
 
 ```bash
