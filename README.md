@@ -210,36 +210,30 @@ sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_d
 sqlite-scout open examples/snapshot_diff/before.db
 ```
 
-`schema-compare` 比较数据库结构；下方的 `diff` 用于按主键或指定键比较表中的记录，两者解决不同问题。
+## 比较数据库结构和表数据
 
-## 比较两个 SQLite 快照
+`schema-compare` 只比较数据库结构。`database-compare` 同时汇总结构和可匹配表的数据差异，适合核对备份、迁移结果和应用升级。它会列出新增、删除及字段定义或顺序变化的表，并比较同名表中的新增行、删除行和字段值变化。省略 `--table` 时会检查所有表。同名表具有共同主键时会自动比较记录，没有可用主键的表仍会显示结构和行数，也可以用 `--key` 指定唯一匹配字段。输入数据库以只读模式打开。
 
-`diff` 以只读方式打开两个数据库，列出新增或删除的表和字段，并比较同名表中的记录。默认按主键匹配；无主键时可以通过 `--key` 指定一个或多个唯一字段。若匹配字段存在重复值，命令会报告重复值并停止，避免误配记录。结果可导出为包含字段前后值的 CSV，也可生成可离线打开的 HTML 报告。
-
-仓库提供可重复生成的示例数据库：
+仓库提供可重复生成的真实 SQLite 示例。以下命令查看全部结构和数据差异，再导出 `orders` 表的 CSV 或离线 HTML 报告：
 
 ```bash
 python examples/snapshot_diff/create_demo.py
+sqlite-scout database-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db
+sqlite-scout database-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
+  --table orders --csv /tmp/orders-diff.csv
+sqlite-scout database-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
+  --table orders --key orders=order_id --html /tmp/orders-diff.html
+```
+
+`--table` 可重复使用来限制比较范围。`--key 表=字段` 可为没有可用主键的表指定唯一匹配字段，复合键用逗号分隔。若匹配键包含重复值，命令会报告问题并跳过该表的行匹配。CSV 使用 UTF-8 编码，每个变化字段各占一行，包含变化类型、匹配键、字段名和前后值。
+
+`diff` 是 `database-compare` 的兼容命令，参数和结果相同，已有脚本可以继续使用：
+
+```bash
 sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --csv /tmp/orders-diff.csv
 ```
 
-示例中的 `orders` 表包含新增、删除和修改记录；字段增减会单独列出，不计入逐行修改。CSV 使用 UTF-8 编码，每个变化字段各占一行，包含变化类型、匹配键、字段名和前后值。也可以输出离线 HTML：
-
-```bash
-sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --html /tmp/orders-diff.html
-```
-
-如需显式指定匹配字段（包括没有主键的表），使用 `表名=字段`；复合键用逗号分隔：
-
-```bash
-sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --key orders=order_id --csv /tmp/orders-diff.csv
-```
-
-网页地址通常为 `http://127.0.0.1:8765/snapshot-diff/`。命令行和网页都只读输入数据库，不会写回数据。
-
-```bash
-sqlite-scout open examples/snapshot_diff/before.db
-```
+运行 `sqlite-scout open` 后，可从顶部导航进入“数据库比较”（`/database-compare/`）。选择两份 SQLite 文件后，页面会显示新增、删除及字段变化的表；选择同名表后，可按共同主键或手动指定两侧共有的字段查看行差异，并下载当前筛选结果的 CSV。页面在本机临时读取上传文件，比较完成后清理临时文件，原数据库保持不变。
 
 ## 按键比较两份快照中的表数据
 
@@ -417,11 +411,12 @@ python3 examples/data_profile/smoke.py
 python3 scripts/smoke_query_notebook.py
 python3 scripts/smoke_query_charts.py
 python3 scripts/smoke_table_compare.py
+python3 scripts/smoke_database_compare.py
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_relationship_diagram.py'
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_catalog.py'
 ```
 
-字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护。关系图测试会创建真实 SQLite 数据库，检查实际外键关系、CLI 导出、网页渲染和源库只读保护；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
+字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。关系图测试会创建真实 SQLite 数据库，检查实际外键关系、CLI 导出、网页渲染和源库只读保护；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
 

@@ -44,6 +44,18 @@
         <button id="compare-button" class="primary" type="button" disabled>开始比较</button>
       </div>
       <div id="notice" class="notice" role="status" aria-live="polite"></div>
+      <section id="overview-section" class="schema-section hidden" aria-live="polite">
+        <div class="results-heading">
+          <div>
+            <h2>数据库结构总览</h2>
+            <p class="muted">先查看全部表的变化，再从下方选择两边共有的表比较记录。</p>
+          </div>
+        </div>
+        <div id="overview-counts" class="counts"></div>
+        <div class="table-scroll">
+          <table id="overview-table"><thead></thead><tbody></tbody></table>
+        </div>
+      </section>
     </section>
 
     <section id="results" class="panel hidden" aria-live="polite">

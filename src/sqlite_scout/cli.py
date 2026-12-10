@@ -188,7 +188,11 @@ def build_parser() -> argparse.ArgumentParser:
     summarize.add_argument("--csv", metavar="文件", help="导出完整汇总结果为 CSV")
     summarize.add_argument("--show-sql", action="store_true", help="同时显示生成并执行的 SQL")
 
-    diff = subparsers.add_parser("diff", help="只读比较两个 SQLite 数据库并导出差异")
+    diff = subparsers.add_parser(
+        "diff",
+        aliases=["database-compare", "数据库对比"],
+        help="只读比较两个 SQLite 数据库的结构和记录差异",
+    )
     diff.add_argument("before", metavar="变化前数据库", help="变化前的数据库文件")
     diff.add_argument("after", metavar="变化后数据库", help="变化后的数据库文件")
     diff.add_argument("--csv", metavar="文件", help="导出逐字段前后值 CSV（UTF-8）")
@@ -269,9 +273,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _filter(args)
         if args.command == "summarize":
             return _summarize(args, parser)
-        if args.command == "diff":
-            from .snapshot_diff import compare_databases, format_summary, write_csv, write_html
-
+        if args.command in {"diff", "database-compare", "数据库对比"}:
+            from .database_compare import compare_databases, format_summary, write_csv, write_html
             result = compare_databases(args.before, args.after, tables=args.table, key_specs=args.key)
             print(format_summary(result))
             if args.csv:

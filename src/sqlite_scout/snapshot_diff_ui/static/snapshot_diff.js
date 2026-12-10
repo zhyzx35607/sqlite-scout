@@ -43,8 +43,11 @@
 
   const inspectFiles = async () => {
     if (!chosenFiles()) {
+      tables = [];
       tableSelect.disabled = true;
       compareButton.disabled = true;
+      results.classList.add("hidden");
+      $("#overview-section").classList.add("hidden");
       return;
     }
     selectedResult = null;
@@ -57,6 +60,7 @@
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "无法读取数据库");
       tables = payload.tables || [];
+      renderOverview(payload.all_tables || []);
       tableSelect.innerHTML = tables.length
         ? tables.map((table) => `<option value="${escapeHtml(table.name)}">${escapeHtml(table.name)}</option>`).join("")
         : '<option value="">没有两边同名的表</option>';
@@ -69,10 +73,11 @@
       } else {
         $("#key-fields").innerHTML = "";
         $("#table-counts").textContent = "";
-        showNotice("两份数据库没有同名的用户表。", "error");
+        showNotice("结构总览已显示，两份数据库没有可继续比较的同名表。", "success");
       }
     } catch (error) {
       tables = [];
+      $("#overview-section").classList.add("hidden");
       showNotice(error.message, "error");
     }
   };
@@ -139,6 +144,26 @@
     if (column.default !== null && column.default !== undefined) details.push(`默认值 ${column.default}`);
     if (column.pk) details.push(`主键序号 ${column.pk}`);
     return details.join(" · ");
+  };
+
+  const renderOverview = (allTables) => {
+    const section = $("#overview-section");
+    section.classList.remove("hidden");
+    const statuses = ["新增表", "删除表", "字段变化", "无结构变化"];
+    $("#overview-counts").innerHTML = statuses.map((status) => {
+      const count = allTables.filter((table) => table.status === status).length;
+      return `<div class="count"><strong>${count}</strong>${escapeHtml(status)}</div>`;
+    }).join("");
+    $("#overview-table thead").innerHTML = "<tr><th>表</th><th>状态</th><th>变化前行数</th><th>变化后行数</th><th>字段变化</th></tr>";
+    $("#overview-table tbody").innerHTML = allTables.map((table) => {
+      const changes = (table.column_changes || []).map((change) =>
+        `${change.status}：${change.name}（${columnDefinition(change.before)} → ${columnDefinition(change.after)}）`
+      ).join("；");
+      return `<tr><td>${escapeHtml(table.name)}</td><td>${escapeHtml(table.status)}</td>
+        <td>${table.before_count == null ? "—" : escapeHtml(table.before_count)}</td>
+        <td>${table.after_count == null ? "—" : escapeHtml(table.after_count)}</td>
+        <td>${escapeHtml(changes || "—")}</td></tr>`;
+    }).join("") || '<tr><td colspan="5" class="empty">两份数据库都没有用户表。</td></tr>';
   };
 
   const renderStructure = () => {

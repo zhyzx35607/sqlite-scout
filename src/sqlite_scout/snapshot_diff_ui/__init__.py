@@ -10,7 +10,12 @@ from typing import Any
 
 from flask import Blueprint, jsonify, render_template, request
 
-from ..snapshot_diff import SnapshotDiffError, compare_databases, describe_database
+from ..snapshot_diff import (
+    SnapshotDiffError,
+    _column_changes as compare_column_changes,
+    compare_databases,
+    describe_database,
+)
 
 
 def create_blueprint() -> Blueprint:
@@ -33,6 +38,31 @@ def create_blueprint() -> Blueprint:
             with _uploaded_pair() as (before, after):
                 before_schema = _describe(before)
                 after_schema = _describe(after)
+            all_names = sorted(set(before_schema) | set(after_schema), key=str.casefold)
+            structure = []
+            for name in all_names:
+                old_table = before_schema.get(name)
+                new_table = after_schema.get(name)
+                if old_table is None:
+                    status = "新增表"
+                    column_changes = []
+                elif new_table is None:
+                    status = "删除表"
+                    column_changes = []
+                else:
+                    column_changes = compare_column_changes(
+                        old_table["column_definitions"], new_table["column_definitions"]
+                    )
+                    status = "字段变化" if column_changes else "无结构变化"
+                structure.append(
+                    {
+                        "name": name,
+                        "status": status,
+                        "before_count": old_table["count"] if old_table else None,
+                        "after_count": new_table["count"] if new_table else None,
+                        "column_changes": column_changes,
+                    }
+                )
             common = sorted(set(before_schema) & set(after_schema), key=str.casefold)
             tables = []
             for name in common:
@@ -51,7 +81,7 @@ def create_blueprint() -> Blueprint:
                         "primary_key": old_key if old_key == new_key else [],
                     }
                 )
-            return jsonify({"tables": tables})
+            return jsonify({"tables": tables, "all_tables": structure})
         except (ValueError, SnapshotDiffError, sqlite3.Error, OSError) as exc:
             return _error(exc)
 
@@ -144,6 +174,7 @@ def _describe(path: Path) -> dict[str, dict[str, Any]]:
     return {
         table["name"]: {
             "columns": [column["name"] for column in table["columns"]],
+            "column_definitions": table["columns"],
             "primary_key": table["primary_key"],
             "count": table["count"],
         }

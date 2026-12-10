@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, jsonify, redirect, render_template, request
 
 from .db import DatabaseError, SQLiteReader, execute_read_only_query
 from .group_summary import run_group_summary
@@ -528,6 +528,11 @@ def create_app(db_path: str | Path) -> Flask:
     app.register_blueprint(create_schema_compare_blueprint(), url_prefix="/schema-compare")
     app.register_blueprint(create_schema_catalog_blueprint(database), url_prefix="/schema-catalog")
     app.register_blueprint(create_table_compare_blueprint(), url_prefix="/table-compare")
+
+    @app.get("/database-compare/")
+    @app.get("/database-compare")
+    def database_compare_alias() -> Response:
+        return redirect("/snapshot-diff/", code=302)
 
     def run_notebook_query(
         query: dict[str, Any], parameters: dict[str, Any], page: int, page_size: int
