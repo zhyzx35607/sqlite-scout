@@ -31,7 +31,7 @@ from .row_filter import query_rows as _query_table_rows
 from .related_rows import save_manual_relation as _save_manual_relation
 from .query_notebook import QueryNotebookStore
 from .query_bookmarks import QueryBookmarkStore
-from .saved_views import SavedViewsStore
+from .saved_table_views import SavedTableViewsStore
 from .data_profile import profile_table
 from .relationship_diagram import build_diagram, render_svg
 from .query_plan_viewer import explain_query_plan, summarize_query_plan
@@ -539,7 +539,7 @@ def create_app(db_path: str | Path) -> Flask:
     app.config["SQLITE_SCOUT_DB"] = str(database)
     query_history = QueryHistoryStore()
     query_bookmarks = QueryBookmarkStore()
-    saved_views = SavedViewsStore()
+    saved_table_views = SavedTableViewsStore()
     from .snapshot_diff_ui import create_blueprint
     from .query_notebook_ui import create_blueprint as create_query_notebook_blueprint
     from .schema_compare_ui import create_blueprint as create_schema_compare_blueprint
@@ -630,7 +630,7 @@ def create_app(db_path: str | Path) -> Flask:
 
     @app.get("/api/saved-views")
     def list_saved_views_api() -> Response:
-        return jsonify({"views": [saved_view_payload(view) for view in saved_views.list(database)]})
+        return jsonify({"views": [saved_view_payload(view) for view in saved_table_views.list(database)]})
 
     @app.post("/api/saved-views")
     def create_saved_view_api() -> Response:
@@ -659,7 +659,7 @@ def create_app(db_path: str | Path) -> Flask:
                 filters=options["filters"],
                 columns=options["columns"],
             )
-            view = saved_views.create(
+            view = saved_table_views.create(
                 database,
                 body.get("name"),
                 {**options, "column_order": column_order},
@@ -674,7 +674,7 @@ def create_app(db_path: str | Path) -> Flask:
         if not isinstance(body, dict):
             return jsonify({"error": "重命名请求格式错误"}), 400
         try:
-            view = saved_views.rename(database, view_id, body.get("name"))
+            view = saved_table_views.rename(database, view_id, body.get("name"))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         if view is None:
@@ -683,7 +683,7 @@ def create_app(db_path: str | Path) -> Flask:
 
     @app.delete("/api/saved-views/<view_id>")
     def delete_saved_view_api(view_id: str) -> Response:
-        if not saved_views.delete(database, view_id):
+        if not saved_table_views.delete(database, view_id):
             return jsonify({"error": "找不到已保存的视图"}), 404
         return jsonify({"deleted": True})
 

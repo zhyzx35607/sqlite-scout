@@ -39,8 +39,8 @@ class SavedTableViewsTests(unittest.TestCase):
                 "search": "",
                 "sort_by": "total",
                 "descending": True,
-                "columns": ["order_id", "total"],
-                "column_order": ["order_id", "status", "total", "customer"],
+                "columns": ["total", "order_id"],
+                "column_order": ["total", "status", "order_id", "customer"],
             }
             jobs_state = {
                 "table": "jobs",
@@ -48,8 +48,8 @@ class SavedTableViewsTests(unittest.TestCase):
                 "search": "",
                 "sort_by": "failed_at",
                 "descending": True,
-                "columns": ["task_id", "worker"],
-                "column_order": ["task_id", "failed_at", "worker", "status"],
+                "columns": ["worker", "task_id"],
+                "column_order": ["worker", "failed_at", "task_id", "status"],
             }
 
             with patch.dict(os.environ, {"SQLITE_SCOUT_DATA_DIR": str(root / "app-data")}):
@@ -78,8 +78,8 @@ class SavedTableViewsTests(unittest.TestCase):
                 self.assertEqual(set(saved_views), {"待付款订单", "最近失败任务"})
 
                 for name, expected_state, expected_rows in (
-                    ("待付款订单", orders_state, [[3, 75.0], [1, 18.5]]),
-                    ("最近失败任务", jobs_state, [[13, "worker-c"], [11, "worker-a"]]),
+                    ("待付款订单", orders_state, [[75.0, 3], [18.5, 1]]),
+                    ("最近失败任务", jobs_state, [["worker-c", 13], ["worker-a", 11]]),
                 ):
                     view = saved_views[name]
                     state = {key: view[key] for key in expected_state}
