@@ -52,7 +52,7 @@ class ChineseArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = ChineseArgumentParser(
         prog="sqlite-scout",
-        description="本地 SQLite 浏览与查询工具，可查看结构、分析字段、对比快照、导出 CSV，并在网页中编辑单条记录",
+        description="本地 SQLite 浏览与查询工具，可查看结构、分析字段、对比快照、导出 CSV、JSON 或 Markdown，并在网页中编辑单条记录",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -82,8 +82,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--param", action="append", default=[], metavar="名称=值",
         help="填写 SQL 命名参数 :名称 的值，可重复；整数、浮点数和 null 按 JSON 解析",
     )
-    query.add_argument("--csv", "--output", dest="output", metavar="文件", help="将完整查询结果导出到文件")
-    query.add_argument("--format", choices=("csv", "json"), default="csv", metavar="格式", help="导出格式：csv 或 json（默认：csv）")
+    query.add_argument(
+        "--export", "--csv", "--output", dest="output", metavar="文件",
+        help="将完整查询结果导出到文件；--csv 和 --output 为兼容别名",
+    )
+    query.add_argument(
+        "--format", choices=("csv", "json", "markdown", "md"), default=None, metavar="格式",
+        help="导出格式：csv、json 或 markdown；未指定时按文件扩展名判断，默认 csv",
+    )
     query.add_argument("--history", action="store_true", help="列出此数据库的历史查询")
     query.add_argument("--open", metavar="编号", type=int, help="重新执行一条历史查询")
     query.add_argument("--bookmark", metavar="名称或编号", help="在此数据库重新执行一条收藏查询")
@@ -564,7 +570,7 @@ def _query(args: argparse.Namespace) -> int:
             or args.page != 1
             or args.page_size is not None
             or args.max_rows is not None
-            or args.format != "csv"
+            or args.format not in (None, "csv")
             or args.explain
             or args.param
         ):
@@ -599,8 +605,8 @@ def _query(args: argparse.Namespace) -> int:
         raise ValueError("--table 的表名不能为空")
     if args.output is not None and not args.output.strip():
         raise ValueError("导出文件路径不能为空")
-    if args.format != "csv" and args.output is None:
-        raise ValueError("--format 只能与 --csv 或 --output 一起使用")
+    if args.format not in (None, "csv") and args.output is None:
+        raise ValueError("--format 只能与 --export 或 --csv 一起使用")
     if args.page_size is not None and args.max_rows is not None:
         raise ValueError("--page-size 不能与兼容选项 --max-rows 同时使用")
 
@@ -644,6 +650,7 @@ def _query(args: argparse.Namespace) -> int:
         page_size = 50
     if args.output is not None:
         _ensure_export_does_not_overwrite_database(args.database, args.output)
+    output_format = _query_export_format(args.format, args.output)
     parameters = _query_parameter_values(args.param)
 
     try:
@@ -662,9 +669,20 @@ def _query(args: argparse.Namespace) -> int:
                 print()
 
             if args.output is not None:
+                preview = runner.export_preview(statement, parameters=parameters)
+                destination = Path(args.output).expanduser().resolve()
+                print("当前查询：")
+                print(statement)
+                if parameters:
+                    print(f"查询参数：{json.dumps(parameters, ensure_ascii=False)}")
+                print(
+                    f"导出预览：共 {preview['row_count']} 行；格式：{output_format.upper()}；"
+                    f"文件名：{destination.name}；保存位置：{destination}",
+                    flush=True,
+                )
                 started = time.perf_counter()
                 row_count = runner.export(
-                    statement, args.output, format=args.format, parameters=parameters
+                    statement, args.output, format=output_format, parameters=parameters
                 )
                 elapsed_ms = (time.perf_counter() - started) * 1000
             else:
@@ -680,13 +698,25 @@ def _query(args: argparse.Namespace) -> int:
         bookmark = QueryBookmarkStore().create(args.save_as, statement, args.note or "")
         print(f"已收藏查询：{bookmark['name']}\t{bookmark['id']}")
     if args.output is not None:
-        print(f"已导出完整结果 {row_count} 行到：{Path(args.output).expanduser()}")
-        print(f"格式：{args.format.upper()}，耗时：{elapsed_ms:.3f} 毫秒")
+        print(f"已导出完整结果 {row_count} 行到：{Path(args.output).expanduser().resolve()}")
+        print(f"格式：{output_format.upper()}，耗时：{elapsed_ms:.3f} 毫秒")
     else:
         print(format_table(QueryResult(result.columns, result.rows, result.has_more)))
         more = "有下一页" if result.has_more else "没有更多结果"
         print(f"第 {result.page} 页，每页 {result.page_size} 行，{more}，耗时 {result.elapsed_ms:.3f} 毫秒")
     return 0
+
+
+def _query_export_format(requested: str | None, destination: str | None) -> str:
+    """规范化查询结果导出格式；未指定时从文件扩展名推断。"""
+    if requested is not None:
+        return "markdown" if requested == "md" else requested
+    suffix = Path(destination).suffix.casefold() if destination else ""
+    if suffix == ".json":
+        return "json"
+    if suffix in {".md", ".markdown"}:
+        return "markdown"
+    return "csv"
 
 
 def _print_query_error(statement: str, error: ValueError) -> None:

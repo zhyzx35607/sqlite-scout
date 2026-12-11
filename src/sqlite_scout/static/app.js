@@ -18,6 +18,8 @@
   const notice = $("#notice");
   const editor = $("#sql-editor");
   const queryResult = $("#query-result");
+  const queryExportPreview = $("#query-export-preview");
+  const queryExportForm = $("#query-export-form");
   const queryPlanView = $("#query-plan-view");
   const queryError = $("#query-error");
   const queryHistorySelect = $("#query-history-select");
@@ -43,6 +45,9 @@
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
   let latestQueryParameters = {};
+  let latestQueryResultRevision = 0;
+  let latestQueryExportRequest = 0;
+  let pendingQueryExport = null;
   let activeSavedQueryId = null;
   let latestQueryRequest = 0;
   let latestQueryPlanRequest = 0;
@@ -1691,6 +1696,11 @@
       }
       latestSql = payload.sql || sql;
       latestQueryParameters = { ...parameters };
+      latestQueryResultRevision += 1;
+      ["#download-csv", "#download-json", "#download-markdown"].forEach((selector) => {
+        $(selector).disabled = false;
+      });
+      closeQueryExportPreview();
       renderQuery(payload);
       showNotice("查询完成。", "success");
       void loadQueryHistory();
@@ -1699,37 +1709,93 @@
     }
   };
 
+  const queryExportFormatName = (format) => ({ csv: "CSV", json: "JSON", markdown: "Markdown" })[format] || format;
+
+  const closeQueryExportPreview = () => {
+    latestQueryExportRequest += 1;
+    pendingQueryExport = null;
+    queryExportPreview.classList.add("hidden");
+    $("#query-export-confirm").disabled = false;
+    $("#query-export-status").textContent = "";
+  };
+
   const downloadQuery = async (format) => {
-    const sql = latestSql || editor.value.trim();
-    const parameters = latestSql ? latestQueryParameters : collectQueryParameters();
-    if (!sql) {
-      showNotice("请输入要导出的 SQL 查询。", "error");
+    if (!latestSql) {
+      showNotice("请先运行一条查询，再选择导出格式。", "error");
       return;
     }
+    const request = ++latestQueryExportRequest;
+    const revision = latestQueryResultRevision;
+    const sql = latestSql;
+    const parameters = { ...latestQueryParameters };
+    const formatName = queryExportFormatName(format);
+    queryExportPreview.classList.remove("hidden");
+    pendingQueryExport = null;
+    $("#query-export-summary").textContent = `正在统计完整查询结果，将导出为 ${formatName}。`;
+    $("#query-export-row-count").textContent = "正在统计…";
+    $("#query-export-filename").textContent = "";
+    $("#query-export-location").textContent = "";
+    $("#query-export-columns").textContent = "";
+    $("#query-export-sql").textContent = sql;
+    const parameterDetails = $("#query-export-parameters");
+    if (Object.keys(parameters).length) {
+      parameterDetails.textContent = `查询参数：${JSON.stringify(parameters, null, 2)}`;
+      parameterDetails.classList.remove("hidden");
+    } else {
+      parameterDetails.textContent = "查询参数：无";
+      parameterDetails.classList.remove("hidden");
+    }
+    $("#query-export-confirm").disabled = true;
+    $("#query-export-status").textContent = "请等待行数统计完成。";
     try {
-      const response = await fetch(`/query.${format}`, {
+      const response = await fetch("/api/query/export-preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sql, parameters }),
+        body: JSON.stringify({ sql, parameters, format }),
       });
+      const preview = await response.json();
+      if (request !== latestQueryExportRequest) return;
       if (!response.ok) {
-        const error = await response.json();
-        showQueryError(error);
-        throw new Error(error.error || `${format.toUpperCase()} 导出失败`);
+        throw new Error(preview.error || `${formatName} 导出预览失败`);
       }
-      const blob = await response.blob();
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = `sqlite-scout-query.${format}`;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      if (revision !== latestQueryResultRevision) {
+        closeQueryExportPreview();
+        return;
+      }
+      pendingQueryExport = { ...preview, sql, parameters, format, revision };
+      $("#query-export-summary").textContent = `最近一次成功运行的查询将完整导出为 ${formatName}；当前编辑器内容不会改变本次导出。`;
+      $("#query-export-row-count").textContent = `${preview.row_count} 行`;
+      $("#query-export-filename").textContent = preview.filename || `query.${format === "markdown" ? "md" : format}`;
+      $("#query-export-location").textContent = preview.location || `浏览器下载目录/${preview.filename || `query.${format}`}`;
+      $("#query-export-columns").textContent = Array.isArray(preview.columns) ? preview.columns.join(" · ") : "";
+      $("#query-export-confirm").disabled = false;
+      $("#query-export-status").textContent = "确认后将通过浏览器下载保存完整结果。";
       clearQueryError();
-      showNotice(`${format.toUpperCase()} 已下载。`, "success");
     } catch (error) {
-      showNotice(error.message, "error");
+      if (request === latestQueryExportRequest) {
+        $("#query-export-status").textContent = error.message;
+        $("#query-export-confirm").disabled = true;
+        showNotice(error.message, "error");
+      }
     }
+  };
+
+  const confirmQueryExport = () => {
+    const pending = pendingQueryExport;
+    if (!pending || pending.revision !== latestQueryResultRevision) {
+      closeQueryExportPreview();
+      return;
+    }
+    const suffix = pending.format === "markdown" ? "md" : pending.format;
+    const action = pending.download_url || `/query.${suffix}`;
+    queryExportForm.action = action;
+    queryExportForm.elements.namedItem("sql").value = pending.sql;
+    queryExportForm.elements.namedItem("parameters").value = JSON.stringify(pending.parameters);
+    queryExportForm.elements.namedItem("filename").value = pending.filename || `query.${suffix}`;
+    queryExportForm.submit();
+    $("#query-export-confirm").disabled = true;
+    $("#query-export-status").textContent = `已提交下载：${pending.filename || `query.${suffix}`}。`;
+    showNotice(`${queryExportFormatName(pending.format)} 文件已提交浏览器下载。`, "success");
   };
 
   const loadQueryHistory = async () => {
@@ -2392,6 +2458,9 @@
   $("#delete-query-bookmark").addEventListener("click", deleteQueryBookmark);
   $("#download-csv").addEventListener("click", () => downloadQuery("csv"));
   $("#download-json").addEventListener("click", () => downloadQuery("json"));
+  $("#download-markdown").addEventListener("click", () => downloadQuery("markdown"));
+  $("#query-export-confirm").addEventListener("click", confirmQueryExport);
+  $("#query-export-cancel").addEventListener("click", closeQueryExportPreview);
   $("#query-prev-page").addEventListener("click", () => queryPage > 1 && runQuery(queryPage - 1, latestSql, latestQueryParameters));
   $("#query-next-page").addEventListener("click", () => queryHasMore && runQuery(queryPage + 1, latestSql, latestQueryParameters));
   $("#query-source-table").addEventListener("change", (event) => loadQuerySourceFields(event.target.value));

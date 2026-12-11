@@ -1,0 +1,179 @@
+"""用真实临时 SQLite 数据库检查查询结果的三种完整导出。"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from sqlite_scout.db import SQLiteReader
+from sqlite_scout.query_runner import QueryRunner
+from sqlite_scout.web import create_app
+
+
+SQL = 'SELECT "编号", "姓名", "备注" FROM "同事" WHERE "编号" <= :上限 ORDER BY "编号"'
+
+
+def make_database(path: Path) -> None:
+    with sqlite3.connect(path) as connection:
+        connection.execute('CREATE TABLE "同事" ("编号" INTEGER, "姓名" TEXT, "备注" TEXT)')
+        connection.executemany(
+            'INSERT INTO "同事" VALUES (?, ?, ?)',
+            [
+                (1, "林小雨", "来自上海\n第二行 | <同事>"),
+                (2, "周宁", None),
+                *[(number, f"同事{number}", f"记录 {number}") for number in range(3, 605)],
+            ],
+        )
+
+
+class QueryExportTests(unittest.TestCase):
+    def test_streams_all_formats_and_preserves_empty_chinese_and_markdown_values(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "同事.sqlite"
+            make_database(database)
+            parameters = {"上限": 604}
+
+            with SQLiteReader(database) as reader:
+                runner = QueryRunner(reader)
+                first_page = runner.run(SQL, page=1, page_size=7, parameters=parameters)
+                self.assertEqual(first_page.columns, ["编号", "姓名", "备注"])
+                self.assertEqual(len(first_page.rows), 7)
+                self.assertTrue(first_page.has_more)
+                preview = runner.export_preview(SQL, parameters=parameters)
+                self.assertEqual(preview, {"columns": ["编号", "姓名", "备注"], "row_count": 604})
+
+                exported: dict[str, Path] = {}
+                for output_format, suffix in (("csv", ".csv"), ("json", ".json"), ("markdown", ".md")):
+                    destination = root / f"完整结果{suffix}"
+                    self.assertEqual(
+                        runner.export(SQL, destination, format=output_format, parameters=parameters),
+                        604,
+                    )
+                    exported[output_format] = destination
+
+                with exported["csv"].open(encoding="utf-8-sig", newline="") as handle:
+                    rows = list(csv.reader(handle))
+                self.assertEqual(rows[0], ["编号", "姓名", "备注"])
+                self.assertEqual(rows[1], ["1", "林小雨", "来自上海\n第二行 | <同事>"])
+                self.assertEqual(rows[2], ["2", "周宁", ""])
+                self.assertEqual(len(rows), 605)
+
+                document = json.loads(exported["json"].read_text(encoding="utf-8"))
+                self.assertEqual(document["columns"], ["编号", "姓名", "备注"])
+                self.assertEqual(document["rows"][0], [1, "林小雨", "来自上海\n第二行 | <同事>"])
+                self.assertEqual(document["rows"][1], [2, "周宁", None])
+                self.assertEqual(len(document["rows"]), 604)
+
+                markdown = exported["markdown"].read_text(encoding="utf-8")
+                self.assertIn("| 编号 | 姓名 | 备注 |", markdown)
+                self.assertIn(r"第二行 \| &lt;同事&gt;", markdown)
+                self.assertIn("| 2 | 周宁 | NULL |", markdown)
+                self.assertEqual(markdown.count("\n"), 606)
+
+                empty_sql = 'SELECT "姓名" AS "中文列名", "备注" FROM "同事" WHERE 0'
+                self.assertEqual(
+                    runner.export_preview(empty_sql),
+                    {"columns": ["中文列名", "备注"], "row_count": 0},
+                )
+                for output_format, path in exported.items():
+                    destination = root / f"空结果{path.suffix}"
+                    self.assertEqual(runner.export(empty_sql, destination, format=output_format), 0)
+                    if output_format == "csv":
+                        with destination.open(encoding="utf-8-sig", newline="") as handle:
+                            self.assertEqual(list(csv.reader(handle)), [["中文列名", "备注"]])
+                    elif output_format == "json":
+                        self.assertEqual(
+                            json.loads(destination.read_text(encoding="utf-8")),
+                            {"columns": ["中文列名", "备注"], "rows": []},
+                        )
+                    else:
+                        self.assertIn("| 中文列名 | 备注 |", destination.read_text(encoding="utf-8"))
+
+    def test_web_and_cli_preview_and_export_real_files_in_all_formats(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "同事.sqlite"
+            make_database(database)
+            parameters = {"上限": 3}
+            client = create_app(database).test_client()
+
+            for output_format, suffix, download_url in (
+                ("csv", ".csv", "/query.csv"),
+                ("json", ".json", "/query.json"),
+                ("markdown", ".md", "/query.md"),
+            ):
+                preview = client.post(
+                    "/api/query/export-preview",
+                    json={"sql": SQL, "parameters": parameters, "format": output_format},
+                )
+                self.assertEqual(preview.status_code, 200, preview.get_json())
+                self.assertEqual(preview.get_json()["sql"], SQL)
+                self.assertEqual(preview.get_json()["columns"], ["编号", "姓名", "备注"])
+                self.assertEqual(preview.get_json()["row_count"], 3)
+                self.assertEqual(preview.get_json()["filename"], f"query{suffix}")
+
+                response = client.post(download_url, json={"sql": SQL, "parameters": parameters})
+                self.assertEqual(response.status_code, 200, response.get_json())
+                body = response.get_data(as_text=True)
+                response.close()
+                if output_format == "csv":
+                    rows = list(csv.reader(io.StringIO(body.lstrip("\ufeff"), newline="")))
+                    self.assertEqual(rows[0], ["编号", "姓名", "备注"])
+                    self.assertEqual(rows[1], ["1", "林小雨", "来自上海\n第二行 | <同事>"])
+                    self.assertEqual(rows[2], ["2", "周宁", ""])
+                    self.assertEqual(len(rows), 4)
+                elif output_format == "json":
+                    data = json.loads(body)
+                    self.assertEqual(data["columns"], ["编号", "姓名", "备注"])
+                    self.assertEqual(data["rows"], [[1, "林小雨", "来自上海\n第二行 | <同事>"], [2, "周宁", None], [3, "同事3", "记录 3"]])
+                else:
+                    self.assertIn(r"第二行 \| &lt;同事&gt;", body)
+                    self.assertEqual(body.count("\n"), 5)
+
+            environment = os.environ.copy()
+            environment["PYTHONPATH"] = os.pathsep.join(
+                part for part in (str(Path(__file__).resolve().parents[1] / "src"), environment.get("PYTHONPATH", "")) if part
+            )
+            environment["SQLITE_SCOUT_DATA_DIR"] = str(root / "app-data")
+            for output_format, suffix in (("csv", ".csv"), ("json", ".json"), ("markdown", ".md")):
+                destination = root / f"cli-export{suffix}"
+                command = [
+                    sys.executable, "-m", "sqlite_scout", "query", str(database), SQL,
+                    "--param", "上限=3", "--export", str(destination), "--format", output_format,
+                ]
+                result = subprocess.run(command, env=environment, capture_output=True, text=True, check=True)
+                self.assertIn("当前查询：", result.stdout)
+                self.assertIn("共 3 行", result.stdout)
+                self.assertIn(destination.name, result.stdout)
+                self.assertIn(str(destination.resolve()), result.stdout)
+                if output_format == "csv":
+                    with destination.open(encoding="utf-8-sig", newline="") as handle:
+                        self.assertEqual(list(csv.reader(handle))[2], ["2", "周宁", ""])
+                elif output_format == "json":
+                    self.assertEqual(
+                        json.loads(destination.read_text(encoding="utf-8"))["rows"][1], [2, "周宁", None]
+                    )
+                else:
+                    self.assertIn("| 2 | 周宁 | NULL |", destination.read_text(encoding="utf-8"))
+
+            legacy_path = root / "legacy.csv"
+            subprocess.run(
+                [sys.executable, "-m", "sqlite_scout", "query", str(database), SQL,
+                 "--param", "上限=3", "--csv", str(legacy_path)],
+                env=environment, capture_output=True, text=True, check=True,
+            )
+            with legacy_path.open(encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(len(list(csv.reader(handle))), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

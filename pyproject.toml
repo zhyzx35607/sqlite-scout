@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sqlite-scout"
 version = "1.0.0"
-description = "本地只读 SQLite 浏览、查询与 CSV 导出工具"
+description = "本地只读 SQLite 浏览、查询及 CSV、JSON、Markdown 导出工具"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{name = "SQLite Scout contributors"}]

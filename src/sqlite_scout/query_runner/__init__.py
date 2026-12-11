@@ -1,13 +1,9 @@
 """分页执行只读 SQL，并管理查询导出与本机历史记录。"""
 from __future__ import annotations
 
-import base64
-import csv
-import json
 import os
 import re
 import sqlite3
-import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -16,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 
 from ..db import SQLiteReader, execute_read_only_query
+from ..query_export import export_query, preview_query
 
 
 @dataclass
@@ -95,63 +92,23 @@ class QueryRunner:
         format: str,
         parameters: Mapping[str, Any] | None = None,
     ) -> int:
-        """将完整查询结果流式写入 CSV 或 JSON，返回数据行数。"""
-        output_format = format.casefold()
-        if output_format not in {"csv", "json"}:
-            raise ValueError("导出格式必须是 csv 或 json")
-        path = Path(destination).expanduser()
-        path.parent.mkdir(parents=True, exist_ok=True)
-
-        cursor: sqlite3.Cursor | None = None
-        temporary_path: Path | None = None
+        """将完整查询结果流式写入 CSV、JSON 或 Markdown，返回数据行数。"""
         try:
-            cursor = execute_read_only_query(self.reader.connection, sql, parameters)
-            columns = [str(description[0]) for description in (cursor.description or [])]
-            if not columns:
-                raise ValueError("该语句没有可导出的查询结果")
-
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8-sig" if output_format == "csv" else "utf-8",
-                newline="",
-                dir=path.parent,
-                prefix=f".{path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as handle:
-                temporary_path = Path(handle.name)
-                if output_format == "csv":
-                    writer = csv.writer(handle)
-                    writer.writerow(columns)
-                    row_count = 0
-                    while rows := cursor.fetchmany(500):
-                        writer.writerows(rows)
-                        row_count += len(rows)
-                else:
-                    handle.write('{"columns":')
-                    json.dump(columns, handle, ensure_ascii=False)
-                    handle.write(',"rows":[')
-                    row_count = 0
-                    first = True
-                    while rows := cursor.fetchmany(500):
-                        for row in rows:
-                            if not first:
-                                handle.write(",")
-                            json.dump([_json_value(value) for value in row], handle, ensure_ascii=False)
-                            first = False
-                        row_count += len(rows)
-                    handle.write("]}\n")
-
-            os.replace(temporary_path, path)
-            temporary_path = None
-            return row_count
+            return export_query(self.reader, sql, destination, format=format, parameters=parameters)
         except (ValueError, sqlite3.Error) as exc:
             raise _query_error(sql, exc) from exc
-        finally:
-            if cursor is not None:
-                cursor.close()
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+
+    def export_preview(
+        self,
+        sql: str,
+        *,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """返回完整结果的列名与行数，供写入文件前展示。"""
+        try:
+            return preview_query(self.reader, sql, parameters=parameters)
+        except (ValueError, sqlite3.Error) as exc:
+            raise _query_error(sql, exc) from exc
 
 
 class QueryHistoryStore:
@@ -250,12 +207,6 @@ def _query_error(sql: str, error: Exception) -> QueryError:
     line = normalized_prefix.count("\n") + 1
     column = len(normalized_prefix.rsplit("\n", 1)[-1]) + 1
     return QueryError(str(error), line=line, column=column)
-
-
-def _json_value(value: Any) -> Any:
-    if isinstance(value, bytes):
-        return {"$type": "blob", "base64": base64.b64encode(value).decode("ascii")}
-    return value
 
 
 def build_select(table: str, columns: Sequence[str] | None = None) -> str:

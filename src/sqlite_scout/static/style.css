@@ -225,7 +225,7 @@ button:disabled { opacity: .4; cursor: default; }
 .related-query pre { overflow: auto; margin: 8px 0 0; padding: 11px; border-radius: 5px; background: #f5f8fa; color: #334c60; font: 10px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .query-panel { padding-bottom: 16px; }
 .query-heading { margin-bottom: 12px; }
-.query-actions { display: flex; gap: 7px; }
+.query-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
 .query-actions button { font-size: 11px; font-weight: 650; }
 .query-actions .primary { background: var(--blue); border-color: var(--blue); color: #fff; }
 .query-actions .primary span { opacity: .75; font-size: 9px; margin-left: 5px; }
@@ -256,6 +256,18 @@ textarea { display: block; width: 100%; min-height: 104px; resize: vertical; pad
 .query-bookmark-fields input:focus, .query-bookmark-controls select:focus { outline: 2px solid #b8d8ef; outline-offset: 1px; }
 .query-bookmark-hint { margin: 7px 0 0; color: var(--muted); font-size: 10px; }
 .query-result-meta { margin: 10px 2px 0; color: var(--muted); font-size: 10px; }
+.query-export-preview { margin-top: 12px; padding: 14px; border: 1px solid #b8d8ef; border-radius: 6px; background: #f5faff; }
+.query-export-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.query-export-heading h3 { margin: 0; font-size: 13px; }
+.query-export-heading p, .query-export-status { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.query-export-heading button, .query-export-actions button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 5px; background: #fff; cursor: pointer; white-space: nowrap; }
+.query-export-actions .primary { border-color: var(--blue); background: var(--blue); color: #fff; }
+.query-export-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 14px 0; font-size: 11px; }
+.query-export-details dt { margin-bottom: 4px; color: var(--muted); }
+.query-export-details dd { margin: 0; overflow-wrap: anywhere; font-weight: 600; }
+.query-export-sql { margin: 12px 0; font-size: 11px; }
+.query-export-sql p { margin: 0 0 6px; color: var(--muted); }
+.query-export-sql pre { max-height: 160px; margin: 6px 0 0; padding: 9px; border-radius: 5px; overflow: auto; background: #fff; color: #23435a; font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .query-pager { display: flex; align-items: center; justify-content: flex-end; gap: 9px; padding-top: 10px; color: var(--muted); font-size: 10px; }
 .query-pager button { width: 29px; height: 29px; border: 1px solid var(--line); border-radius: 5px; padding: 0; background: #fff; font-size: 20px; line-height: 1; cursor: pointer; }
 .sample-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 9px 0 14px; color: var(--muted); font-size: 10px; }

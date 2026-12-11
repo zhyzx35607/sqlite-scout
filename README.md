@@ -1,6 +1,6 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON，并在确认字段变更后更新数据库中的单条记录。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON、Markdown，并在确认字段变更后更新数据库中的单条记录。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
 
 ## 安装与第一次运行
 
@@ -39,7 +39,7 @@ sqlite-scout open /path/to/your.sqlite
 - 在记录详情中预览字段修改，查看前后差异并生成可复制的 `UPDATE`、`INSERT` 或 `DELETE` SQL；
 - 在“结构图”中缩放、按表名搜索，查看字段、主键、索引与外键关系；没有显式外键的表也完整展示，可直接打开表数据或 SQL 编辑器，并导出 SVG、HTML；
 - 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史；点击“查看查询计划”可按父子关系浏览 SQLite 实际返回的步骤、查看全表扫描和索引使用，并展开原始计划文本；也可收藏带中文名称与备注的常用 SQL，稍后再次执行；
-- 从表名与字段生成基础查询，定位 SQL 错误，并将查询结果导出为 CSV 或 JSON；
+- 从表名与字段生成基础查询，定位 SQL 错误，并将完整查询结果导出为 CSV、JSON 或 Markdown；
 - 从当前查询结果选择横轴、纵轴和聚合方式，预览柱状图、折线图或散点图，并下载 PNG 图片；
 - 在“查询笔记”中创建、编辑、复制和删除具名 SQL 查询，保存命名参数的中文说明，再次打开时填写参数即可运行并下载结果；
 - 普通浏览、分析和查询使用只读连接；只有确认记录编辑时才会执行写入。
@@ -365,20 +365,28 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
 
 结果以分页表格显示，并报告执行耗时。网页的 SQL 编辑器提供相同的只读查询能力，支持翻页、查看历史记录、重新打开历史 SQL，以及从当前表或字段生成查询；SQL 语法错误会显示错误位置，便于返回编辑器修正。
 
-在 SQL 编辑器的“已保存查询”区域可为当前 SQL 创建具名查询，并为 `:customer_id`、`:start_date` 等 SQLite 命名参数填写中文说明。以后从列表打开查询，填写生成的参数输入项后即可运行；修改名称并保存可完成重命名，也可删除查询。参数值通过 SQLite 绑定传入，结果仍显示在现有分页表格中，并可使用编辑器的 CSV 或 JSON 按钮导出。已保存查询存放在 SQLite Scout 本机数据目录，应用重启后仍可打开。
+在 SQL 编辑器的“已保存查询”区域可为当前 SQL 创建具名查询，并为 `:customer_id`、`:start_date` 等 SQLite 命名参数填写中文说明。以后从列表打开查询，填写生成的参数输入项后即可运行；修改名称并保存可完成重命名，也可删除查询。参数值通过 SQLite 绑定传入，已保存查询存放在 SQLite Scout 本机数据目录，应用重启后仍可打开。
 
-导出时可指定 CSV 或 JSON 文件：
+运行查询后，结果表提供“下载 CSV”“下载 JSON”和“下载 Markdown”按钮。下载前会显示最近一次成功运行的 SQL、查询参数（如有）、完整结果行数、文件名以及浏览器下载位置；检查信息后点击“确认下载”。导出时会使用最近一次运行的 SQL 和参数重新执行查询，编辑器草稿不会改变导出内容；如果确认下载前数据库内容发生变化，实际文件的行数和内容可能随之变化。分页只影响网页展示，导出会从头读取完整结果。
+
+SQL 查询以只读方式执行，导出采用流式写入，不会把全部结果留在内存中。三种格式都保留结果列顺序和中文内容。CSV 使用带 UTF-8 BOM 的文件，便于电子表格识别中文；CSV 中 SQL `NULL` 写为空单元格。JSON 使用 `{"columns": [...], "rows": [...]}` 结构，并将 SQL `NULL` 写为 `null`。Markdown 生成表格，SQL `NULL` 显示为 `NULL`，同时转义单元格中的管道符、换行和 HTML 特殊字符。无论结果有多行，行数都是导出开始前通过只读查询完整统计的。
+
+CLI 可使用 `--export 文件` 导出完整结果，支持 `csv`、`json` 和 `markdown`（也接受 `md`）：
 
 ```bash
+python examples/query_notebook/create_demo.py
 sqlite-scout query examples/query_notebook/orders.sqlite \
-  "SELECT order_id, order_date, total_amount FROM orders ORDER BY order_id" \
-  --format csv --output /tmp/orders.csv
+  "SELECT order_id, customer_name, status, total_amount FROM orders JOIN customers USING (customer_id) ORDER BY order_id" \
+  --export /tmp/客户订单.csv --format csv
 sqlite-scout query examples/query_notebook/orders.sqlite \
-  "SELECT order_id, order_date, total_amount FROM orders ORDER BY order_id" \
-  --format json --output /tmp/orders.json
+  "SELECT order_id, customer_name, status, total_amount FROM orders JOIN customers USING (customer_id) ORDER BY order_id" \
+  --export /tmp/客户订单.json --format json
+sqlite-scout query examples/query_notebook/orders.sqlite \
+  "SELECT order_id, customer_name, status, total_amount FROM orders JOIN customers USING (customer_id) ORDER BY order_id" \
+  --export /tmp/客户订单.md --format markdown
 ```
 
-`--csv` 可作为 CSV 输出的简写。CLI 和网页都可以查看历史查询并通过编号重新打开。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。首次使用查询示例数据库时，先运行 `python examples/query_notebook/create_demo.py`；该脚本生成包含 `customers` 和 `orders` 两张表的本地订单库。更多数据说明见[客户订单参数查询示例](examples/query_notebook/README.md)。
+导出前，CLI 会显示当前 SQL、参数（如有）、完整结果行数、文件名和输出位置；随后使用该 SQL 和参数重新执行查询，若数据库在这段时间内发生变化，实际文件的行数和内容可能随之变化。完成后报告实际导出的行数与格式。未指定 `--format` 时按扩展名推断 `.json`、`.md` 或 `.markdown`，其他扩展名默认 CSV；显式格式优先。现有 `--csv 文件` 和 `--output 文件` 参数继续可用，也可配合 `--format` 导出其他格式。CLI 和网页都可以查看历史查询并通过编号重新打开。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。更多数据说明见[客户订单参数查询示例](examples/query_notebook/README.md)。
 
 ## 查看 SQL 查询计划
 

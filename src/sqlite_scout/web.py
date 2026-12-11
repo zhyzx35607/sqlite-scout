@@ -10,9 +10,11 @@ import base64
 import csv
 import io
 import json
+import os
 import re
 import sqlite3
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -442,87 +444,86 @@ def _query_payload(
         }
 
 
-def _stream_csv_response(
-    path: str | Path,
-    sql: str,
-    parameters: dict[str, Any] | None = None,
-) -> Response:
-    statement = _validate_read_only(sql)
-    connection = _connect(path)
-    connection.set_authorizer(_read_only_authorizer)
-    try:
-        cursor = execute_read_only_query(connection, statement, parameters or {})
-        columns = [description[0] for description in (cursor.description or [])]
-        if not columns:
-            raise ValueError("该语句没有可导出的查询结果。")
-    except Exception:
-        connection.close()
-        raise
+def _query_export_request(body: Any) -> tuple[str, dict[str, Any]]:
+    """解析 JSON 或原生表单下载请求。"""
+    if not isinstance(body, Mapping):
+        raise ValueError("查询请求格式无效。")
 
-    def chunks():
-        output = io.StringIO(newline="")
-        writer = csv.writer(output)
+    sql = body.get("sql", "")
+    if not isinstance(sql, str):
+        raise ValueError("查询请求格式无效。")
+    parameters = body.get("parameters", {})
+    if isinstance(parameters, str):
         try:
-            writer.writerow(columns)
-            yield "\ufeff" + output.getvalue()
-            while rows := cursor.fetchmany(_CSV_CHUNK_SIZE):
-                output.seek(0)
-                output.truncate(0)
-                writer.writerows(
-                    [[value.hex() if isinstance(value, bytes) else value for value in row] for row in rows]
-                )
-                yield output.getvalue()
-        finally:
-            connection.close()
-
-    response = Response(chunks(), mimetype="text/csv; charset=utf-8")
-    response.headers["Content-Disposition"] = "attachment; filename=sqlite-scout-query.csv"
-    return response
+            parameters = json.loads(parameters or "{}")
+        except json.JSONDecodeError as exc:
+            raise ValueError("查询参数格式无效。") from exc
+    if not isinstance(parameters, dict) or any(
+        isinstance(value, (dict, list)) for value in parameters.values()
+    ):
+        raise ValueError("查询参数格式无效。")
+    return sql, parameters
 
 
-def _stream_json_response(
-    path: str | Path,
+def _export_filename(value: Any, output_format: str) -> str:
+    """保留用户指定的文件名，同时剥离路径与不匹配的扩展名。"""
+    extension = {"csv": ".csv", "json": ".json", "markdown": ".md"}.get(output_format)
+    if extension is None:
+        raise ValueError("导出格式必须是 CSV、JSON 或 Markdown。")
+    candidate = value if isinstance(value, str) else ""
+    candidate = re.sub(r"[\x00-\x1f\x7f]", "_", candidate).replace("\\", "/").split("/")[-1]
+    if not candidate:
+        return f"query{extension}"
+    stem = Path(candidate).stem.strip(" .") or "query"
+    return f"{stem}{extension}"
+
+
+def _query_export_response(
+    database: str | Path,
     sql: str,
-    parameters: dict[str, Any] | None = None,
+    parameters: dict[str, Any],
+    output_format: str,
+    filename: str,
 ) -> Response:
+    """先分块写入临时文件，再由 WSGI 文件响应交给浏览器保存。"""
     statement = _validate_read_only(sql)
-    connection = _connect(path)
-    connection.set_authorizer(_read_only_authorizer)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix="sqlite-scout-query-", suffix=Path(filename).suffix
+    )
+    os.close(descriptor)
+    temporary_path = Path(temporary_name)
     try:
-        cursor = execute_read_only_query(connection, statement, parameters)
-        columns = [description[0] for description in (cursor.description or [])]
-        if not columns:
-            raise ValueError("该语句没有可导出的查询结果。")
+        with SQLiteReader(database) as reader:
+            reader.connection.set_authorizer(_read_only_authorizer)
+            row_count = QueryRunner(reader).export(
+                statement,
+                temporary_path,
+                format=output_format,
+                parameters=parameters,
+            )
+        mimetype = {
+            "csv": "text/csv; charset=utf-8",
+            "json": "application/json; charset=utf-8",
+            "markdown": "text/markdown; charset=utf-8",
+        }[output_format]
+        def chunks():
+            try:
+                with temporary_path.open("rb") as handle:
+                    while chunk := handle.read(64 * 1024):
+                        yield chunk
+            finally:
+                temporary_path.unlink(missing_ok=True)
+
+        response = Response(chunks(), mimetype=mimetype)
+        response.content_length = temporary_path.stat().st_size
+        response.headers["Content-Disposition"] = _attachment_header(filename)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-SQLite-Scout-Row-Count"] = str(row_count)
+        response.call_on_close(lambda: temporary_path.unlink(missing_ok=True))
+        return response
     except Exception:
-        connection.close()
+        temporary_path.unlink(missing_ok=True)
         raise
-
-    def chunks():
-        try:
-            yield '{"columns":'
-            yield json.dumps(columns, ensure_ascii=False)
-            yield ',"rows":['
-            first = True
-            while rows := cursor.fetchmany(_CSV_CHUNK_SIZE):
-                for row in rows:
-                    if not first:
-                        yield ","
-                    first = False
-                    values = [
-                        {"$type": "blob", "base64": base64.b64encode(value).decode("ascii")}
-                        if isinstance(value, bytes)
-                        else value
-                        for value in row
-                    ]
-                    yield json.dumps(values, ensure_ascii=False)
-            yield "]}\n"
-        finally:
-            cursor.close()
-            connection.close()
-
-    response = Response(chunks(), mimetype="application/json; charset=utf-8")
-    response.headers["Content-Disposition"] = "attachment; filename=sqlite-scout-query.json"
-    return response
 
 
 def _group_summary_csv_response(result: Any) -> Response:
@@ -616,7 +617,9 @@ def create_app(db_path: str | Path) -> Flask:
         }
 
     def export_notebook_query(query: dict[str, Any], parameters: dict[str, Any]) -> Response:
-        return _stream_csv_response(database, query["sql"], parameters)
+        return _query_export_response(
+            database, query["sql"], parameters, "csv", "sqlite-scout-query.csv"
+        )
 
     app.register_blueprint(
         create_query_notebook_blueprint(QueryNotebookStore(), run_notebook_query, export_notebook_query),
@@ -1230,6 +1233,50 @@ def create_app(db_path: str | Path) -> Flask:
         except (TypeError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 
+    @app.post("/api/query/export-preview")
+    def query_export_preview_api() -> Response:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("sql", ""), str):
+            return jsonify({"error": "查询请求格式无效。"}), 400
+        sql = body.get("sql", "")
+        parameters = body.get("parameters", {})
+        output_format = body.get("format", "csv")
+        if not isinstance(parameters, dict) or any(
+            isinstance(value, (dict, list)) for value in parameters.values()
+        ):
+            return jsonify({"error": "查询参数格式无效。"}), 400
+        if not isinstance(output_format, str):
+            return jsonify({"error": "导出格式无效。"}), 400
+        output_format = output_format.casefold()
+        try:
+            filename = _export_filename(body.get("filename"), output_format)
+            statement = _validate_read_only(sql)
+            with SQLiteReader(database) as reader:
+                reader.connection.set_authorizer(_read_only_authorizer)
+                preview = QueryRunner(reader).export_preview(statement, parameters=parameters)
+            download_url = {
+                "csv": "/query.csv",
+                "json": "/query.json",
+                "markdown": "/query.md",
+            }[output_format]
+            return jsonify({
+                "sql": statement,
+                "columns": preview["columns"],
+                "row_count": preview["row_count"],
+                "format": output_format,
+                "filename": filename,
+                "download_url": download_url,
+                "location": f"浏览器下载目录/{filename}",
+            })
+        except QueryError as exc:
+            payload = {"error": str(exc)}
+            if exc.location:
+                payload["location"] = exc.location
+                payload.update(exc.location)
+            return jsonify(payload), 400
+        except (TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+
     @app.post("/api/query-plan")
     def query_plan_api() -> Response:
         body = request.get_json(silent=True)
@@ -1331,40 +1378,32 @@ def create_app(db_path: str | Path) -> Flask:
         except (KeyError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 
-    @app.route("/query.csv", methods=["GET", "POST"])
-    def query_csv() -> Response:
-        sql = request.args.get("sql", "") if request.method == "GET" else (request.form.get("sql", ""))
-        parameters: dict[str, Any] = {}
-        if request.is_json:
-            body = request.get_json(silent=True) or {}
-            if isinstance(body, dict):
-                sql = body.get("sql", "")
-                supplied = body.get("parameters", {})
-                if not isinstance(supplied, dict):
-                    return jsonify({"error": "查询参数格式无效。"}), 400
-                parameters = supplied
+    @app.route("/query.<output_extension>", methods=["GET", "POST"])
+    def query_export(output_extension: str) -> Response:
+        output_format = {"csv": "csv", "json": "json", "md": "markdown"}.get(
+            output_extension.casefold()
+        )
+        if output_format is None:
+            return jsonify({"error": "导出格式必须是 CSV、JSON 或 Markdown。"}), 404
+        body = request.get_json(silent=True) if request.is_json else (
+            request.args if request.method == "GET" else request.form
+        )
         try:
-            response = _stream_csv_response(database, str(sql), parameters)
-            query_history.record(str(sql), database)
-            return response
-        except (ValueError, sqlite3.Error) as exc:
-            return jsonify({"error": str(exc)}), 400
-
-    @app.post("/query.json")
-    def query_json() -> Response:
-        body = request.get_json(silent=True)
-        if not isinstance(body, dict) or not isinstance(body.get("sql", ""), str):
-            return jsonify({"error": "查询请求格式无效。"}), 400
-        sql = body.get("sql", "")
-        parameters = body.get("parameters", {})
-        if not isinstance(parameters, dict) or any(
-            isinstance(value, (dict, list)) for value in parameters.values()
-        ):
-            return jsonify({"error": "查询参数格式无效。"}), 400
-        try:
-            response = _stream_json_response(database, sql, parameters)
+            sql, parameters = _query_export_request(body)
+            if not sql:
+                raise ValueError("请输入 SQL 查询。")
+            filename = _export_filename(body.get("filename"), output_format)
+            response = _query_export_response(
+                database, sql, parameters, output_format, filename
+            )
             query_history.record(sql, database)
             return response
+        except QueryError as exc:
+            payload = {"error": str(exc)}
+            if exc.location:
+                payload["location"] = exc.location
+                payload.update(exc.location)
+            return jsonify(payload), 400
         except (TypeError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 
