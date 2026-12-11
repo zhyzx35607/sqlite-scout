@@ -41,6 +41,8 @@
   let latestSql = "";
   let latestQueryRequest = 0;
   let latestChangeSqlRequest = 0;
+  let latestRecordUpdateRequest = 0;
+  let pendingRecordUpdateChanges = null;
   let queryPage = 1;
   let queryPageSize = 50;
   let queryHasMore = false;
@@ -727,6 +729,20 @@
     return latestChangeSqlRequest;
   };
 
+  const clearRecordUpdatePreview = () => {
+    latestRecordUpdateRequest += 1;
+    pendingRecordUpdateChanges = null;
+    $("#record-update-preview").classList.add("hidden");
+    $("#record-update-diff-body").innerHTML = "";
+    return latestRecordUpdateRequest;
+  };
+
+  const setRecordEditMode = (editing) => {
+    $("#record-editor").classList.toggle("hidden", !editing);
+    $("#start-record-edit").classList.toggle("hidden", editing);
+    if (!editing) clearRecordUpdatePreview();
+  };
+
   const recordUrl = (table, key) => `/api/record/${encodeURIComponent(table)}?key=${encodeURIComponent(JSON.stringify(key))}`;
 
   const openRecord = async (table, key) => {
@@ -751,6 +767,7 @@
 
   const renderRecord = (view) => {
     const payload = view.payload;
+    $("#confirm-record-update").disabled = false;
     $("#record-title").textContent = `${payload.table} · 记录详情`;
     const previousKind = viewHistory.at(-1)?.view.kind;
     $("#record-back").textContent = previousKind === "related" ? "返回关联记录列表" : "返回表数据";
@@ -759,6 +776,8 @@
       return `<div class="record-field"><dt>${escapeHtml(name)}</dt><dd>${escapeHtml(valueText(value))}</dd></div>`;
     });
     $("#record-fields").innerHTML = fields.length ? fields.join("") : `<div class="empty">该记录没有可展示的字段。</div>`;
+    setRecordEditMode(false);
+    $("#record-editor-box").classList.toggle("hidden", !payload.can_edit);
 
     const values = payload.values || {};
     const editableColumns = payload.writable_columns || payload.columns || Object.keys(values);
@@ -769,8 +788,9 @@
         if (value === null || value === undefined) inputValue = "NULL";
         else if (typeof value === "object" && value.base64 !== undefined) inputValue = `BLOB:${value.base64}`;
         else if (typeof value === "string") inputValue = `TEXT:${value}`;
+        else if (typeof value === "boolean") inputValue = `BOOLEAN:${value}`;
         else inputValue = String(value);
-        return `<label class="change-field"><span>${escapeHtml(name)}</span><textarea data-column="${escapeAttribute(name)}" rows="2" spellcheck="false">${escapeHtml(inputValue)}</textarea><small>文本以 TEXT: 开头；输入 NULL 表示空值；整数、小数和 BLOB:base64 可直接填写。</small></label>`;
+        return `<label class="change-field"><span>${escapeHtml(name)}</span><textarea data-column="${escapeAttribute(name)}" rows="2" spellcheck="false">${escapeHtml(inputValue)}</textarea><small>文本使用 TEXT: 前缀；数值可直接填写；输入 NULL 表示空值，BOOLEAN:true/false 表示布尔值。</small></label>`;
       }).join("")
       : `<p class="empty">此记录没有可编辑字段。</p>`;
     clearChangeSqlPreview();
@@ -839,6 +859,35 @@
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "生成 SQL 失败");
     return payload;
+  };
+
+  const requestRecordUpdate = async (view, changes) => {
+    if (!view || view.kind !== "record") throw new Error("请先打开一条记录。");
+    const response = await fetch(`/api/record/${encodeURIComponent(view.table)}/update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: view.key, changes }),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "更新记录失败");
+    return payload;
+  };
+
+  const editorChanges = () => {
+    const changes = Object.create(null);
+    $("#record-edit-fields").querySelectorAll("textarea[data-column]").forEach((field) => {
+      changes[field.dataset.column] = field.value;
+    });
+    return changes;
+  };
+
+  const renderRecordUpdatePreview = (payload, changes) => {
+    const differences = payload.differences || [];
+    pendingRecordUpdateChanges = changes;
+    $("#record-update-diff-body").innerHTML = differences.map((difference) =>
+      `<tr><th>${escapeHtml(difference.column)}</th><td>${escapeHtml(valueText(difference.before))}</td><td>${escapeHtml(valueText(difference.after))}</td></tr>`
+    ).join("");
+    $("#record-update-preview").classList.remove("hidden");
   };
 
   const renderChangeSql = (payload, showDiff) => {
@@ -1986,7 +2035,61 @@
   });
   $("#manual-relation-form").addEventListener("submit", saveManualRelation);
   $("#record-back").addEventListener("click", restorePreviousView);
-  $("#record-edit-fields").addEventListener("input", clearChangeSqlPreview);
+  $("#record-edit-fields").addEventListener("input", () => {
+    clearChangeSqlPreview();
+    clearRecordUpdatePreview();
+  });
+  $("#start-record-edit").addEventListener("click", () => setRecordEditMode(true));
+  $("#cancel-record-edit").addEventListener("click", () => {
+    if (currentView && currentView.kind === "record") renderRecord(currentView);
+  });
+  $("#preview-record-update").addEventListener("click", async () => {
+    const view = currentView;
+    if (!view || view.kind !== "record") return;
+    const requestId = clearRecordUpdatePreview();
+    const changes = editorChanges();
+    try {
+      const payload = await requestChangeSql("update", changes);
+      if (requestId !== latestRecordUpdateRequest || currentView !== view) return;
+      renderRecordUpdatePreview(payload, changes);
+      showNotice(`已预览 ${payload.differences.length} 个字段的变更。`, "success");
+    } catch (error) {
+      if (requestId === latestRecordUpdateRequest && currentView === view) {
+        showNotice(error.message, "error");
+      }
+    }
+  });
+  $("#confirm-record-update").addEventListener("click", async () => {
+    const view = currentView;
+    const changes = pendingRecordUpdateChanges;
+    if (!view || view.kind !== "record" || !changes) return;
+    const requestId = ++latestRecordUpdateRequest;
+    pendingRecordUpdateChanges = null;
+    const fields = $("#record-edit-fields").querySelectorAll("textarea[data-column]");
+    fields.forEach((field) => { field.disabled = true; });
+    $("#confirm-record-update").disabled = true;
+    try {
+      const result = await requestRecordUpdate(view, changes);
+      if (requestId !== latestRecordUpdateRequest || currentView !== view) return;
+      currentView = {
+        ...view,
+        key: result.record.record_key,
+        payload: result.record,
+      };
+      renderRecord(currentView);
+      showNotice(`已更新 ${result.affected_rows} 条记录。`, "success");
+    } catch (error) {
+      if (requestId === latestRecordUpdateRequest && currentView === view) {
+        fields.forEach((field) => { field.disabled = false; });
+        $("#confirm-record-update").disabled = false;
+        showNotice(error.message, "error");
+      }
+    }
+  });
+  $("#revise-record-update").addEventListener("click", () => {
+    clearRecordUpdatePreview();
+    $("#record-edit-fields").querySelector("textarea[data-column]")?.focus();
+  });
   $("#build-update-sql").addEventListener("click", async () => {
     const requestId = clearChangeSqlPreview();
     try {

@@ -19,7 +19,7 @@ from urllib.parse import quote
 from flask import Flask, Response, jsonify, redirect, render_template, request
 
 from .db import DatabaseError, SQLiteReader, execute_read_only_query
-from .change_sql_builder import build_delete_sql, build_insert_sql, build_update_sql
+from .change_sql_builder import build_delete_sql, build_insert_sql, build_update_sql, value_differences
 from .group_summary import run_group_summary
 from .related_records import record_payload as _record_payload
 from .related_records import record_key_fields as _record_key_fields
@@ -40,6 +40,8 @@ from .table_browser import browse_table as _browse_table
 from .table_browser import build_browse_query as _build_browse_query
 from .table_browser import csv_value as _csv_browser_value
 from .table_browser import list_tables as _list_browser_tables
+from .row_editor import parse_field_value as _parse_field_value
+from .row_editor import update_record as _update_record
 
 _QUERY_PREVIEW_LIMIT = 2000
 _CSV_CHUNK_SIZE = 500
@@ -58,6 +60,14 @@ def _connect(path: str | Path) -> sqlite3.Connection:
     connection = sqlite3.connect(_sqlite_uri(path), uri=True, timeout=5)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA query_only = ON")
+    return connection
+
+
+def _connect_writable(path: str | Path) -> sqlite3.Connection:
+    """为确认后的单条记录更新打开可写连接。"""
+
+    connection = sqlite3.connect(Path(path).expanduser().resolve(), timeout=5)
+    connection.row_factory = sqlite3.Row
     return connection
 
 
@@ -811,6 +821,33 @@ def create_app(db_path: str | Path) -> Flask:
                     for column in connection.execute(f"PRAGMA table_xinfo({_identifier(table)})")
                     if int(column[6]) == 0
                 ]
+                primary_key, rowid_column = _record_key_fields(connection, table)
+                if primary_key:
+                    locator_columns = primary_key
+                    locator_values = [key[column] for column in primary_key]
+                    locator = " AND ".join(f"{_identifier(column)} IS ?" for column in locator_columns)
+                elif rowid_column and set(key) == {"__rowid__"}:
+                    locator = f"{_identifier(rowid_column)} IS ?"
+                    locator_values = [key["__rowid__"]]
+                else:
+                    locator = ""
+                    locator_values = []
+                matches = (
+                    connection.execute(
+                        f"SELECT 1 FROM {_identifier(table)} WHERE {locator} LIMIT 2",
+                        locator_values,
+                    ).fetchall()
+                    if locator
+                    else []
+                )
+                object_type = connection.execute(
+                    "SELECT type FROM sqlite_master WHERE name = ? AND name NOT GLOB 'sqlite_*'",
+                    (table,),
+                ).fetchone()
+                payload["can_edit"] = bool(
+                    object_type and object_type[0] == "table" and len(matches) == 1
+                    and payload["writable_columns"]
+                )
             payload["values"] = {
                 column: _json_value(value) for column, value in payload["values"].items()
             }
@@ -820,6 +857,85 @@ def create_app(db_path: str | Path) -> Flask:
         except (KeyError, ValueError, json.JSONDecodeError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
+
+    @app.post("/api/record/<path:table>/update")
+    def record_update_api(table: str) -> Response:
+        body = request.get_json(silent=True)
+        try:
+            if not isinstance(body, dict):
+                raise ValueError("请求内容必须是 JSON 对象")
+            encoded_key = body.get("key")
+            changes = body.get("changes")
+            if not isinstance(encoded_key, dict):
+                raise ValueError("记录主键必须是 JSON 对象")
+            if not isinstance(changes, dict):
+                raise ValueError("修改值必须是 JSON 对象")
+            key = _decode_record_key(encoded_key)
+
+            with _connect_writable(database) as connection:
+                original = _record_payload(connection, table, key, db_path=database)
+                primary_key, rowid_column = _record_key_fields(connection, table)
+                schema = connection.execute(
+                    f"PRAGMA table_xinfo({_identifier(table)})"
+                ).fetchall()
+                writable_columns = {
+                    str(column[1]) for column in schema if int(column[6]) == 0
+                }
+                declared_types = {
+                    str(column[1]): str(column[2] or "") for column in schema
+                }
+                normalized = {}
+                for column, value in changes.items():
+                    if column not in writable_columns:
+                        raise ValueError(f"字段不可修改：{column}")
+                    normalized[column] = _parse_field_value(
+                        value,
+                        original["values"].get(column),
+                        declared_types.get(column, ""),
+                    )
+
+                differences = value_differences(original["values"], normalized)
+                if not differences:
+                    raise ValueError("字段值没有变化")
+                updated = _update_record(
+                    connection,
+                    table,
+                    key,
+                    {item["column"]: item["after"] for item in differences},
+                    rowid_column=rowid_column,
+                    rowid=not primary_key,
+                )
+                record = _record_payload(
+                    connection, table, updated.record_key, db_path=database
+                )
+                record["writable_columns"] = [
+                    str(column[1]) for column in schema if int(column[6]) == 0
+                ]
+                record["can_edit"] = bool(record["writable_columns"])
+                record["values"] = {
+                    column: _json_value(value)
+                    for column, value in record["values"].items()
+                }
+                record["record_key"] = {
+                    column: _json_value(value)
+                    for column, value in record["record_key"].items()
+                }
+                serialized_differences = [
+                    {
+                        "column": item["column"],
+                        "before": _json_value(item["before"]),
+                        "after": _json_value(item["after"]),
+                    }
+                    for item in differences
+                ]
+                result = {
+                    "record": record,
+                    "affected_rows": updated.affected_rows,
+                    "differences": serialized_differences,
+                }
+        except (KeyError, ValueError, TypeError, json.JSONDecodeError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(result)
 
     @app.post("/api/change-sql/record/<path:table>")
     def record_change_sql_api(table: str) -> Response:
@@ -859,31 +975,17 @@ def create_app(db_path: str | Path) -> Flask:
                     if readonly:
                         raise ValueError(f"字段不可修改：{readonly[0]}")
                     original = record["values"]
+                    declared_types = {
+                        str(column[1]): str(column[2] or "")
+                        for column in connection.execute(
+                            f"PRAGMA table_xinfo({_identifier(table)})"
+                        )
+                    }
                     normalized = {}
                     for column, value in changes.items():
-                        if not isinstance(value, str):
-                            normalized[column] = value
-                            continue
-                        if value == "NULL":
-                            normalized[column] = None
-                        elif value.startswith("TEXT:"):
-                            normalized[column] = value[5:]
-                        elif value.startswith("INTEGER:"):
-                            normalized[column] = int(value[8:])
-                        elif value.startswith("REAL:"):
-                            normalized[column] = float(value[5:])
-                        elif value.startswith("BLOB:"):
-                            normalized[column] = base64.b64decode(value[5:], validate=True)
-                        elif isinstance(original.get(column), bool):
-                            if value.casefold() not in {"true", "false", "0", "1"}:
-                                raise ValueError(f"字段 {column} 需要布尔值 true 或 false")
-                            normalized[column] = value.casefold() in {"true", "1"}
-                        elif isinstance(original.get(column), int):
-                            normalized[column] = int(value)
-                        elif isinstance(original.get(column), float):
-                            normalized[column] = float(value)
-                        else:
-                            normalized[column] = value
+                        normalized[column] = _parse_field_value(
+                            value, original.get(column), declared_types.get(column, "")
+                        )
                     sql = build_update_sql(
                         table,
                         original,

@@ -187,14 +187,42 @@
           <button id="record-back" class="back-button" type="button">返回表数据</button>
         </div>
         <dl id="record-fields" class="record-fields"></dl>
-        <section class="change-sql-box" aria-labelledby="change-sql-title">
-          <div>
-            <h3 id="change-sql-title">修改预览</h3>
-            <p>调整字段后生成可复制的 SQL。SQLite Scout 只生成语句，不会执行或修改源数据库。</p>
+        <section id="record-editor-box" class="record-editor-box" aria-labelledby="record-editor-title">
+          <div class="record-editor-heading">
+            <div>
+              <h3 id="record-editor-title">编辑记录</h3>
+              <p>修改值会先显示字段差异，确认后写入当前数据库。</p>
+            </div>
+            <button id="start-record-edit" class="primary" type="button">编辑记录</button>
           </div>
+          <div id="record-editor" class="hidden">
           <div id="record-edit-fields" class="change-sql-fields"></div>
+          <div class="record-edit-actions">
+            <button id="preview-record-update" class="primary" type="button">预览变更</button>
+            <button id="cancel-record-edit" type="button">取消</button>
+          </div>
+          <div id="record-update-preview" class="change-sql-preview hidden">
+            <div class="change-sql-diff">
+              <h4>字段变更</h4>
+              <div class="data-wrap">
+                <table class="data-table">
+                  <thead><tr><th>字段</th><th>修改前</th><th>修改后</th></tr></thead>
+                  <tbody id="record-update-diff-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="record-edit-actions">
+              <button id="confirm-record-update" class="primary" type="button">确认并保存</button>
+              <button id="revise-record-update" type="button">继续修改</button>
+            </div>
+          </div>
+          </div>
+        </section>
+        <details class="change-sql-box">
+          <summary>SQL 生成工具</summary>
+          <p class="change-sql-description">生成的 SQL 可复制到其他 SQLite 客户端执行。</p>
           <div class="change-sql-actions">
-            <button id="build-update-sql" class="primary" type="button">生成 UPDATE SQL</button>
+            <button id="build-update-sql" type="button">生成 UPDATE SQL</button>
             <button id="build-delete-sql" type="button">生成当前记录 DELETE SQL</button>
           </div>
           <div id="change-sql-preview" class="change-sql-preview hidden">
@@ -220,7 +248,7 @@
               <button id="copy-insert-sql" type="button">复制 SQL</button>
             </div>
           </section>
-        </section>
+        </details>
         <div class="relation-heading">
           <h3>关联记录</h3>
           <span>仅使用数据库已声明的外键；手动关系单独标记</span>

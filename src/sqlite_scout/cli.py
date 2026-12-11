@@ -51,7 +51,7 @@ class ChineseArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = ChineseArgumentParser(
         prog="sqlite-scout",
-        description="本地只读 SQLite 浏览、查询、结构说明、字段分析、快照对比与 CSV 导出工具，可保存和恢复表格常用视图",
+        description="本地 SQLite 浏览与查询工具，可查看结构、分析字段、对比快照、导出 CSV，并在网页中编辑单条记录",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -63,8 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     open_cmd = subparsers.add_parser(
         "open",
-        help="只读打开 SQLite 数据库网页并按已声明的外键浏览关联记录",
-        description="以只读方式打开数据库网页。记录详情可打开数据库已声明的向外引用和反向引用，关联记录较多时可分页浏览。",
+        help="打开 SQLite 数据库网页并按已声明的外键浏览关联记录",
+        description="打开数据库网页。记录详情可查看数据库已声明的向外引用和反向引用，并编辑具备唯一定位条件的记录。",
     )
     open_cmd.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     open_cmd.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
@@ -992,9 +992,9 @@ def _open(database: Path, host: str, port: int, no_browser: bool) -> int:
     app = create_app(database)
     url_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
     url = f"http://{url_host}:{port}/"
-    print(f"已只读打开数据库：{database.resolve()}")
+    print(f"已打开数据库网页：{database.resolve()}")
     print(f"浏览器地址：{url}")
-    print("网页服务运行中，按 Ctrl+C 退出；源数据库不会被修改。")
+    print("网页服务运行中，按 Ctrl+C 退出；记录修改需在详情页确认。")
     if not no_browser:
         def launch_browser() -> None:
             time.sleep(0.6)
