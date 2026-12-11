@@ -153,6 +153,12 @@ def main() -> int:
             result = compared.get_json()
             require(result["counts"] == {"新增": 1, "删除": 1, "修改": 3}, "网页接口差异分类或数量不正确")
             require(result["before_only_columns"] == ["旧字段"] and result["after_only_columns"] == ["新字段"], "接口未说明独有字段")
+            require(result["schema_warning"] and "表结构存在差异" in result["schema_warning"], "接口未警告两侧表结构差异")
+            schema_changes = {(change["kind"], change["column"]) for change in result["schema_changes"]}
+            require(
+                schema_changes == {("仅变化前存在", "旧字段"), ("仅变化后存在", "新字段")},
+                f"接口未列出具体结构差异：{schema_changes}",
+            )
             large = next(record for record in result["records"] if record["key"][KEY] == {"integer": str(BIG_KEY)})
             require(large["before"][KEY] == {"integer": str(BIG_KEY)}, "接口丢失大整数精度")
             null_change = next(change for record in result["records"] for change in record["changes"] if change["column"] == "备注" and record["key"][KEY] == 1)

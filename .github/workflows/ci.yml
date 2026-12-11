@@ -44,6 +44,10 @@ jobs:
           python -m playwright install --with-deps chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+      - name: 验证行数据比较与 CSV 下载
+        run: python scripts/smoke_table_compare_browser.py --require-browser
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证记录编辑真实浏览器流程
         run: python scripts/smoke_row_editor.py --require-browser
         env:

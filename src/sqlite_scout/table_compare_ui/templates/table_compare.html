@@ -68,6 +68,16 @@
           <dt>仅变化后存在</dt><dd id="after-only-columns"></dd>
         </dl>
       </section>
+      <section id="schema-box" class="schema-box hidden" aria-live="polite">
+        <h3>表结构差异</h3>
+        <p id="schema-warning"></p>
+        <div class="schema-changes-wrap">
+          <table class="schema-changes">
+            <thead><tr><th>差异类型</th><th>字段</th><th>变化前定义</th><th>变化后定义</th></tr></thead>
+            <tbody id="schema-change-list"></tbody>
+          </table>
+        </div>
+      </section>
       <div class="filters">
         <label>差异类型
           <select id="status-filter">

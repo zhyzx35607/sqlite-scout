@@ -232,8 +232,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     table_compare = subparsers.add_parser(
-        "table-compare",
-        help="按唯一键比较两份 SQLite 快照中的对应表",
+        "compare",
+        aliases=["table-compare"],
+        help="按唯一键比较两份 SQLite 快照中的表数据",
         description="列出指定表的新增、删除和修改记录。唯一键在两份快照中都必须非空且唯一。CSV 中的 SQL NULL 标记为“（SQL NULL）”。",
     )
     table_compare.add_argument("before", metavar="变化前数据库", help="变化前的 SQLite 文件")
@@ -312,7 +313,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 path = write_html(result, args.html)
                 print(f"\n已导出离线 HTML 报告：{path}")
             return 0
-        if args.command == "table-compare":
+        if args.command in {"table-compare", "compare"}:
             return _table_compare(args)
         if args.command in {"schema-compare", "结构对比"}:
             return _schema_compare(args)
@@ -360,13 +361,13 @@ def _schema_compare(args: argparse.Namespace) -> int:
 
 
 def _table_compare(args: argparse.Namespace) -> int:
-    from .table_compare import TableCompareError, compare_table
+    from .row_compare import RowCompareError, compare_rows
 
     key_columns = [part.strip() for part in args.key.split(",") if part.strip()]
     if not key_columns:
-        raise TableCompareError("请至少指定一个唯一键字段。")
+        raise RowCompareError("请至少指定一个唯一键字段。")
 
-    result = compare_table(
+    result = compare_rows(
         args.before, args.after, args.table, key_columns, after_table=args.after_table
     )
     records = [
@@ -381,6 +382,23 @@ def _table_compare(args: argparse.Namespace) -> int:
     print(f"共同字段（比较范围）：{', '.join(result['common_columns']) or '（无）'}")
     print(f"仅变化前有：{', '.join(result['before_only_columns']) or '（无）'}")
     print(f"仅变化后有：{', '.join(result['after_only_columns']) or '（无）'}")
+    if result["schema_warning"]:
+        print(f"结构差异提示：{result['schema_warning']}")
+        for change in result["schema_changes"]:
+            before_definition = (
+                "（无）"
+                if change["before"] is None
+                else json.dumps(change["before"], ensure_ascii=False)
+            )
+            after_definition = (
+                "（无）"
+                if change["after"] is None
+                else json.dumps(change["after"], ensure_ascii=False)
+            )
+            print(
+                f"  {change['kind']}：{change['column']}；"
+                f"变化前 {before_definition} → 变化后 {after_definition}"
+            )
     print(f"差异总数：新增 {counts['新增']}，删除 {counts['删除']}，修改 {counts['修改']}")
     if args.change_type:
         print(f"当前筛选：{args.change_type}（{len(records)} 条）")

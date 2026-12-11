@@ -11,7 +11,7 @@ from typing import Any
 
 from flask import Blueprint, jsonify, render_template, request
 
-from ..table_compare import TableCompareError, compare_table, describe_database
+from ..row_compare import RowCompareError, compare_rows, describe_database
 
 
 def create_blueprint() -> Blueprint:
@@ -40,7 +40,7 @@ def create_blueprint() -> Blueprint:
                     "after_tables": [{"name": name, **details} for name, details in new_tables.items()],
                 }
             )
-        except (TableCompareError, ValueError, sqlite3.Error, OSError) as exc:
+        except (RowCompareError, ValueError, sqlite3.Error, OSError) as exc:
             return _error(exc)
 
     @blueprint.post("/api/compare")
@@ -54,9 +54,9 @@ def create_blueprint() -> Blueprint:
             return jsonify({"error": "请选择至少一个匹配字段。首版要求匹配键在两边都非空且唯一。"}), 400
         try:
             with _uploaded_pair() as (before, after):
-                result = compare_table(before, after, table, keys, after_table=after_table)
+                result = compare_rows(before, after, table, keys, after_table=after_table)
             return jsonify(_json_safe(result))
-        except (TableCompareError, ValueError, sqlite3.Error, OSError) as exc:
+        except (RowCompareError, ValueError, sqlite3.Error, OSError) as exc:
             return _error(exc)
 
     return blueprint

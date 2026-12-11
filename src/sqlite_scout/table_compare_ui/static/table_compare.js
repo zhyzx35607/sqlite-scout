@@ -201,12 +201,46 @@
     const rows = changes.map((change) => {
       const oldValue = record.status === "新增" ? "（该行不存在）" : displayValue(change.before);
       const newValue = record.status === "删除" ? "（该行不存在）" : displayValue(change.after);
-      return `<tr><td>${escapeHtml(change.column)}</td><td><pre>${escapeHtml(oldValue)}</pre></td><td><pre>${escapeHtml(newValue)}</pre></td></tr>`;
+      const oldClass = record.status === "新增" ? "missing-value" : "changed-before";
+      const newClass = record.status === "删除" ? "missing-value" : "changed-after";
+      return `<tr class="field-change ${rowClass}"><th scope="row">${escapeHtml(change.column)}</th>
+        <td class="${oldClass}"><pre>${escapeHtml(oldValue)}</pre></td>
+        <td class="${newClass}"><pre>${escapeHtml(newValue)}</pre></td></tr>`;
     }).join("");
     return `<details class="record"><summary><span class="badge ${rowClass}">${escapeHtml(record.status)}</span>
       <span class="record-key">${escapeHtml(keys || "匹配记录")}</span><span class="muted">${escapeHtml(changeNames)}</span></summary>
       <div class="record-fields"><table><thead><tr><th>字段</th><th>变化前</th><th>变化后</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="3" class="empty">没有字段值变化。</td></tr>'}</tbody></table></div></details>`;
+  };
+
+  const columnDefinition = (definition) => {
+    if (!definition) return "（字段不存在）";
+    const parts = [
+      `类型 ${definition.type || "未指定"}`,
+      `非空 ${definition.not_null ? "是" : "否"}`,
+      `主键 ${definition.primary_key ? "是" : "否"}`,
+    ];
+    if (definition.default !== null && definition.default !== undefined) {
+      parts.push(`默认值 ${displayValue(definition.default)}`);
+    }
+    return parts.join("；");
+  };
+
+  const renderSchemaChanges = (result) => {
+    const changes = result.schema_changes || [];
+    const box = $("#schema-box");
+    if (!result.schema_warning && changes.length === 0) {
+      box.classList.add("hidden");
+      return;
+    }
+    $("#schema-warning").textContent = result.schema_warning || "两侧字段定义存在差异。";
+    $("#schema-change-list").innerHTML = changes.map((change) => `<tr>
+      <th scope="row">${escapeHtml(change.kind)}</th>
+      <td>${escapeHtml(change.column)}</td>
+      <td><pre>${escapeHtml(columnDefinition(change.before))}</pre></td>
+      <td><pre>${escapeHtml(columnDefinition(change.after))}</pre></td>
+    </tr>`).join("") || '<tr><td colspan="4" class="empty">没有列出具体字段定义变化。</td></tr>';
+    box.classList.remove("hidden");
   };
 
   const renderResults = () => {
@@ -222,6 +256,7 @@
     $("#common-columns").textContent = list(result.common_columns);
     $("#before-only-columns").textContent = list(result.before_only_columns);
     $("#after-only-columns").textContent = list(result.after_only_columns);
+    renderSchemaChanges(result);
     const filtered = currentRecords();
     const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
     page = Math.min(page, pages);
