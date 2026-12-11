@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQLite Scout · 表数据差异</title>
+  <link rel="stylesheet" href="{{ url_for('table_data_diff.static', filename='table_data_diff.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a href="/" class="brand">SQLite Scout</a>
+    <span class="readonly">🔒 只读比较 · 不会修改源数据库</span>
+  </header>
+  <main>
+    <section class="intro">
+      <p class="eyebrow">表数据差异</p>
+      <h1>比较两份 SQLite 表</h1>
+      <p>选择两份数据库、对应的表、比较键和公共字段，查看新增、删除及字段修改。</p>
+    </section>
+
+    <section class="panel setup">
+      <div class="file-grid">
+        <label>变化前的数据库
+          <input id="before-file" type="file" accept=".db,.sqlite,.sqlite3,application/x-sqlite3">
+        </label>
+        <label>变化后的数据库
+          <input id="after-file" type="file" accept=".db,.sqlite,.sqlite3,application/x-sqlite3">
+        </label>
+      </div>
+      <div class="selection-grid">
+        <div class="table-choice">
+          <label>变化前的表
+            <select id="before-table-select" disabled><option>先选择两份数据库</option></select>
+          </label>
+          <label>变化后的表
+            <select id="after-table-select" disabled><option>先选择两份数据库</option></select>
+          </label>
+        </div>
+        <div class="field-choices">
+          <section class="choice-box">
+            <h2>比较键</h2>
+            <div id="key-fields" class="check-fields" aria-label="选择比较键"></div>
+            <small>可选单列或组合键。两侧的键值都必须非空且唯一；键重复时请重新选择。</small>
+          </section>
+          <section class="choice-box">
+            <h2>参与比较的公共字段</h2>
+            <div id="compare-fields" class="check-fields" aria-label="选择参与比较的公共字段"></div>
+            <small>默认选中所有非键公共字段。普通字段中，NULL 与 NULL 相同，NULL 与非空值不同。</small>
+          </section>
+        </div>
+      </div>
+      <div class="setup-footer">
+        <span id="table-counts" class="muted"></span>
+        <button id="compare-button" class="primary" type="button" disabled>开始比较</button>
+      </div>
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="results" class="panel hidden" aria-live="polite">
+      <div class="results-heading">
+        <div>
+          <p class="eyebrow">比较结果</p>
+          <h2 id="result-title"></h2>
+          <p id="result-meta" class="muted"></p>
+        </div>
+        <button id="download-csv" type="button">导出当前筛选 CSV</button>
+      </div>
+      <div id="counts" class="counts"></div>
+      <div class="columns-box"><strong>参与比较：</strong><span id="compared-columns"></span></div>
+      <div class="filters">
+        <label>差异类型
+          <select id="status-filter">
+            <option value="全部">全部</option><option value="新增">新增</option>
+            <option value="删除">删除</option><option value="修改">修改</option>
+          </select>
+        </label>
+        <label class="search-filter">搜索差异
+          <input id="record-filter" type="search" placeholder="搜索匹配键、字段名或字段值">
+        </label>
+      </div>
+      <div id="record-list" class="record-list"></div>
+      <div class="pager">
+        <button id="previous-page" type="button">上一页</button>
+        <span id="page-label"></span>
+        <button id="next-page" type="button">下一页</button>
+      </div>
+    </section>
+  </main>
+  <footer>数据库仅在本地服务的临时目录中处理，并以只读方式打开；请求结束后临时文件会自动清理。</footer>
+  <script src="{{ url_for('table_data_diff.static', filename='table_data_diff.js') }}"></script>
+</body>
+</html>

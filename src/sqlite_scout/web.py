@@ -579,11 +579,13 @@ def create_app(db_path: str | Path) -> Flask:
     from .schema_compare_ui import create_blueprint as create_schema_compare_blueprint
     from .schema_catalog_ui import create_blueprint as create_schema_catalog_blueprint
     from .table_compare_ui import create_blueprint as create_table_compare_blueprint
+    from .table_data_diff_ui import create_blueprint as create_table_data_diff_blueprint
 
     app.register_blueprint(create_blueprint(), url_prefix="/snapshot-diff")
     app.register_blueprint(create_schema_compare_blueprint(), url_prefix="/schema-compare")
     app.register_blueprint(create_schema_catalog_blueprint(database), url_prefix="/schema-catalog")
     app.register_blueprint(create_table_compare_blueprint(), url_prefix="/table-compare")
+    app.register_blueprint(create_table_data_diff_blueprint(), url_prefix="/table-data-diff")
 
     @app.get("/database-compare/")
     @app.get("/database-compare")

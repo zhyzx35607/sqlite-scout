@@ -1,0 +1,211 @@
+"""按用户指定的匹配键比较两个 SQLite 表中的记录。"""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any, Sequence
+
+from ..db import DatabaseError, SQLiteReader
+
+
+class TableDataDiffError(RuntimeError):
+    """可直接展示给用户的表数据比较错误。"""
+
+
+def describe_database(database: str | Path) -> dict[str, Any]:
+    """返回数据库中的表、字段和主键，供选择比较对象使用。"""
+    try:
+        with SQLiteReader(database) as reader:
+            tables = []
+            for name in reader.list_tables():
+                columns = reader.table_info(name)
+                tables.append(
+                    {
+                        "name": name,
+                        "columns": [column["name"] for column in columns],
+                        "primary_key": [
+                            column["name"]
+                            for column in sorted(columns, key=lambda item: item["pk"])
+                            if column["pk"]
+                        ],
+                    }
+                )
+            return {"path": str(reader.path), "tables": tables}
+    except DatabaseError as exc:
+        raise TableDataDiffError(str(exc)) from exc
+
+
+def compare_tables(
+    before: str | Path,
+    after: str | Path,
+    before_table: str,
+    after_table: str,
+    keys: str | Sequence[str],
+    columns: str | Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """比较两个数据库中的表并返回新增、删除和修改记录。
+
+    匹配键须为两表共有字段，并且每行都非 NULL、非空且唯一。未指定
+    ``compare_columns`` 时，比较所有共有的非键字段；指定时只比较所选
+    的共有字段。普通字段中的 NULL 与 NULL 相等，NULL 与其他值不同。
+    数据库以只读模式打开，比较过程不会更改源文件。
+    """
+    keys = _normalize_columns(keys)
+    selected_columns = None if columns is None else _normalize_columns(columns)
+    if not _valid_identifier(before_table):
+        raise TableDataDiffError("请选择有效的变化前表名。")
+    if not _valid_identifier(after_table):
+        raise TableDataDiffError("请选择有效的变化后表名。")
+    if not keys:
+        raise TableDataDiffError("请选择至少一个比较键字段。")
+    if len(set(keys)) != len(keys):
+        raise TableDataDiffError("比较键中不能重复指定同一字段。")
+    if selected_columns is not None and len(set(selected_columns)) != len(selected_columns):
+        raise TableDataDiffError("参与比较的字段中不能重复选择同一字段。")
+
+    try:
+        with SQLiteReader(before) as before_reader, SQLiteReader(after) as after_reader:
+            before_names = before_reader.list_tables()
+            after_names = after_reader.list_tables()
+            if before_table not in before_names:
+                raise TableDataDiffError(f"变化前数据库中找不到表「{before_table}」。")
+            if after_table not in after_names:
+                raise TableDataDiffError(f"变化后数据库中找不到表「{after_table}」。")
+
+            before_columns = [item["name"] for item in before_reader.table_info(before_table)]
+            after_columns = [item["name"] for item in after_reader.table_info(after_table)]
+            before_set, after_set = set(before_columns), set(after_columns)
+            common_columns = [name for name in before_columns if name in after_set]
+            missing_keys = [name for name in keys if name not in before_set or name not in after_set]
+            if missing_keys:
+                raise TableDataDiffError(
+                    "比较键必须是两张表共有的字段；找不到：" + "、".join(missing_keys) + "。"
+                )
+
+            if selected_columns is None:
+                compared = [name for name in common_columns if name not in keys]
+            else:
+                missing_columns = [
+                    name for name in selected_columns if name not in before_set or name not in after_set
+                ]
+                if missing_columns:
+                    raise TableDataDiffError(
+                        "参与比较的字段必须是两张表共有的字段；找不到："
+                        + "、".join(missing_columns)
+                        + "。"
+                    )
+                compared = selected_columns
+
+            before_rows = _read_rows(before_reader, before_table)
+            after_rows = _read_rows(after_reader, after_table)
+            old_index = _index_rows(before_rows, keys, before_table, "变化前")
+            new_index = _index_rows(after_rows, keys, after_table, "变化后")
+            records = _diff_rows(old_index, new_index, keys, compared)
+            counts = {
+                status: sum(record["status"] == status for record in records)
+                for status in ("新增", "删除", "修改")
+            }
+            return {
+                "before": str(before_reader.path),
+                "after": str(after_reader.path),
+                "before_table": before_table,
+                "after_table": after_table,
+                "key_columns": keys,
+                "common_columns": common_columns,
+                "compare_columns": compared,
+                "records": records,
+                "counts": counts,
+            }
+    except DatabaseError as exc:
+        raise TableDataDiffError(str(exc)) from exc
+
+
+def _normalize_columns(columns: str | Sequence[str]) -> list[str]:
+    values = [columns] if isinstance(columns, str) else list(columns)
+    return [str(value).strip() for value in values if str(value).strip()]
+
+
+def _valid_identifier(value: str) -> bool:
+    return bool(value and "\x00" not in value)
+
+
+def _read_rows(reader: SQLiteReader, table: str) -> list[dict[str, Any]]:
+    quoted = reader._identifier(table)
+    try:
+        cursor = reader.connection.execute(f"SELECT * FROM {quoted}")
+        return [dict(row) for row in cursor.fetchall()]
+    except sqlite3.Error as exc:
+        raise TableDataDiffError(f"读取表「{table}」失败：{exc}") from exc
+
+
+def _index_rows(
+    rows: list[dict[str, Any]], keys: list[str], table: str, side: str
+) -> dict[tuple[Any, ...], dict[str, Any]]:
+    indexed = {}
+    for row in rows:
+        value = tuple(row[name] for name in keys)
+        if any(part is None or part == "" or part == b"" for part in value):
+            raise TableDataDiffError(
+                f"{side}表「{table}」的比较键含 NULL 或空值，无法可靠对应记录；请更换比较键。"
+            )
+        if value in indexed:
+            raise TableDataDiffError(
+                f"{side}表「{table}」的比较键不唯一，无法对应记录；请重新选择比较键。"
+            )
+        indexed[value] = row
+    return indexed
+
+
+def _diff_rows(
+    before: dict[tuple[Any, ...], dict[str, Any]],
+    after: dict[tuple[Any, ...], dict[str, Any]],
+    keys: list[str],
+    columns: list[str],
+) -> list[dict[str, Any]]:
+    records = []
+    for key in sorted(set(before) | set(after), key=_key_sort):
+        old_row = before.get(key)
+        new_row = after.get(key)
+        if old_row is None:
+            status = "新增"
+            changes = [
+                {"column": name, "before": None, "after": new_row[name]}
+                for name in columns
+            ]
+        elif new_row is None:
+            status = "删除"
+            changes = [
+                {"column": name, "before": old_row[name], "after": None}
+                for name in columns
+            ]
+        else:
+            changes = [
+                {"column": name, "before": old_row[name], "after": new_row[name]}
+                for name in columns
+                if not _same_value(old_row[name], new_row[name])
+            ]
+            if not changes:
+                continue
+            status = "修改"
+        records.append(
+            {
+                "status": status,
+                "key": dict(zip(keys, key)),
+                "before": old_row,
+                "after": new_row,
+                "changes": changes,
+            }
+        )
+    return records
+
+
+def _same_value(before: Any, after: Any) -> bool:
+    # SQLite's NULL values are both represented by None; equal NULLs mean unchanged.
+    return type(before) is type(after) and before == after
+
+
+def _key_sort(key: tuple[Any, ...]) -> tuple[tuple[str, str], ...]:
+    return tuple((type(value).__name__, repr(value)) for value in key)
+
+
+__all__ = ["TableDataDiffError", "compare_tables", "describe_database"]

@@ -60,6 +60,10 @@ jobs:
         run: python scripts/smoke_table_compare_browser.py --require-browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+      - name: 验证两份 SQLite 表的数据差异与 CSV 导出
+        run: python scripts/smoke_table_data_diff_browser.py --require-browser
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证记录编辑真实浏览器流程
         run: python scripts/smoke_row_editor.py --require-browser
         env:

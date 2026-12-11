@@ -264,6 +264,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     table_compare.add_argument("--csv", metavar="文件", help="导出差异 CSV（UTF-8；SQL NULL 标记为“（SQL NULL）”）")
 
+    table_data_diff = subparsers.add_parser(
+        "table-data-diff",
+        help="比较两份 SQLite 数据库中指定表的数据差异",
+        description="按唯一键比较两张表，只读显示新增、删除和修改记录。可选择多列组成键，并限制参与比较的公共字段。",
+    )
+    table_data_diff.add_argument("before", metavar="变化前数据库", help="变化前的 SQLite 文件")
+    table_data_diff.add_argument("after", metavar="变化后数据库", help="变化后的 SQLite 文件")
+    table_data_diff.add_argument("--before-table", required=True, metavar="表名", help="变化前数据库中的表名")
+    table_data_diff.add_argument("--after-table", required=True, metavar="表名", help="变化后数据库中的表名")
+    table_data_diff.add_argument(
+        "--key", action="append", required=True, metavar="字段[,字段...]",
+        help="唯一比较键，可重复指定多个字段；也可用逗号写组合键",
+    )
+    table_data_diff.add_argument(
+        "--column", "--columns", action="append", dest="columns", metavar="字段",
+        help="参与比较的公共字段，可重复或用逗号分隔；默认比较全部公共字段",
+    )
+    table_data_diff.add_argument(
+        "--type", dest="change_type", choices=("新增", "删除", "修改"),
+        metavar="类型", help="只显示并导出一种差异类型，默认显示全部",
+    )
+    table_data_diff.add_argument("--csv", metavar="文件", help="导出逐字段前后值 CSV（UTF-8）")
+
     schema_compare = subparsers.add_parser(
         "schema-compare",
         aliases=["结构对比"],
@@ -329,6 +352,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command in {"table-compare", "compare"}:
             return _table_compare(args)
+        if args.command == "table-data-diff":
+            return _table_data_diff(args)
         if args.command in {"schema-compare", "结构对比"}:
             return _schema_compare(args)
         if args.command in {"关系图", "diagram", "schema-diagram"}:
@@ -455,6 +480,98 @@ def _table_compare(args: argparse.Namespace) -> int:
                     writer.writerow(
                         [record["status"], key_text, change["column"], before_value, after_value]
                     )
+        print(f"\n已导出差异 CSV：{destination}")
+    return 0
+
+
+def _table_data_diff(args: argparse.Namespace) -> int:
+    from .table_data_diff import TableDataDiffError, compare_tables
+
+    key_columns = [
+        part.strip()
+        for value in args.key
+        for part in value.split(",")
+        if part.strip()
+    ]
+    if not key_columns:
+        raise TableDataDiffError("请至少指定一个唯一比较键字段。")
+    columns = None
+    if args.columns:
+        columns = [
+            part.strip()
+            for value in args.columns
+            for part in value.split(",")
+            if part.strip()
+        ]
+        if not columns:
+            raise TableDataDiffError("请至少指定一个参与比较的字段。")
+
+    result = compare_tables(
+        args.before,
+        args.after,
+        args.before_table,
+        args.after_table,
+        key_columns,
+        columns=columns,
+    )
+    records = [
+        record for record in result["records"]
+        if args.change_type is None or record["status"] == args.change_type
+    ]
+    print("SQLite 表数据差异")
+    print(f"变化前：{result['before']}")
+    print(f"变化后：{result['after']}")
+    print(f"表：{result['before_table']} → {result['after_table']}；比较键：{', '.join(result['key_columns'])}")
+    compared_columns = result.get("compare_columns", result["common_columns"])
+    print(f"参与比较的公共字段：{', '.join(compared_columns) or '（无）'}")
+    counts = result["counts"]
+    print(f"差异总数：新增 {counts['新增']}，删除 {counts['删除']}，修改 {counts['修改']}")
+    if args.change_type:
+        print(f"当前筛选：{args.change_type}（{len(records)} 条）")
+    if not records:
+        print("（没有符合条件的差异）")
+    for record in records:
+        key_text = json.dumps(record["key"], ensure_ascii=False, default=_table_compare_json_value)
+        print(f"\n【{record['status']}】比较键 {key_text}")
+        for change in record["changes"]:
+            if record["before"] is None:
+                before_text = "（该行不存在）"
+            else:
+                before_text = _table_compare_display(change["before"])
+            if record["after"] is None:
+                after_text = "（该行不存在）"
+            else:
+                after_text = _table_compare_display(change["after"])
+            print(f"  {change['column']}：{before_text} → {after_text}")
+
+    if args.csv:
+        destination = Path(args.csv).expanduser().resolve()
+        input_paths = [Path(args.before).expanduser().resolve(), Path(args.after).expanduser().resolve()]
+        if destination in input_paths or (
+            destination.exists() and any(destination.samefile(path) for path in input_paths)
+        ):
+            raise ValueError("CSV 路径不能覆盖变化前或变化后的数据库文件。")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["差异类型", "比较键", "字段", "变化前", "变化后"])
+            for record in records:
+                key_text = json.dumps(record["key"], ensure_ascii=False, default=_table_compare_json_value)
+                if not record["changes"]:
+                    writer.writerow([record["status"], key_text, "", "", ""])
+                    continue
+                for change in record["changes"]:
+                    before_value = (
+                        "（该行不存在）"
+                        if record["before"] is None
+                        else _table_compare_csv_value(change["before"])
+                    )
+                    after_value = (
+                        "（该行不存在）"
+                        if record["after"] is None
+                        else _table_compare_csv_value(change["after"])
+                    )
+                    writer.writerow([record["status"], key_text, change["column"], before_value, after_value])
         print(f"\n已导出差异 CSV：{destination}")
     return 0
 

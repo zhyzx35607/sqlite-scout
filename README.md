@@ -30,6 +30,7 @@ sqlite-scout open /path/to/your.sqlite
 
 - 按名称搜索表和视图，查看字段名、类型、是否为空及主键；
 - 直接选择表分页浏览真实数据，按字段排序并搜索关键词；
+- 从“表数据差异”选择两份数据库中的表，以单列或组合键比较新增、删除及字段修改，筛选差异类型并导出 CSV；
 - 按字段筛选空值或指定值，并将当前筛选结果导出为 CSV；
 - 在表详情中按等于、包含、数值范围、日期文本范围及空值筛选记录，多个条件取交集；
 - 在表详情页查看字段分布，按字段名搜索，并下载空值比例、唯一值、数值范围和文本常见值统计 CSV；
@@ -332,6 +333,24 @@ sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.
 
 `compare` 按唯一键比较两份 SQLite 文件中的同一张表，也支持两侧表名不同。选择两侧都存在、非空且唯一的字段作为行键后，可查看新增、删除和修改记录；展开差异可逐字段核对前后值。若字段只在一侧存在或字段定义变化，命令和页面会单独提示表结构差异；只有同名共有字段参与修改判断。比较过程以只读方式打开输入文件，不会生成或执行修改数据库的 SQL。CSV 使用 UTF-8 编码；SQL `NULL` 显示并导出为 `（SQL NULL）`，与文本值 `NULL`、空字符串及不存在的整行区分。
 
+`table-data-diff` 提供选择两侧表名和参与比较公共列的独立工作流。键可由一列或多列组成，必须在两张表中都非空且唯一；普通比较列中的 `NULL` 与 `NULL` 相同，`NULL` 与非空值则算作修改。网页可从导航中的“表数据差异”打开，也可直接访问 `/table-data-diff/`。以下样例包含中文、空值、各一条新增和删除记录，以及两条修改记录；`门店` 和 `单号` 单独都不能唯一定位记录，因此需要用组合键比较：
+
+```bash
+python3 examples/table_data_diff/create_demo.py
+sqlite-scout table-data-diff examples/table_data_diff/before.db examples/table_data_diff/after.db \
+  --before-table 订单 --after-table 订单 --key 门店,单号 --csv /tmp/订单差异.csv
+```
+
+也可只比较或导出特定字段，并按差异类型筛选：
+
+```bash
+sqlite-scout table-data-diff examples/table_data_diff/before.db examples/table_data_diff/after.db \
+  --before-table 订单 --after-table 订单 --key 门店,单号 \
+  --column 状态 --column 备注 --type 修改 --csv /tmp/订单修改.csv
+```
+
+匹配键重复或包含空值时，程序会拒绝比较并提示重新选择键，避免把不同记录错误地配对。普通字段中的 SQL `NULL` 会按 SQLite 空值处理，不会与文本 `NULL` 或空字符串混淆。原有 `compare`/`table-compare` 命令继续可用。
+
 仓库附带联系人前后快照：`examples/before.db` 中 `id=2` 会被删除，`id=4` 会被新增，`id=1` 的 `status` 和 `note` 会修改。可运行以下命令重新生成样例并逐项查看差异：
 
 ```bash
@@ -545,6 +564,7 @@ sqlite-scout query-notebook --help
 sqlite-scout profile --help
 sqlite-scout diff --help
 sqlite-scout table-compare --help
+sqlite-scout table-data-diff --help
 sqlite-scout schema-compare --help
 sqlite-scout schema-diagram --help
 sqlite-scout chart --help
