@@ -224,6 +224,14 @@ sqlite-scout catalog examples/related_rows/shop.db --markdown docs/database-sche
 
 `--search` 按表名或字段名过滤，只显示匹配的表和字段；`--markdown 文件` 将说明书写入指定路径，`--markdown -` 可将 Markdown 输出到标准输出。网页入口在打开数据库后，从顶部导航选择“结构说明”（`/schema-catalog/`），即可搜索表名或字段名并浏览结构；搜索词也可通过 `?q=表名或字段名` 传入，Markdown 下载路径为 `/schema-catalog/markdown`。示例库包含主键、普通索引、复合外键和单列外键，可用于检查生成的表、字段与关联内容。
 
+也可以直接在网页中浏览同一个数据库：
+
+```bash
+sqlite-scout open examples/related_rows/shop.db
+```
+
+服务启动后，从顶部导航进入“结构说明”，即可按表名或字段名搜索并下载完整 Markdown 说明书。
+
 ## 比较两个 SQLite 数据库的表结构
 
 `schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示易读报告，也可以同时导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。

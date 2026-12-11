@@ -51,7 +51,7 @@ class ChineseArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = ChineseArgumentParser(
         prog="sqlite-scout",
-        description="本地只读 SQLite 浏览、查询、字段分析、快照对比与 CSV 导出工具",
+        description="本地只读 SQLite 浏览、查询、结构说明、字段分析、快照对比与 CSV 导出工具",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -464,12 +464,12 @@ def _relationship_diagram(args: argparse.Namespace) -> int:
 
 
 def _schema_catalog(args: argparse.Namespace) -> int:
-    from .schema_catalog import build_catalog, render_markdown, search_catalog, write_markdown
+    from .schema_catalog import describe_database, render_markdown, search_catalog, write_markdown
 
-    with SQLiteReader(args.database) as reader:
-        catalog = build_catalog(reader.connection, source=str(reader.path))
-        if args.search:
-            catalog = search_catalog(catalog, args.search)
+    database_path = Path(args.database).expanduser().resolve()
+    catalog = describe_database(database_path)
+    if args.search:
+        catalog = search_catalog(catalog, args.search)
 
     markdown = render_markdown(catalog)
     if not args.markdown or args.markdown == "-":
@@ -477,8 +477,8 @@ def _schema_catalog(args: argparse.Namespace) -> int:
         return 0
 
     destination = Path(args.markdown).expanduser().resolve()
-    if destination == reader.path or (
-        destination.exists() and os.path.samefile(destination, reader.path)
+    if destination == database_path or (
+        destination.exists() and os.path.samefile(destination, database_path)
     ):
         raise ValueError("Markdown 导出路径不能覆盖源数据库文件")
     path = write_markdown(catalog, destination)
