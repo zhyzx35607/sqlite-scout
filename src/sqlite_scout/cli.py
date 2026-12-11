@@ -144,18 +144,22 @@ def build_parser() -> argparse.ArgumentParser:
     notebook_commands.add_parser("list", help="列出已保存的查询")
     notebook_create = notebook_commands.add_parser("create", help="创建具名参数查询")
     notebook_create.add_argument("--name", required=True, metavar="名称", help="查询名称")
-    notebook_create.add_argument("--sql", required=True, metavar="SQL", help="只读 SQL 查询")
+    notebook_create.add_argument(
+        "--sql", required=True, metavar="SQL", help="只读 SQL 查询，命名参数写作 :名称"
+    )
     notebook_create.add_argument(
         "--description", action="append", default=[], metavar="参数=说明",
-        help="填写命名参数的中文说明，可重复使用",
+        help="填写 SQL 命名参数的中文说明，可重复使用",
     )
     notebook_edit = notebook_commands.add_parser("edit", help="编辑已保存的查询")
     notebook_edit.add_argument("query", metavar="查询名称或编号", help="要编辑的查询")
     notebook_edit.add_argument("--name", required=True, metavar="名称", help="新的查询名称")
-    notebook_edit.add_argument("--sql", required=True, metavar="SQL", help="新的只读 SQL 查询")
+    notebook_edit.add_argument(
+        "--sql", required=True, metavar="SQL", help="新的只读 SQL 查询，命名参数写作 :名称"
+    )
     notebook_edit.add_argument(
         "--description", action="append", default=[], metavar="参数=说明",
-        help="填写命名参数的中文说明，可重复使用",
+        help="填写 SQL 命名参数的中文说明，可重复使用",
     )
     notebook_copy = notebook_commands.add_parser("copy", help="复制已保存的查询")
     notebook_copy.add_argument("query", metavar="查询名称或编号", help="要复制的查询")
@@ -164,7 +168,10 @@ def build_parser() -> argparse.ArgumentParser:
     notebook_run = notebook_commands.add_parser("run", help="填写参数并运行已保存的查询")
     notebook_run.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     notebook_run.add_argument("query", metavar="查询名称或编号", help="已保存查询的名称或编号")
-    notebook_run.add_argument("--param", action="append", default=[], metavar="名称=值", help="填写查询参数，可重复使用")
+    notebook_run.add_argument(
+        "--param", action="append", default=[], metavar="名称=值",
+        help="填写 SQL 中 :名称 对应的参数值，可重复使用",
+    )
     notebook_run.add_argument("--csv", metavar="文件", help="将完整结果写入 CSV 文件（UTF-8）")
     notebook_run.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="终端最多显示的结果行数（默认：1000）")
 

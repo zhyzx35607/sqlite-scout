@@ -23,6 +23,8 @@
   const queryBookmarkSelect = $("#query-bookmark-select");
   const queryHistoryById = new Map();
   const queryBookmarksById = new Map();
+  const queryParameterFields = $("#query-parameter-fields");
+  const queryParameterDescriptions = $("#query-parameter-descriptions");
   const recordKeysByTable = new WeakMap();
   const foreignKeysByTable = new Map();
   const viewHistory = [];
@@ -39,6 +41,8 @@
   let filterFields = [];
   let currentView = { kind: "table", table: null, page: 1 };
   let latestSql = "";
+  let latestQueryParameters = {};
+  let activeSavedQueryId = null;
   let latestQueryRequest = 0;
   let latestChangeSqlRequest = 0;
   let latestRecordUpdateRequest = 0;
@@ -1593,9 +1597,10 @@
     queryError.classList.remove("hidden");
   };
 
-  const runQuery = async (requestedPage = 1, requestedSql = null) => {
+  const runQuery = async (requestedPage = 1, requestedSql = null, requestedParameters = null) => {
     const request = ++latestQueryRequest;
     const sql = (requestedSql == null ? editor.value : requestedSql).trim();
+    const parameters = requestedParameters == null ? collectQueryParameters() : requestedParameters;
     if (!sql) {
       showNotice("请输入 SQL 查询。", "error");
       return;
@@ -1606,7 +1611,7 @@
       const response = await fetch("/api/query", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sql, page: requestedPage, page_size: queryPageSize }),
+        body: JSON.stringify({ sql, parameters, page: requestedPage, page_size: queryPageSize }),
       });
       const payload = await response.json();
       if (request !== latestQueryRequest) return;
@@ -1615,6 +1620,7 @@
         throw new Error(payload.error || "查询失败");
       }
       latestSql = payload.sql || sql;
+      latestQueryParameters = { ...parameters };
       renderQuery(payload);
       showNotice("查询完成。", "success");
       void loadQueryHistory();
@@ -1625,6 +1631,7 @@
 
   const downloadQuery = async (format) => {
     const sql = latestSql || editor.value.trim();
+    const parameters = latestSql ? latestQueryParameters : collectQueryParameters();
     if (!sql) {
       showNotice("请输入要导出的 SQL 查询。", "error");
       return;
@@ -1633,7 +1640,7 @@
       const response = await fetch(`/query.${format}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sql }),
+        body: JSON.stringify({ sql, parameters }),
       });
       if (!response.ok) {
         const error = await response.json();
@@ -1689,9 +1696,9 @@
       options.body = JSON.stringify(body);
     }
     const suffix = bookmarkId ? `/${encodeURIComponent(bookmarkId)}` : "";
-    const response = await fetch(`/api/query-bookmarks${suffix}`, options);
+    const response = await fetch(`/query-notebook/api/query-notebook${suffix}`, options);
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "收藏查询操作失败");
+    if (!response.ok) throw new Error(payload.error || "查询保存操作失败");
     return payload;
   };
 
@@ -1699,7 +1706,148 @@
     const selected = Boolean(queryBookmarkSelect.value);
     $("#run-query-bookmark").disabled = !selected;
     $("#delete-query-bookmark").disabled = !selected;
-    $("#save-query-bookmark").textContent = selected ? "保存更新" : "保存收藏";
+    const updating = activeSavedQueryId && queryBookmarkSelect.value === activeSavedQueryId;
+    $("#save-query-bookmark").textContent = updating ? "保存更改" : "保存查询";
+  };
+
+  const queryParametersInSql = (sql) => {
+    const names = [];
+    const found = new Set();
+    let positional = false;
+    let index = 0;
+    while (index < sql.length) {
+      const char = sql[index];
+      const following = sql[index + 1] || "";
+      if (char === "-" && following === "-") {
+        const newline = sql.indexOf("\n", index + 2);
+        const carriageReturn = sql.indexOf("\r", index + 2);
+        const lineEnd = newline < 0 || (carriageReturn >= 0 && carriageReturn < newline)
+          ? carriageReturn
+          : newline;
+        index = lineEnd < 0 ? sql.length : lineEnd + 1;
+        continue;
+      }
+      if (char === "/" && following === "*") {
+        const closing = sql.indexOf("*/", index + 2);
+        index = closing < 0 ? sql.length : closing + 2;
+        continue;
+      }
+      if (["'", '"', "`", "["].includes(char)) {
+        const closing = char === "[" ? "]" : char;
+        index += 1;
+        while (index < sql.length) {
+          if (sql[index] === closing) {
+            if (closing !== "]" && sql[index + 1] === closing) {
+              index += 2;
+              continue;
+            }
+            index += 1;
+            break;
+          }
+          index += 1;
+        }
+        continue;
+      }
+      if (char === "?") {
+        positional = true;
+        index += 1;
+        continue;
+      }
+      const isNameCharacter = (value) => value === "_" || value === "$"
+        || /[\p{L}\p{N}]/u.test(value);
+      const isIdentifierStart = (value) => value === "_" || /\p{L}/u.test(value);
+      if (isIdentifierStart(char)) {
+        index += 1;
+        while (index < sql.length && isNameCharacter(sql[index])) index += 1;
+        continue;
+      }
+      if ([":", "@", "$"].includes(char) && following && isNameCharacter(following)) {
+        let end = index + 2;
+        while (end < sql.length && isNameCharacter(sql[end])) end += 1;
+        while (sql.startsWith("::", end)) {
+          end += 2;
+          while (end < sql.length && isNameCharacter(sql[end])) end += 1;
+        }
+        if (sql[end] === "(") {
+          let suffixEnd = end + 1;
+          while (suffixEnd < sql.length && !/[\s()]/u.test(sql[suffixEnd])) suffixEnd += 1;
+          if (suffixEnd > end + 1 && sql[suffixEnd] === ")") end = suffixEnd + 1;
+        }
+        const name = sql.slice(index + 1, end);
+        if (!found.has(name)) {
+          names.push(name);
+          found.add(name);
+        }
+        index = end;
+        continue;
+      }
+      index += 1;
+    }
+    return { names, positional };
+  };
+
+  const collectQueryParameters = () => Object.fromEntries(
+    [...queryParameterFields.querySelectorAll("[data-query-parameter]")]
+      .map((input) => [input.dataset.queryParameter, input.value]),
+  );
+
+  const collectQueryParameterDescriptions = () => Object.fromEntries(
+    [...queryParameterDescriptions.querySelectorAll("[data-parameter-description]")]
+      .map((input) => [input.dataset.parameterDescription, input.value.trim()]),
+  );
+
+  const renderQueryParameterFields = (descriptions = null, preserveValues = true) => {
+    const previousDescriptions = new Map(
+      [...queryParameterDescriptions.querySelectorAll("[data-parameter-description]")]
+        .map((input) => [input.dataset.parameterDescription, input.value]),
+    );
+    const previousValues = preserveValues ? collectQueryParameters() : {};
+    const { names, positional } = queryParametersInSql(editor.value);
+    queryParameterDescriptions.replaceChildren();
+    queryParameterFields.replaceChildren();
+    queryParameterDescriptions.classList.toggle("hidden", names.length === 0);
+    queryParameterFields.classList.toggle("hidden", names.length === 0 && !positional);
+    if (positional) {
+      const warning = document.createElement("p");
+      warning.className = "query-bookmark-hint";
+      warning.textContent = "请使用命名参数（例如 :customer_id），不支持 ? 占位符。";
+      queryParameterFields.append(warning);
+    }
+    if (positional && names.length === 0) {
+      return;
+    }
+    names.forEach((name, index) => {
+      const descriptionLabel = document.createElement("label");
+      descriptionLabel.htmlFor = `query-parameter-description-${index}`;
+      descriptionLabel.textContent = `参数说明 :${name}`;
+      const descriptionInput = document.createElement("input");
+      descriptionInput.id = descriptionLabel.htmlFor;
+      descriptionInput.type = "text";
+      descriptionInput.maxLength = 500;
+      descriptionInput.dataset.parameterDescription = name;
+      descriptionInput.value = descriptions?.[name] ?? previousDescriptions.get(name) ?? "";
+      descriptionInput.placeholder = "可选，例如开始日期";
+      queryParameterDescriptions.append(descriptionLabel, descriptionInput);
+
+      const parameterLabel = document.createElement("label");
+      parameterLabel.htmlFor = `query-parameter-${index}`;
+      parameterLabel.textContent = descriptionInput.value
+        ? `${descriptionInput.value}（:${name}）`
+        : `:${name}`;
+      const parameterInput = document.createElement("input");
+      parameterInput.id = parameterLabel.htmlFor;
+      parameterInput.type = "text";
+      parameterInput.autocomplete = "off";
+      parameterInput.dataset.queryParameter = name;
+      parameterInput.value = previousValues[name] ?? "";
+      parameterInput.placeholder = "填写参数值";
+      queryParameterFields.append(parameterLabel, parameterInput);
+      descriptionInput.addEventListener("input", () => {
+        parameterLabel.textContent = descriptionInput.value
+          ? `${descriptionInput.value}（:${name}）`
+          : `:${name}`;
+      });
+    });
   };
 
   const refreshQueryBookmarks = async (selectedId = queryBookmarkSelect.value, silent = false) => {
@@ -1710,13 +1858,13 @@
       queryBookmarkSelect.replaceChildren();
       const placeholder = document.createElement("option");
       placeholder.value = "";
-      placeholder.textContent = queries.length ? "选择收藏查询" : "暂无收藏查询";
+      placeholder.textContent = queries.length ? "选择已保存的查询" : "暂无已保存的查询";
       queryBookmarkSelect.append(placeholder);
       for (const query of queries) {
         queryBookmarksById.set(String(query.id), query);
         const option = document.createElement("option");
         option.value = String(query.id);
-        option.textContent = query.note ? `${query.name} · ${query.note}` : query.name;
+        option.textContent = `${query.name} · ${query.parameter_names.length} 个参数`;
         queryBookmarkSelect.append(option);
       }
       if (selectedId && queryBookmarksById.has(String(selectedId))) {
@@ -1726,32 +1874,51 @@
       }
       updateQueryBookmarkControls();
     } catch (error) {
-      queryBookmarkSelect.replaceChildren(new Option("读取收藏失败", ""));
+      queryBookmarkSelect.replaceChildren(new Option("读取查询失败", ""));
       updateQueryBookmarkControls();
       if (!silent) showNotice(error.message, "error");
     }
   };
 
-  const selectQueryBookmark = () => {
-    const query = queryBookmarksById.get(queryBookmarkSelect.value);
-    $("#query-bookmark-name").value = query?.name || "";
-    $("#query-bookmark-note").value = query?.note || "";
-    if (query) editor.value = query.sql;
-    updateQueryBookmarkControls();
+  const openQueryBookmark = async () => {
+    const bookmarkId = queryBookmarkSelect.value;
+    if (!bookmarkId) return;
+    try {
+      const result = await queryBookmarkRequest("GET", bookmarkId);
+      const query = result.query;
+      activeSavedQueryId = String(query.id);
+      queryBookmarksById.set(activeSavedQueryId, query);
+      $("#query-bookmark-name").value = query.name;
+      editor.value = query.sql;
+      renderQueryParameterFields(query.parameter_descriptions, false);
+      updateQueryBookmarkControls();
+      showNotice(`已打开查询“${query.name}”。`, "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
   };
 
   const saveQueryBookmark = async () => {
-    const bookmarkId = queryBookmarkSelect.value;
+    const bookmarkId = activeSavedQueryId && queryBookmarkSelect.value === activeSavedQueryId
+      ? activeSavedQueryId
+      : "";
     const name = $("#query-bookmark-name").value.trim();
     const sql = editor.value.trim();
-    const note = $("#query-bookmark-note").value.trim();
     try {
-      const payload = { name, sql, note };
+      const payload = {
+        name,
+        sql,
+        parameter_descriptions: collectQueryParameterDescriptions(),
+      };
       const result = await queryBookmarkRequest(bookmarkId ? "PUT" : "POST", bookmarkId, payload);
       const query = result.query;
+      activeSavedQueryId = String(query.id);
       await refreshQueryBookmarks(query.id, true);
-      selectQueryBookmark();
-      showNotice(`已${bookmarkId ? "更新" : "保存"}查询收藏“${query.name}”。`, "success");
+      $("#query-bookmark-name").value = query.name;
+      editor.value = query.sql;
+      renderQueryParameterFields(query.parameter_descriptions, true);
+      updateQueryBookmarkControls();
+      showNotice(`已${bookmarkId ? "更新" : "保存"}查询“${query.name}”。`, "success");
     } catch (error) {
       showNotice(error.message, "error");
     }
@@ -1763,12 +1930,11 @@
     if (!bookmarkId || !query) return;
     try {
       await queryBookmarkRequest("DELETE", bookmarkId);
+      if (activeSavedQueryId === bookmarkId) activeSavedQueryId = null;
       queryBookmarkSelect.value = "";
-      $("#query-bookmark-name").value = "";
-      $("#query-bookmark-note").value = "";
       await refreshQueryBookmarks("", true);
       updateQueryBookmarkControls();
-      showNotice(`已删除查询收藏“${query.name}”。`, "success");
+      showNotice(`已删除查询“${query.name}”。`, "success");
     } catch (error) {
       showNotice(error.message, "error");
     }
@@ -2137,17 +2303,13 @@
   $("#related-prev-page").addEventListener("click", () => currentView.kind === "related" && currentView.page > 1 && loadRelatedPage(currentView.page - 1));
   $("#related-next-page").addEventListener("click", () => currentView.kind === "related" && currentView.page < (currentView.payload.pages || 1) && loadRelatedPage(currentView.page + 1));
   $("#run-query").addEventListener("click", runQuery);
-  queryBookmarkSelect.addEventListener("change", selectQueryBookmark);
-  $("#run-query-bookmark").addEventListener("click", () => {
-    const query = queryBookmarksById.get(queryBookmarkSelect.value);
-    if (!query) return;
-    editor.value = query.sql;
-    runQuery(1, query.sql);
-  });
+  queryBookmarkSelect.addEventListener("change", updateQueryBookmarkControls);
+  $("#run-query-bookmark").addEventListener("click", openQueryBookmark);
   $("#new-query-bookmark").addEventListener("click", () => {
+    activeSavedQueryId = null;
     queryBookmarkSelect.value = "";
     $("#query-bookmark-name").value = "";
-    $("#query-bookmark-note").value = "";
+    renderQueryParameterFields({}, false);
     updateQueryBookmarkControls();
     $("#query-bookmark-name").focus();
   });
@@ -2155,8 +2317,8 @@
   $("#delete-query-bookmark").addEventListener("click", deleteQueryBookmark);
   $("#download-csv").addEventListener("click", () => downloadQuery("csv"));
   $("#download-json").addEventListener("click", () => downloadQuery("json"));
-  $("#query-prev-page").addEventListener("click", () => queryPage > 1 && runQuery(queryPage - 1, latestSql));
-  $("#query-next-page").addEventListener("click", () => queryHasMore && runQuery(queryPage + 1, latestSql));
+  $("#query-prev-page").addEventListener("click", () => queryPage > 1 && runQuery(queryPage - 1, latestSql, latestQueryParameters));
+  $("#query-next-page").addEventListener("click", () => queryHasMore && runQuery(queryPage + 1, latestSql, latestQueryParameters));
   $("#query-source-table").addEventListener("change", (event) => loadQuerySourceFields(event.target.value));
   $("#generate-query").addEventListener("click", generateQueryFromTable);
   queryHistorySelect.addEventListener("change", () => {
@@ -2171,8 +2333,13 @@
   });
   document.querySelectorAll("[data-sql]").forEach((button) => button.addEventListener("click", () => {
     editor.value = button.dataset.sql;
+    renderQueryParameterFields(null, false);
     runQuery();
   }));
+  editor.addEventListener("input", () => {
+    renderQueryParameterFields();
+    updateQueryBookmarkControls();
+  });
   editor.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
@@ -2181,6 +2348,7 @@
   });
 
   const initialTable = document.querySelector(".table-item.active") || document.querySelector(".table-item");
+  renderQueryParameterFields({}, false);
   if (initialTable) loadTable(initialTable.dataset.table);
   void refreshSavedViews(true);
   void refreshQueryBookmarks("", true);

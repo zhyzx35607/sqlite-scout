@@ -122,11 +122,12 @@ class QueryNotebookStore:
 
     def __init__(self, path: str | Path | None = None):
         self.path = Path(path).expanduser() if path is not None else default_notebook_path()
+        self.legacy_path = self.path.with_name("query-bookmarks.sqlite3")
 
     def list(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT id, name, sql, parameter_descriptions, created_at, updated_at "
+                "SELECT id, name, sql, parameter_descriptions, note, created_at, updated_at "
                 "FROM saved_queries ORDER BY name COLLATE NOCASE, id"
             ).fetchall()
         return [self._record(row) for row in rows]
@@ -134,7 +135,7 @@ class QueryNotebookStore:
     def get(self, query_id: str) -> dict[str, Any] | None:
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT id, name, sql, parameter_descriptions, created_at, updated_at "
+                "SELECT id, name, sql, parameter_descriptions, note, created_at, updated_at "
                 "FROM saved_queries WHERE id = ?",
                 (query_id,),
             ).fetchone()
@@ -158,17 +159,27 @@ class QueryNotebookStore:
         name: str,
         sql: str,
         parameter_descriptions: Mapping[str, str] | None = None,
+        note: str = "",
     ) -> dict[str, Any]:
         name, sql, descriptions = self._validate_definition(name, sql, parameter_descriptions)
+        note = self._validate_note(note)
         query_id = uuid.uuid4().hex
         timestamp = _now()
         try:
             with self._connect() as connection:
                 connection.execute(
                     "INSERT INTO saved_queries "
-                    "(id, name, sql, parameter_descriptions, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (query_id, name, sql, json.dumps(descriptions, ensure_ascii=False), timestamp, timestamp),
+                    "(id, name, sql, parameter_descriptions, note, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        query_id,
+                        name,
+                        sql,
+                        json.dumps(descriptions, ensure_ascii=False),
+                        note,
+                        timestamp,
+                        timestamp,
+                    ),
                 )
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"查询名称已存在：{name}") from exc
@@ -182,14 +193,18 @@ class QueryNotebookStore:
         name: str,
         sql: str,
         parameter_descriptions: Mapping[str, str] | None = None,
+        note: str | None = None,
     ) -> dict[str, Any] | None:
         name, sql, descriptions = self._validate_definition(name, sql, parameter_descriptions)
+        if note is not None:
+            note = self._validate_note(note)
         try:
             with self._connect() as connection:
                 cursor = connection.execute(
-                    "UPDATE saved_queries SET name = ?, sql = ?, parameter_descriptions = ?, updated_at = ? "
+                    "UPDATE saved_queries SET name = ?, sql = ?, parameter_descriptions = ?, "
+                    "note = COALESCE(?, note), updated_at = ? "
                     "WHERE id = ?",
-                    (name, sql, json.dumps(descriptions, ensure_ascii=False), _now(), query_id),
+                    (name, sql, json.dumps(descriptions, ensure_ascii=False), note, _now(), query_id),
                 )
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"查询名称已存在：{name}") from exc
@@ -205,7 +220,12 @@ class QueryNotebookStore:
         while self._name_exists(name):
             name = f"{base_name} {suffix}"
             suffix += 1
-        return self.create(name, original["sql"], original["parameter_descriptions"])
+        return self.create(
+            name,
+            original["sql"],
+            original["parameter_descriptions"],
+            original["note"],
+        )
 
     def delete(self, query_id: str) -> bool:
         with self._connect() as connection:
@@ -230,9 +250,23 @@ class QueryNotebookStore:
                 "name TEXT NOT NULL COLLATE NOCASE UNIQUE, "
                 "sql TEXT NOT NULL, "
                 "parameter_descriptions TEXT NOT NULL, "
+                "note TEXT NOT NULL DEFAULT '', "
+                "source_bookmark_id TEXT UNIQUE, "
                 "created_at TEXT NOT NULL, "
                 "updated_at TEXT NOT NULL)"
             )
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(saved_queries)")
+            }
+            if "note" not in columns:
+                connection.execute("ALTER TABLE saved_queries ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+            if "source_bookmark_id" not in columns:
+                connection.execute("ALTER TABLE saved_queries ADD COLUMN source_bookmark_id TEXT")
+                connection.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS saved_queries_source_bookmark_id "
+                    "ON saved_queries (source_bookmark_id)"
+                )
+            self._migrate_legacy_bookmarks(connection)
             yield connection
             connection.commit()
         except BaseException:
@@ -275,14 +309,101 @@ class QueryNotebookStore:
             "name": str(row["name"]),
             "sql": str(row["sql"]),
             "parameter_descriptions": descriptions,
-            "parameter_names": parameter_names(str(row["sql"])),
+            "parameter_names": _record_parameter_names(str(row["sql"])),
+            "note": str(row["note"]),
             "created_at": str(row["created_at"]),
             "updated_at": str(row["updated_at"]),
         }
 
+    def _migrate_legacy_bookmarks(self, connection: sqlite3.Connection) -> None:
+        if not self.legacy_path.is_file():
+            return
+        with sqlite3.connect(self.legacy_path, timeout=5) as legacy:
+            legacy.row_factory = sqlite3.Row
+            table = legacy.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'query_bookmarks'"
+            ).fetchone()
+            if table is None:
+                return
+            bookmarks = legacy.execute(
+                "SELECT id, name, sql, note, created_at, updated_at "
+                "FROM query_bookmarks ORDER BY created_at, id"
+            ).fetchall()
+
+        for bookmark in bookmarks:
+            source_id = str(bookmark["id"])
+            if connection.execute(
+                "SELECT 1 FROM saved_queries WHERE source_bookmark_id = ?", (source_id,)
+            ).fetchone():
+                continue
+
+            original_name = str(bookmark["name"])
+            name = self._available_migrated_name(connection, original_name)
+            sql = str(bookmark["sql"])
+            try:
+                names = parameter_names(sql)
+            except ValueError:
+                names = []
+            descriptions = {parameter: "" for parameter in names}
+            query_id = source_id
+            if connection.execute("SELECT 1 FROM saved_queries WHERE id = ?", (query_id,)).fetchone():
+                query_id = uuid.uuid4().hex
+            connection.execute(
+                "INSERT INTO saved_queries "
+                "(id, name, sql, parameter_descriptions, note, source_bookmark_id, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    query_id,
+                    name,
+                    sql,
+                    json.dumps(descriptions, ensure_ascii=False),
+                    str(bookmark["note"]),
+                    source_id,
+                    str(bookmark["created_at"]),
+                    str(bookmark["updated_at"]),
+                ),
+            )
+
+    @staticmethod
+    def _available_migrated_name(connection: sqlite3.Connection, original_name: str) -> str:
+        if not connection.execute(
+            "SELECT 1 FROM saved_queries WHERE name = ? COLLATE NOCASE", (original_name,)
+        ).fetchone():
+            return original_name
+        suffix = "（旧收藏）"
+        candidate = original_name[: 100 - len(suffix)] + suffix
+        number = 2
+        while connection.execute(
+            "SELECT 1 FROM saved_queries WHERE name = ? COLLATE NOCASE", (candidate,)
+        ).fetchone():
+            suffix = f"（旧收藏 {number}）"
+            candidate = original_name[: 100 - len(suffix)] + suffix
+            number += 1
+        return candidate
+
+    @staticmethod
+    def _validate_note(note: str) -> str:
+        if not isinstance(note, str):
+            raise ValueError("查询备注必须是文本")
+        note = note.strip()
+        if len(note) > 2000:
+            raise ValueError("查询备注不能超过 2000 个字符")
+        if "\x00" in note:
+            raise ValueError("查询备注不能包含无效字符")
+        return note
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _record_parameter_names(sql: str) -> list[str]:
+    try:
+        return parameter_names(sql)
+    except ValueError:
+        # Older SQL bookmarks may contain positional placeholders. Keep them
+        # accessible for editing even though saved parameter queries require names.
+        return []
 
 
 __all__ = [

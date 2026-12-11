@@ -380,11 +380,14 @@ def _query_payload(
     sql: str,
     page: int = 1,
     page_size: int = 50,
+    parameters: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     statement = _validate_read_only(sql)
     with SQLiteReader(path) as reader:
         reader.connection.set_authorizer(_read_only_authorizer)
-        result = QueryRunner(reader).run(statement, page=page, page_size=page_size)
+        result = QueryRunner(reader).run(
+            statement, page=page, page_size=page_size, parameters=parameters
+        )
         query_plan = None
         if page == 1:
             plan_statement = _strip_sql_comments(statement)
@@ -397,7 +400,7 @@ def _query_payload(
                 else plan_statement
             )
             if plan_sql and not explain_plan_prefix:
-                steps = explain_query_plan(reader.connection, plan_sql)
+                steps = explain_query_plan(reader.connection, plan_sql, parameters)
                 query_plan = {
                     "steps": steps,
                     "summary": summarize_query_plan(steps),
@@ -461,12 +464,16 @@ def _stream_csv_response(
     return response
 
 
-def _stream_json_response(path: str | Path, sql: str) -> Response:
+def _stream_json_response(
+    path: str | Path,
+    sql: str,
+    parameters: dict[str, Any] | None = None,
+) -> Response:
     statement = _validate_read_only(sql)
     connection = _connect(path)
     connection.set_authorizer(_read_only_authorizer)
     try:
-        cursor = execute_read_only_query(connection, statement)
+        cursor = execute_read_only_query(connection, statement, parameters)
         columns = [description[0] for description in (cursor.description or [])]
         if not columns:
             raise ValueError("该语句没有可导出的查询结果。")
@@ -1119,13 +1126,20 @@ def create_app(db_path: str | Path) -> Flask:
         sql = body.get("sql", "")
         page = body.get("page", 1)
         page_size = body.get("page_size", 50)
+        parameters = body.get("parameters", {})
+        if not isinstance(parameters, dict) or any(
+            isinstance(value, (dict, list)) for value in parameters.values()
+        ):
+            return jsonify({"error": "查询参数格式无效。"}), 400
         if (
             not isinstance(page, int) or isinstance(page, bool)
             or not isinstance(page_size, int) or isinstance(page_size, bool)
         ):
             return jsonify({"error": "页码或每页数量格式无效。"}), 400
         try:
-            payload = _query_payload(database, sql, page=page, page_size=page_size)
+            payload = _query_payload(
+                database, sql, page=page, page_size=page_size, parameters=parameters
+            )
             query_history.record(payload["sql"], database)
             return jsonify(payload)
         except QueryError as exc:
@@ -1134,7 +1148,7 @@ def create_app(db_path: str | Path) -> Flask:
                 payload["location"] = exc.location
                 payload.update(exc.location)
             return jsonify(payload), 400
-        except (ValueError, sqlite3.Error) as exc:
+        except (TypeError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 
     @app.get("/api/query/history")
@@ -1236,11 +1250,16 @@ def create_app(db_path: str | Path) -> Flask:
         if not isinstance(body, dict) or not isinstance(body.get("sql", ""), str):
             return jsonify({"error": "查询请求格式无效。"}), 400
         sql = body.get("sql", "")
+        parameters = body.get("parameters", {})
+        if not isinstance(parameters, dict) or any(
+            isinstance(value, (dict, list)) for value in parameters.values()
+        ):
+            return jsonify({"error": "查询参数格式无效。"}), 400
         try:
-            response = _stream_json_response(database, sql)
+            response = _stream_json_response(database, sql, parameters)
             query_history.record(sql, database)
             return response
-        except (ValueError, sqlite3.Error) as exc:
+        except (TypeError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 
     @app.errorhandler(404)

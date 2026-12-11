@@ -350,6 +350,8 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
 
 结果以分页表格显示，并报告执行耗时。网页的 SQL 编辑器提供相同的只读查询能力，支持翻页、查看历史记录、重新打开历史 SQL，以及从当前表或字段生成查询；SQL 语法错误会显示错误位置，便于返回编辑器修正。
 
+在 SQL 编辑器的“已保存查询”区域可为当前 SQL 创建具名查询，并为 `:customer_id`、`:start_date` 等 SQLite 命名参数填写中文说明。以后从列表打开查询，填写生成的参数输入项后即可运行；修改名称并保存可完成重命名，也可删除查询。参数值通过 SQLite 绑定传入，结果仍显示在现有分页表格中，并可使用编辑器的 CSV 或 JSON 按钮导出。已保存查询存放在 SQLite Scout 本机数据目录，应用重启后仍可打开。
+
 导出时可指定 CSV 或 JSON 文件：
 
 ```bash

@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from sqlite_scout.query_bookmarks import QueryBookmarkStore
 from sqlite_scout.query_notebook import QueryNotebookStore, parameter_names, validate_parameters
 from sqlite_scout.web import create_app
 
@@ -80,6 +81,31 @@ class QueryNotebookTests(unittest.TestCase):
         self.assertTrue(reopened.delete(original["id"]))
         self.assertIsNone(reopened.get(original["id"]))
         self.assertEqual([query["name"] for query in reopened.list()], ["重点客户订单"])
+
+    def test_legacy_bookmarks_migrate_with_notes_and_remain_available(self) -> None:
+        legacy = QueryBookmarkStore(self.notebook_path.with_name("query-bookmarks.sqlite3"))
+        original = legacy.create("旧订单查询", ORDER_QUERY, "按客户和日期筛选")
+        store = QueryNotebookStore(self.notebook_path)
+
+        migrated = store.find("旧订单查询")
+        self.assertEqual(migrated["sql"], ORDER_QUERY)
+        self.assertEqual(migrated["note"], "按客户和日期筛选")
+        self.assertEqual(migrated["parameter_descriptions"], {
+            "customer_id": "",
+            "start_date": "",
+            "end_date": "",
+        })
+        self.assertEqual(legacy.get(original["id"])["note"], "按客户和日期筛选")
+
+        updated = store.update(
+            migrated["id"], "已重命名订单查询", ORDER_QUERY, {"customer_id": "客户编号"}
+        )
+        self.assertEqual(updated["note"], "按客户和日期筛选")
+        self.assertEqual(store.copy(updated["id"])["note"], "按客户和日期筛选")
+
+        added_later = legacy.create("后来新增的旧收藏", "SELECT 1", "继续兼容旧入口")
+        self.assertEqual(store.find("后来新增的旧收藏")["id"], added_later["id"])
+        self.assertEqual(len(store.list()), 3)
 
     def test_find_prefers_exact_name_and_matches_unique_unicode_casefold(self) -> None:
         store = QueryNotebookStore(self.notebook_path)

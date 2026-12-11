@@ -328,22 +328,21 @@
         </div>
         <textarea id="sql-editor" spellcheck="false" aria-label="SQL 查询编辑器">SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name;</textarea>
         <div id="query-error" class="query-error hidden" role="alert"></div>
-        <div class="query-bookmarks" aria-label="收藏查询">
+        <div class="query-bookmarks" aria-label="已保存参数查询">
           <div class="query-bookmark-controls">
-            <label for="query-bookmark-select">收藏查询</label>
-            <select id="query-bookmark-select"><option value="">正在读取收藏…</option></select>
-            <button id="run-query-bookmark" class="primary" type="button" disabled>选择并运行</button>
-            <button id="new-query-bookmark" type="button">新建收藏</button>
+            <label for="query-bookmark-select">已保存查询</label>
+            <select id="query-bookmark-select"><option value="">正在读取查询…</option></select>
+            <button id="run-query-bookmark" class="primary" type="button" disabled>打开查询</button>
+            <button id="new-query-bookmark" type="button">新建查询</button>
             <button id="delete-query-bookmark" class="danger" type="button" disabled>删除</button>
           </div>
           <div class="query-bookmark-fields">
             <label for="query-bookmark-name">中文名称</label>
             <input id="query-bookmark-name" type="text" maxlength="100" placeholder="例如：本月订单">
-            <label for="query-bookmark-note">备注</label>
-            <input id="query-bookmark-note" type="text" maxlength="2000" placeholder="说明用途或常用筛选条件">
-            <button id="save-query-bookmark" class="primary" type="button">保存收藏</button>
+            <div id="query-parameter-descriptions" class="query-bookmark-fields" aria-label="参数说明"></div>
+            <button id="save-query-bookmark" class="primary" type="button">保存查询</button>
           </div>
-          <p class="query-bookmark-hint">选择收藏后可编辑 SQL、名称和备注，再保存更新。点击“新建收藏”可将当前 SQL 另存为一条收藏。</p>
+          <div id="query-parameter-fields" class="query-bookmark-fields" aria-label="查询参数"></div>
         </div>
         <div class="query-history">
           <label for="query-history-select">历史查询</label>
