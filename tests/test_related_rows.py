@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 from sqlite_scout.db import SQLiteReader
-from sqlite_scout.related_rows import record_payload, related_payload
+from sqlite_scout.related_records import record_payload, related_payload
+from sqlite_scout.web import create_app
 
 
 def create_database(path: Path) -> None:
@@ -55,6 +57,71 @@ def digest(path: Path) -> str:
 
 
 class RelatedRowsTests(unittest.TestCase):
+    def test_web_related_api_decodes_blob_record_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "blob-foreign-key.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE parents (id BLOB PRIMARY KEY, name TEXT);
+                    CREATE TABLE children (
+                        child_id INTEGER PRIMARY KEY,
+                        parent_id BLOB REFERENCES parents(id)
+                    );
+                    INSERT INTO parents VALUES (X'000102', '父记录');
+                    INSERT INTO children VALUES (1, X'000102');
+                    """
+                )
+
+            client = create_app(database).test_client()
+            encoded_key = {"id": {"base64": "AAEC"}}
+            detail = client.get(
+                "/api/record/parents",
+                query_string={"key": json.dumps(encoded_key)},
+            )
+            self.assertEqual(detail.status_code, 200, detail.get_json())
+            relation = next(
+                item for item in detail.get_json()["relationships"] if item["direction"] == "incoming"
+            )
+            related = client.get(
+                "/api/related/parents",
+                query_string={
+                    "key": json.dumps(detail.get_json()["record_key"]),
+                    "relation": relation["id"],
+                },
+            )
+
+            self.assertEqual(related.status_code, 200, related.get_json())
+            self.assertEqual(related.get_json()["rows"], [{"child_id": 1, "parent_id": {"base64": "AAEC"}}])
+
+    def test_incoming_foreign_key_uses_parent_collation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "collation.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE parents (code TEXT COLLATE NOCASE UNIQUE, name TEXT);
+                    CREATE TABLE children (
+                        child_id INTEGER PRIMARY KEY,
+                        parent_code TEXT REFERENCES parents(code)
+                    );
+                    INSERT INTO parents VALUES ('A', '父记录');
+                    INSERT INTO children VALUES (1, 'a');
+                    """
+                )
+
+            with SQLiteReader(database) as reader:
+                parent = record_payload(reader.connection, "parents", {"__rowid__": 1})
+                relation = next(
+                    item for item in parent["relationships"] if item["direction"] == "incoming"
+                )
+                children = related_payload(
+                    reader.connection, "parents", parent["record_key"], relation["id"]
+                )
+
+            self.assertEqual(relation["count"], 1)
+            self.assertEqual(children["rows"], [{"child_id": 1, "parent_code": "a"}])
+
     def test_record_with_null_composite_primary_key_can_be_opened(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "nullable-key.sqlite3"

@@ -61,7 +61,11 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
     demo.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
 
-    open_cmd = subparsers.add_parser("open", help="打开已有 SQLite 数据库的本地网页，可保存和恢复表格常用视图")
+    open_cmd = subparsers.add_parser(
+        "open",
+        help="只读打开 SQLite 数据库网页并按已声明的外键浏览关联记录",
+        description="以只读方式打开数据库网页。记录详情可打开数据库已声明的向外引用和反向引用，关联记录较多时可分页浏览。",
+    )
     open_cmd.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     open_cmd.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
     open_cmd.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")

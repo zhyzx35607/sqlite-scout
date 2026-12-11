@@ -21,14 +21,14 @@ from flask import Flask, Response, jsonify, redirect, render_template, request
 from .db import DatabaseError, SQLiteReader, execute_read_only_query
 from .change_sql_builder import build_delete_sql, build_insert_sql, build_update_sql
 from .group_summary import run_group_summary
-from .related_rows import record_payload as _record_payload
-from .related_rows import record_key_fields as _record_key_fields
-from .related_rows import related_payload as _related_payload
-from .related_rows import _foreign_keys as _foreign_keys
+from .related_records import record_payload as _record_payload
+from .related_records import record_key_fields as _record_key_fields
+from .related_records import related_payload as _related_payload
+from .related_records import _foreign_keys as _foreign_keys
 from .row_filter_ui import stream_csv as _stream_filter_csv
 from .row_filter import build_select_query as _build_table_query
 from .row_filter import query_rows as _query_table_rows
-from .related_rows import save_manual_relation as _save_manual_relation
+from .related_records import save_manual_relation as _save_manual_relation
 from .query_notebook import QueryNotebookStore
 from .query_bookmarks import QueryBookmarkStore
 from .saved_table_views import SavedTableViewsStore
@@ -934,6 +934,7 @@ def create_app(db_path: str | Path) -> Flask:
             key = json.loads(request.args.get("key", ""))
             if not isinstance(key, dict):
                 raise ValueError("记录主键必须是 JSON 对象")
+            key = _decode_record_key(key)
             relation_id = request.args.get("relation", "")
             with _connect(database) as connection:
                 payload = _related_payload(

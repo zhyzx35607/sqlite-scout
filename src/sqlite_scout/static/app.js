@@ -779,10 +779,13 @@
 
     manualFieldNames = payload.columns || Object.keys(payload.values || {});
     const relationships = payload.relationships || [];
-    $("#record-relations").innerHTML = relationships.length
-      ? relationships.map((relationship, index) => {
+    const isManualRelationship = (relationship) => ["manual", "user"].includes(relationship.source);
+    const databaseRelationships = relationships.filter((relationship) => !isManualRelationship(relationship));
+    const manualRelationships = relationships.filter(isManualRelationship);
+    const renderRelationship = (relationship, index) => {
         const incoming = relationship.direction === "in" || relationship.direction === "incoming";
-        const source = relationship.source === "manual" || relationship.source === "user" ? "用户指定" : "数据库外键";
+        const isManual = isManualRelationship(relationship);
+        const source = isManual ? "本机手动配置" : "数据库外键";
         const mapping = (relationship.columns || []).map((column) => `${column.record_column} → ${column.related_column}`).join(" · ");
         const count = Number(relationship.count || 0);
         const countLabel = count === 0 ? "0 条记录" : `${count} 条记录`;
@@ -790,12 +793,38 @@
           <span class="relationship-direction">${incoming ? "引用当前记录" : "当前记录引用"}</span>
           <strong>${escapeHtml(relationship.table)}</strong>
           <small>${escapeHtml(mapping || relationship.label || "已声明的外键关系")}</small>
-          <span class="relationship-source ${source === "用户指定" ? "manual" : "database"}">${source}</span>
+          <span class="relationship-source ${isManual ? "manual" : "database"}">${source}</span>
           <span class="relationship-count">${countLabel}</span>
           <span class="relationship-action">查看 ›</span>
         </button>`;
-      }).join("")
-      : `<p class="empty relationship-empty">此记录没有已发现的关联关系，可在下方手动配置。</p>`;
+    };
+    const renderRelationshipGroup = (heading, matches, emptyMessage) => `<section class="relationship-group">
+      <h4>${heading}</h4>
+      <div class="relationship-list">${matches.length
+        ? matches.map(({ relationship, index }) => renderRelationship(relationship, index)).join("")
+        : `<p class="empty relationship-empty">${emptyMessage}</p>`}
+      </div>
+    </section>`;
+    const databaseRelations = databaseRelationships.map((relationship) => ({
+      relationship,
+      index: relationships.indexOf(relationship),
+    }));
+    const outgoing = databaseRelations.filter(({ relationship }) => !["in", "incoming"].includes(relationship.direction));
+    const incoming = databaseRelations.filter(({ relationship }) => ["in", "incoming"].includes(relationship.direction));
+    const noDeclaredRelations = databaseRelationships.length === 0
+      ? `<p class="empty relationship-empty relationship-no-foreign-keys">SQLite 数据库未声明与此记录相关的外键；不会根据同名字段推断关系。</p>`
+      : "";
+    const databaseGroups = databaseRelationships.length
+      ? `${renderRelationshipGroup("当前记录引用的记录", outgoing, "此记录没有向外引用的已声明外键。")}
+        ${renderRelationshipGroup("引用当前记录的记录", incoming, "没有已声明的外键指向此记录。")}`
+      : "";
+    const manualGroup = manualRelationships.length
+      ? renderRelationshipGroup("本机手动配置", manualRelationships.map((relationship) => ({
+        relationship,
+        index: relationships.indexOf(relationship),
+      })), "没有手动配置的关系。")
+      : "";
+    $("#record-relations").innerHTML = `${noDeclaredRelations}${databaseGroups}${manualGroup}`;
   };
 
   const requestChangeSql = async (action, changes = null) => {

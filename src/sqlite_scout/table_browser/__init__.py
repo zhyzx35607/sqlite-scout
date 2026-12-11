@@ -6,7 +6,7 @@ import base64
 import sqlite3
 from typing import Any, Sequence
 
-from ..related_rows import record_key_fields
+from ..related_records import record_key_fields
 
 
 def list_tables(connection: sqlite3.Connection) -> list[dict[str, str]]:

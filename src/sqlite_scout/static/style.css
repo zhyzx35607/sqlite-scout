@@ -186,6 +186,9 @@ button:disabled { opacity: .4; cursor: default; }
 .relation-heading { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 9px; }
 .relation-heading h3 { margin: 0; font-size: 13px; }
 .relation-heading > span { color: var(--muted); font-size: 10px; }
+.relationship-group { margin-top: 10px; }
+.relationship-group h4 { margin: 0 0 6px; color: #526273; font-size: 10px; font-weight: 650; }
+.relationship-no-foreign-keys { margin-bottom: 9px; }
 .relationship-list { display: grid; gap: 7px; }
 .relationship-link { display: grid; grid-template-columns: minmax(115px, .7fr) minmax(120px, 1fr) minmax(130px, 1.4fr) auto auto auto; align-items: center; gap: 12px; width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 6px; background: #fff; text-align: left; cursor: pointer; }
 .relationship-link:hover { border-color: #acd1ec; background: #f8fbfd; }
