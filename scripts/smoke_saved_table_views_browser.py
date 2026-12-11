@@ -213,10 +213,11 @@ def verify_browser(
             page.locator("#filter-sort-column").select_option("order_id")
             page.locator("#filter-sort-direction").select_option("desc")
             configure_visible_columns(page, ["status", "order_id"], ["status", "order_id"])
-            apply_filter(page, 1)
             prompt_with(page, order_view_name, page.locator("#save-current-view"))
             page.locator(".saved-view-item").filter(has_text=order_view_name).wait_for()
             page.locator("#active-view-label").get_by_text(order_view_name).wait_for()
+            page.locator("#table-meta").get_by_text("符合条件 1 行").wait_for()
+            assert page.locator("#data-table tbody tr").count() == 1
             operations.append({"操作": "在 orders 保存待付款筛选", "结果": "保存排序和两列的可见性与顺序"})
 
             order_view = page.locator(".saved-view-item").filter(has_text=order_view_name)
@@ -256,7 +257,7 @@ def verify_browser(
             process = start_server(base_url, log, data_dir)
             page.goto(base_url, wait_until="networkidle")
             assert page.locator(".saved-view-item").count() == 2, "重启后应保留两个已保存视图"
-            operations.append({"操作": "使用真实 CLI 重启网页服务", "结果": "常用视图仍保存在独立应用数据目录"})
+            operations.append({"操作": "使用真实 CLI 重启网页服务", "结果": "两个常用视图仍保存在独立应用数据目录"})
             verify_orders_view(page, order_view_name, operations)
             verify_customers_view(page, customer_view_name, operations)
         finally:
@@ -273,7 +274,7 @@ def main() -> int:
 
     TEMP_ROOT.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(TEMP_ROOT)
-    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(ROOT / ".tmp" / "ms-playwright")
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / ".tmp" / "ms-playwright"))
     log = TEMP_ROOT / "server.log"
     port = free_port()
     base_url = f"http://127.0.0.1:{port}/"

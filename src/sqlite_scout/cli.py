@@ -51,17 +51,17 @@ class ChineseArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = ChineseArgumentParser(
         prog="sqlite-scout",
-        description="本地只读 SQLite 浏览、查询、结构说明、字段分析、快照对比与 CSV 导出工具",
+        description="本地只读 SQLite 浏览、查询、结构说明、字段分析、快照对比与 CSV 导出工具，可保存和恢复表格常用视图",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    demo = subparsers.add_parser("demo", help="创建订单示例数据库并打开网页")
+    demo = subparsers.add_parser("demo", help="创建订单示例数据库并打开网页，体验表格常用视图")
     demo.add_argument("--database", "--path", dest="database", metavar="数据库", help="示例数据库路径（默认：examples/shop.sqlite）")
     demo.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
     demo.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
     demo.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
 
-    open_cmd = subparsers.add_parser("open", help="打开已有 SQLite 数据库的本地网页")
+    open_cmd = subparsers.add_parser("open", help="打开已有 SQLite 数据库的本地网页，可保存和恢复表格常用视图")
     open_cmd.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     open_cmd.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
     open_cmd.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")

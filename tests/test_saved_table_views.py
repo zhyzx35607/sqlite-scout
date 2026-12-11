@@ -9,10 +9,35 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from sqlite_scout.saved_table_views import SavedTableViewsStore
 from sqlite_scout.web import create_app
 
 
 class SavedTableViewsTests(unittest.TestCase):
+    def test_store_persists_table_state_and_rejects_invalid_views(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "shop.sqlite3"
+            other_database = root / "other.sqlite3"
+            storage = root / "saved-views.sqlite3"
+            state = {
+                "table": "orders",
+                "filters": [{"field": "status", "op": "eq", "value": "未支付"}],
+                "search": "客户",
+                "sort_by": "total",
+                "descending": True,
+                "columns": ["total", "order_id"],
+                "column_order": ["total", "status", "order_id"],
+            }
+
+            created = SavedTableViewsStore(storage).create(database, "未支付订单", state)
+            reopened = SavedTableViewsStore(storage)
+
+            self.assertEqual(reopened.get(database, created["id"])["state"], state)
+            self.assertEqual(reopened.list(other_database), [])
+            with self.assertRaisesRegex(ValueError, "必须指定数据表"):
+                reopened.create(database, "无效视图", {"filters": []})
+
     def test_two_table_views_survive_restart_and_restore_browser_state(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -143,6 +143,7 @@
         sort_by: state.sort_by,
         descending: state.descending,
       };
+      await fetchFilteredRows(1);
       const result = await savedViewRequest("/api/saved-views", "POST", payload);
       activeSavedViewId = result.view?.id || null;
       await refreshSavedViews();
