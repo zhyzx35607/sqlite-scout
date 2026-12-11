@@ -6,7 +6,7 @@
   const compareButton = document.getElementById("compare-button");
   const reportButton = document.getElementById("download-report");
   const csvButton = document.getElementById("download-csv");
-  const showUnchanged = document.getElementById("show-unchanged");
+  const changeFilter = document.getElementById("change-filter");
   let currentResult = null;
 
   const text = (tag, value, className) => {
@@ -81,6 +81,13 @@
       body.append(row);
     }
     wrapper.append(table);
+    const catalogUrl = new URL(results.dataset.catalogUrl, window.location.href);
+    catalogUrl.searchParams.set("q", item.name);
+    const catalogLink = document.createElement("a");
+    catalogLink.className = "catalog-link";
+    catalogLink.href = catalogUrl.toString();
+    catalogLink.textContent = "查看结构说明";
+    wrapper.append(catalogLink);
     details.append(wrapper);
     return details;
   };
@@ -100,9 +107,22 @@
       countCard("结构变化", modified, "changed"),
       countCard("无变化", tables.length - changed.length, "")
     );
-    const visible = showUnchanged.checked ? tables : changed;
+    const visible = tables.filter((table) => {
+      const hasColumnChanges = Boolean(table.column_order_change) || (table.column_changes || []).length > 0;
+      const hasIndexChanges = (table.index_changes || []).length > 0;
+      const tableExistsOnBothSides = table.before_exists && table.after_exists;
+      switch (changeFilter.value) {
+        case "columns": return tableExistsOnBothSides && hasColumnChanges;
+        case "indexes": return tableExistsOnBothSides && hasIndexChanges;
+        case "added": return table.status === "新增表";
+        case "deleted": return table.status === "删除表";
+        case "unchanged": return table.status === "无结构变化";
+        case "all": return true;
+        default: return table.status !== "无结构变化";
+      }
+    });
     tableResults.replaceChildren(...visible.map(renderTable));
-    if (!visible.length) tableResults.append(text("p", "两个数据库的表结构一致。", "empty"));
+    if (!visible.length) tableResults.append(text("p", "没有符合此变化类型的表。", "empty"));
   };
 
   const countCard = (label, number, kind) => {
@@ -186,5 +206,5 @@
 
   reportButton.addEventListener("click", () => download("/schema-compare/api/report"));
   csvButton.addEventListener("click", () => download("/schema-compare/api/csv"));
-  showUnchanged.addEventListener("change", render);
+  changeFilter.addEventListener("change", render);
 })();

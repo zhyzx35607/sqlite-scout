@@ -38,16 +38,27 @@
       <div id="notice" class="notice" role="status" aria-live="polite"></div>
     </form>
 
-    <section id="results" class="panel hidden" aria-live="polite">
+    <section id="results" class="panel hidden" aria-live="polite" data-catalog-url="{{ url_for('schema_catalog.index') }}">
       <div class="results-heading">
         <div>
           <p class="eyebrow">比较结果</p>
           <h2>结构差异</h2>
           <p id="result-meta" class="muted"></p>
         </div>
-        <label class="unchanged-toggle"><input id="show-unchanged" type="checkbox"> 显示无变化的表</label>
+        <label class="change-filter" for="change-filter">变化类型
+          <select id="change-filter">
+            <option value="changed" selected>有变化</option>
+            <option value="columns">字段变化</option>
+            <option value="indexes">索引变化</option>
+            <option value="added">新增表</option>
+            <option value="deleted">删除表</option>
+            <option value="unchanged">无变化</option>
+            <option value="all">全部表</option>
+          </select>
+        </label>
       </div>
       <div id="counts" class="counts"></div>
+      <p class="catalog-hint">“结构说明”链接打开当前已打开数据库的目录；上传的两个文件以前后对照表为准。</p>
       <div id="table-results" class="table-results"></div>
     </section>
   </main>

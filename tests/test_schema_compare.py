@@ -77,6 +77,8 @@ class SchemaCompareSmokeTests(unittest.TestCase):
             page = client.get("/schema-compare/")
             self.assertEqual(page.status_code, 200)
             self.assertIn("before".encode(), page.data)
+            self.assertIn(b'id="change-filter"', page.data)
+            self.assertIn(b'data-catalog-url="/schema-catalog/"', page.data)
 
             def upload(endpoint: str):
                 with before.open("rb") as before_file, after.open("rb") as after_file:
