@@ -32,6 +32,7 @@ from .row_filter import query_rows as _query_table_rows
 from .related_records import save_manual_relation as _save_manual_relation
 from .query_notebook import QueryNotebookStore
 from .query_bookmarks import QueryBookmarkStore
+from .relationship_diagram import _name_key
 from .saved_table_views import SavedTableViewsStore
 from .data_profile import profile_table
 from .schema_diagram import build_diagram
@@ -660,7 +661,7 @@ def create_app(db_path: str | Path) -> Flask:
         diagram = schema_diagram_for_web()
         focus_table = request.args.get("table") or None
         if focus_table and not any(
-            str(table.get("name", "")).casefold() == focus_table.casefold()
+            _name_key(str(table.get("name", ""))) == _name_key(focus_table)
             for table in diagram.get("tables", [])
         ):
             return jsonify({"error": f"数据库中不存在数据表：{focus_table}"}), 404
@@ -671,7 +672,10 @@ def create_app(db_path: str | Path) -> Flask:
             focus_table=focus_table,
             table_url=table_url,
             sql_url=sql_url,
-            export_base="/schema-diagram",
+            # The page is served with a trailing slash.  A parent-relative
+            # link reaches the export endpoints and also works for the
+            # relationship-diagram alias.
+            export_base="../schema-diagram",
         )
 
     @app.get("/schema-diagram.svg")
@@ -691,14 +695,15 @@ def create_app(db_path: str | Path) -> Flask:
     def schema_diagram_html_export() -> Response:
         diagram = schema_diagram_for_web()
         table_url, sql_url = schema_diagram_urls(absolute=True)
+        filename = f"{database.stem}-结构图.html"
         document = render_schema_diagram_html(
             diagram,
             title=f"{database.name} · SQLite 数据库结构图",
             table_url=table_url,
             sql_url=sql_url,
-            export_base="/schema-diagram",
+            # Preserve the database-specific filename for offline downloads.
+            export_base=quote(Path(filename).stem, safe=""),
         )
-        filename = f"{database.stem}-结构图.html"
         return Response(
             document,
             mimetype="text/html; charset=utf-8",

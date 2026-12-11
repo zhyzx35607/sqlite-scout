@@ -507,7 +507,14 @@ def _relationship_diagram(args: argparse.Namespace) -> int:
         return f"{base_url}/?table={quote(table, safe='')}&sql={quote(sql, safe='')}#query-panel"
 
     document = (
-        render_html(diagram, focus_table=args.table, table_url=table_url, sql_url=sql_url)
+        render_html(
+            diagram,
+            focus_table=args.table,
+            table_url=table_url,
+            sql_url=sql_url,
+            # Use the chosen filename for downloads regenerated offline.
+            export_base=quote(destination.stem, safe=""),
+        )
         if args.html
         else render_svg(diagram, table_url=table_url, sql_url=sql_url)
     )

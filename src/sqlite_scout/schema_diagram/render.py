@@ -8,7 +8,9 @@ import math
 import unicodedata
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode
+
+from ..relationship_diagram import _name_key
 
 UrlBuilder = Callable[[str], str]
 
@@ -47,6 +49,14 @@ def _html_script(focus_json: str) -> str:
     return """(() => {
   const viewport = document.querySelector('.diagram');
   const svg = viewport.querySelector('svg');
+  const exportedSvg = new XMLSerializer().serializeToString(svg);
+  const exportedHtml = '<!doctype html>\\n' + document.documentElement.outerHTML;
+  document.querySelectorAll('[data-export]').forEach((link) => {
+    const isSvg = link.dataset.export === 'svg';
+    const content = isSvg ? exportedSvg : exportedHtml;
+    const type = isSvg ? 'image/svg+xml;charset=utf-8' : 'text/html;charset=utf-8';
+    link.href = URL.createObjectURL(new Blob([content], { type }));
+  });
   const label = document.getElementById('zoom-level');
   const baseWidth = Number(svg.getAttribute('width'));
   const baseHeight = Number(svg.getAttribute('height'));
@@ -80,6 +90,7 @@ def _html_script(focus_json: str) -> str:
 
   const nodes = [...document.querySelectorAll('.table-node')];
   const details = [...document.querySelectorAll('.table-detail')];
+  const nameKey = (name) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
   const openTable = (index) => {
     const detail = details[index];
     if (!detail) return;
@@ -105,9 +116,9 @@ def _html_script(focus_json: str) -> str:
 
   const search = document.getElementById('table-search');
   search.addEventListener('input', () => {
-    const needle = search.value.trim().toLocaleLowerCase();
+    const needle = nameKey(search.value.trim());
     nodes.forEach((node, index) => {
-      const matches = node.dataset.tableName.toLocaleLowerCase().includes(needle);
+      const matches = nameKey(node.dataset.tableName).includes(needle);
       node.style.opacity = matches ? '1' : '0.18';
       details[index].hidden = !matches;
     });
@@ -116,7 +127,7 @@ def _html_script(focus_json: str) -> str:
   const requestedTable = """ + focus_json + """ || new URLSearchParams(location.search).get('table');
   if (requestedTable) {
     const index = nodes.findIndex((node) =>
-      node.dataset.tableName.toLocaleLowerCase() === requestedTable.toLocaleLowerCase()
+      nameKey(node.dataset.tableName) === nameKey(requestedTable)
     );
     if (index >= 0) openTable(index);
   }
@@ -159,10 +170,10 @@ def render_svg(
 
     # 同一行的外键走表卡片上方，为多条约束各保留一条连线通道。
     row_lane_counts = [0] * rows
-    row_lookup = {str(pos["table"]["name"]).casefold(): pos["row"] for pos in positions}
+    row_lookup = {_name_key(str(pos["table"]["name"])): pos["row"] for pos in positions}
     for relationship in relationships:
-        source_row = row_lookup.get(str(relationship.get("from_table", "")).casefold())
-        target_row = row_lookup.get(str(relationship.get("to_table", "")).casefold())
+        source_row = row_lookup.get(_name_key(str(relationship.get("from_table", ""))))
+        target_row = row_lookup.get(_name_key(str(relationship.get("to_table", ""))))
         if source_row is not None and source_row == target_row:
             row_lane_counts[source_row] += 1
 
@@ -182,7 +193,7 @@ def render_svg(
 
     width = margin * 2 + columns * card_width + (columns - 1) * column_gap
     height = max(220, (row_starts[-1] + row_heights[-1] + margin) if tables else 220)
-    position_by_name = {str(pos["table"]["name"]).casefold(): pos for pos in positions}
+    position_by_name = {_name_key(str(pos["table"]["name"])): pos for pos in positions}
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" role="group" aria-labelledby="diagram-title diagram-description" viewBox="0 0 {width} {height}" width="{width}" height="{height}">',
         '<title id="diagram-title">SQLite 数据库结构图</title>',
@@ -193,8 +204,8 @@ def render_svg(
 
     lanes_used = [0] * rows
     for relation in relationships:
-        source = position_by_name.get(str(relation.get("from_table", "")).casefold())
-        target = position_by_name.get(str(relation.get("to_table", "")).casefold())
+        source = position_by_name.get(_name_key(str(relation.get("from_table", ""))))
+        target = position_by_name.get(_name_key(str(relation.get("to_table", ""))))
         if not source or not target:
             continue
         if source["row"] == target["row"]:
@@ -285,8 +296,11 @@ def render_html(
 ) -> str:
     """生成无需网络资源的交互式 HTML 单文件。"""
     tables = diagram.get("tables", [])
-    names = {str(table.get("name", "")).casefold() for table in tables}
-    if focus_table is not None and focus_table.casefold() not in names:
+    names = {
+        _name_key(str(table.get("name", ""))): str(table.get("name", ""))
+        for table in tables
+    }
+    if focus_table is not None and _name_key(focus_table) not in names:
         raise ValueError(f"数据库中不存在数据表：{focus_table}")
     table_link = table_url or _default_table_url
     sql_link = sql_url or _default_sql_url
@@ -295,7 +309,7 @@ def render_html(
     sections: list[str] = []
     for index, table in enumerate(tables):
         name = str(table.get("name", ""))
-        focused = focus_table is not None and name.casefold() == focus_table.casefold()
+        focused = focus_table is not None and _name_key(name) == _name_key(focus_table)
         field_rows = []
         for field in table.get("fields", []):
             flags = "、".join(label for label, active in (("主键", field.get("pk")), ("外键", field.get("foreign_key"))) if active) or "—"
@@ -329,17 +343,20 @@ def render_html(
     relationship_rows = []
     for relation in diagram.get("relationships", []):
         source, target = str(relation.get("from_table", "")), str(relation.get("to_table", ""))
+        source_name = names.get(_name_key(source), source)
+        target_name = names.get(_name_key(target), target)
         pairs = ", ".join(f'{item.get("from", "")} → {item.get("to", "")}' for item in relation.get("columns", []))
         relationship_rows.append(
-            '<li><a href="' + _escape(table_link(source)) + '">' + _escape(source) + '</a> · '
-            + _escape(pairs) + ' → <a href="' + _escape(table_link(target)) + '">' + _escape(target) + '</a></li>'
+            '<li><a href="' + _escape(table_link(source_name)) + '">' + _escape(source) + '</a> · '
+            + _escape(pairs) + ' → <a href="' + _escape(table_link(target_name)) + '">' + _escape(target) + '</a></li>'
         )
 
     export_links = ""
     if export_base:
+        export_name = unquote(export_base.rstrip("/").rsplit("/", 1)[-1])
         export_links = (
-            f'<a class="button-link" href="{_escape(_export_url(export_base, "svg"))}">下载 SVG</a>'
-            f'<a class="button-link" href="{_escape(_export_url(export_base, "html"))}">下载 HTML</a>'
+            f'<a class="button-link" data-export="svg" download="{_escape(export_name)}.svg" href="{_escape(_export_url(export_base, "svg"))}">下载 SVG</a>'
+            f'<a class="button-link" data-export="html" download="{_escape(export_name)}.html" href="{_escape(_export_url(export_base, "html"))}">下载 HTML</a>'
         )
     focus_json = json.dumps(focus_table or "", ensure_ascii=True).replace("<", "\\u003c")
     return (

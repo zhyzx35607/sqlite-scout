@@ -240,7 +240,7 @@ sqlite-scout schema-diagram --help
 
 HTML 文件直接用浏览器打开即可离线搜索、缩放、查看字段和索引，并再次下载 SVG。导出的 HTML、SVG 中，表数据和 SQL 编辑器链接指向 `http://127.0.0.1:8765`，需要该端口正在运行同一数据库的网页服务；服务使用其他端口时，在 CLI 导出命令中添加相同的 `--port`，例如 `--port 8766`。导出使用只读连接，不会更改源数据库。原有 `diagram`、`关系图` 命令以及 `/relationship-diagram/` 地址继续可用。
 
-早期关系图的真实数据库核对记录见[关系图浏览验收记录](docs/relationship-diagram-acceptance.md)。
+本轮结构图的真实数据库和浏览器核对记录见[结构图浏览验收记录](docs/schema-diagram-acceptance.md)。早期关系图记录见[关系图浏览验收记录](docs/relationship-diagram-acceptance.md)。
 
 ## 生成 SQLite 结构说明书
 
@@ -556,6 +556,7 @@ python3 scripts/smoke_query_notebook.py
 python3 scripts/smoke_query_charts.py
 python3 scripts/smoke_query_plan.py
 python3 scripts/smoke_query_plan_browser.py
+python3 scripts/smoke_schema_diagram_browser.py
 python3 scripts/smoke_table_compare.py
 python3 scripts/smoke_database_compare.py
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_diagram.py'

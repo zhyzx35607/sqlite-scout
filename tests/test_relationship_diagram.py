@@ -98,7 +98,7 @@ class RelationshipDiagramTests(unittest.TestCase):
             page = response.get_data(as_text=True)
             self.assertIn("table-node", page)
             self.assertIn('id="table-detail-', page)
-            self.assertIn('role="img"', page)
+            self.assertIn('role="group"', page)
             self.assertIn("customer_id", page)
             self.assertIn("order_items", page)
 
