@@ -38,7 +38,7 @@
       <div id="notice" class="notice" role="status" aria-live="polite"></div>
     </form>
 
-    <section id="results" class="panel hidden" aria-live="polite" data-catalog-url="{{ url_for('schema_catalog.index') }}">
+    <section id="results" class="panel hidden" aria-live="polite" data-catalog-url="{{ url_for('schema_compare.index') }}catalog/">
       <div class="results-heading">
         <div>
           <p class="eyebrow">比较结果</p>
@@ -58,7 +58,7 @@
         </label>
       </div>
       <div id="counts" class="counts"></div>
-      <p class="catalog-hint">“结构说明”链接打开当前已打开数据库的目录；上传的两个文件以前后对照表为准。</p>
+      <p class="catalog-hint">点击前后值或表级入口，在新窗口查看对应上传文件的只读结构说明。</p>
       <div id="table-results" class="table-results"></div>
     </section>
   </main>

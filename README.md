@@ -289,7 +289,7 @@ sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_d
 sqlite-scout open examples/snapshot_diff/before.db
 ```
 
-打开网页顶部的“结构比较”后，以上传文件选择框分别载入 `before.db` 和 `after.db`。本机服务会将上传文件短期保存在临时位置，以便比较结果中的链接继续打开该文件的结构说明。比较和结构说明查询均以只读方式访问。
+打开网页顶部的“结构比较”后，以上传文件选择框分别载入 `before.db` 和 `after.db`。本机服务只在比较期间临时保存上传文件，完成后立即清理；结构说明使用独立的内存结构快照，不保存表内数据。每个服务进程最多保留最近 16 次比较、30 分钟内的快照，服务重启或快照过期后请重新比较。比较以只读方式访问原文件。
 
 可以运行结构比较的 CLI/HTTP 冒烟和真实浏览器冒烟：
 

@@ -35,12 +35,34 @@
     return `${index.unique ? "唯一" : "普通"}索引 · ${columns}${index.partial ? " · 部分索引" : ""}${definition}`;
   };
 
-  const appendChangeRows = (table, type, changes, describe) => {
+  const catalogLink = (tableName, side, label, kind = "", item = "") => {
+    const url = new URL(`${results.dataset.catalogUrl}${encodeURIComponent(currentResult.comparison_id)}/${side}`, window.location.href);
+    url.searchParams.set("table", tableName);
+    if (kind) {
+      url.searchParams.set("kind", kind);
+      url.searchParams.set("item", item);
+    }
+    url.hash = "catalog-target";
+    const link = text("a", label, kind ? "definition-link" : "catalog-link");
+    link.href = url.toString();
+    link.dataset.side = side;
+    link.target = "_blank";
+    link.rel = "noopener";
+    return link;
+  };
+
+  const appendChangeRows = (table, tableName, type, kind, changes, describe) => {
     for (const change of changes || []) {
       const row = document.createElement("tr");
-      [type, change.status, change.name, describe(change.before), describe(change.after)].forEach((value) =>
+      [type, change.status, change.name].forEach((value) =>
         row.append(text("td", value))
       );
+      for (const side of ["before", "after"]) {
+        const cell = document.createElement("td");
+        if (change[side]) cell.append(catalogLink(tableName, side, describe(change[side]), kind, change.name));
+        else cell.textContent = "—";
+        row.append(cell);
+      }
       table.querySelector("tbody").append(row);
     }
   };
@@ -62,7 +84,7 @@
     ["对象", "变化", "名称", "对比前", "对比后"].forEach((value) => headerRow.append(text("th", value)));
     head.append(headerRow);
     table.append(head, document.createElement("tbody"));
-    appendChangeRows(table, "字段", item.column_changes, columnText);
+    appendChangeRows(table, item.name, "字段", "column", item.column_changes, columnText);
     if (item.column_order_change) {
       const order = item.column_order_change;
       const row = document.createElement("tr");
@@ -71,7 +93,7 @@
       );
       table.querySelector("tbody").append(row);
     }
-    appendChangeRows(table, "索引", item.index_changes, indexText);
+    appendChangeRows(table, item.name, "索引", "index", item.index_changes, indexText);
     const body = table.querySelector("tbody");
     if (!body.children.length) {
       const row = document.createElement("tr");
@@ -81,13 +103,8 @@
       body.append(row);
     }
     wrapper.append(table);
-    const catalogUrl = new URL(results.dataset.catalogUrl, window.location.href);
-    catalogUrl.searchParams.set("q", item.name);
-    const catalogLink = document.createElement("a");
-    catalogLink.className = "catalog-link";
-    catalogLink.href = catalogUrl.toString();
-    catalogLink.textContent = "查看结构说明";
-    wrapper.append(catalogLink);
+    if (item.before_exists) wrapper.append(catalogLink(item.name, "before", "查看对比前结构"));
+    if (item.after_exists) wrapper.append(catalogLink(item.name, "after", "查看对比后结构"));
     details.append(wrapper);
     return details;
   };

@@ -2376,7 +2376,7 @@
   $("#related-back").addEventListener("click", restorePreviousView);
   $("#related-prev-page").addEventListener("click", () => currentView.kind === "related" && currentView.page > 1 && loadRelatedPage(currentView.page - 1));
   $("#related-next-page").addEventListener("click", () => currentView.kind === "related" && currentView.page < (currentView.payload.pages || 1) && loadRelatedPage(currentView.page + 1));
-  $("#run-query").addEventListener("click", runQuery);
+  $("#run-query").addEventListener("click", () => runQuery());
   $("#show-query-plan").addEventListener("click", showQueryPlan);
   queryBookmarkSelect.addEventListener("change", updateQueryBookmarkControls);
   $("#run-query-bookmark").addEventListener("click", openQueryBookmark);

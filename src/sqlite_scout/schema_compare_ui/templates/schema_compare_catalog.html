@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQLite Scout · {{ side_label }}结构说明</title>
+  <link rel="stylesheet" href="{{ url_for('schema_compare.static', filename='schema_compare.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('schema_compare.index') }}">SQLite Scout</a>
+    <nav><a href="{{ url_for('schema_compare.index') }}">返回结构比较</a><span class="readonly">🔒 只读结构快照</span></nav>
+  </header>
+  <main>
+    <section class="panel">
+      <p class="eyebrow">{{ side_label }} · {{ catalog.source }}</p>
+      <h1>结构说明书</h1>
+      <form class="catalog-search" method="get" action="{{ request.path }}">
+        <label for="catalog-search">按表名、字段或索引搜索
+          <input id="catalog-search" type="search" name="q" value="{{ query }}">
+        </label>
+        <button type="submit">搜索</button>
+        <a href="{{ request.path }}">全部结构</a>
+      </form>
+      {% for table in catalog.tables %}
+      <article class="catalog-table"{% if not focus_kind and loop.first %} id="catalog-target"{% endif %}>
+        <h2>{{ table.name }}</h2>
+        <h3>字段</h3>
+        <table class="detail-table">
+          <thead><tr><th>名称</th><th>类型</th><th>约束</th><th>默认值</th></tr></thead>
+          <tbody>{% for column in table.columns %}
+            <tr{% if focus_kind == 'column' and focus_item == column.name %} id="catalog-target" class="catalog-focus"{% endif %}>
+              <td><code>{{ column.name }}</code></td><td>{{ column.type or '无类型' }}</td>
+              <td>{% if column.pk %}主键（第 {{ column.pk }} 列）{% endif %}{% if column.notnull %} 非空{% endif %}{% if column.hidden %} 生成/隐藏字段{% endif %}{% if not column.pk and not column.notnull and not column.hidden %}—{% endif %}</td>
+              <td>{{ column.default if column.default is not none else '—' }}</td>
+            </tr>
+          {% else %}<tr><td colspan="4">没有匹配字段。</td></tr>{% endfor %}</tbody>
+        </table>
+        <h3>索引</h3>
+        {% if table.indexes %}
+        <table class="detail-table">
+          <thead><tr><th>名称</th><th>类型</th><th>字段</th></tr></thead>
+          <tbody>{% for index in table.indexes %}
+            <tr{% if focus_kind == 'index' and focus_item == index.name %} id="catalog-target" class="catalog-focus"{% endif %}>
+              <td><code>{{ index.name }}</code></td>
+              <td>{{ '唯一' if index.unique else '普通' }}{{ ' · 部分索引' if index.partial else '' }}</td>
+              <td>{% for term in index.columns %}{{ ', ' if not loop.first else '' }}{{ term.name or '表达式' }}{{ ' ↓' if term.descending else '' }}{% endfor %}</td>
+            </tr>
+          {% endfor %}</tbody>
+        </table>
+        {% else %}<p class="muted">无索引。</p>{% endif %}
+        <h3>外键</h3>
+        {% for foreign_key in table.foreign_keys %}
+        <p>{% for pair in foreign_key.columns %}{{ ', ' if not loop.first else '' }}<code>{{ table.name }}.{{ pair['from'] }} → {{ foreign_key.to_table }}.{{ pair.to }}</code>{% endfor %}（删除：{{ foreign_key.on_delete }}；更新：{{ foreign_key.on_update }}）</p>
+        {% else %}<p class="muted">无外键。</p>{% endfor %}
+      </article>
+      {% else %}<p class="empty">没有匹配的表、字段或索引。</p>{% endfor %}
+    </section>
+  </main>
+  <footer>结构快照最多保留 30 分钟及最近 16 次比较；过期后请重新比较。上传文件已清理。</footer>
+</body>
+</html>

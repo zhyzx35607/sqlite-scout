@@ -8,6 +8,7 @@ import hashlib
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -93,7 +94,11 @@ def verify_browser(base_url: str, before: Path, after: Path) -> None:
     before_hash, after_hash = digest(before), digest(after)
     with sync_playwright() as playwright:
         try:
-            browser = playwright.chromium.launch(headless=True)
+            executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
+            if not executable and not Path(playwright.chromium.executable_path).is_file():
+                candidates = sorted((Path.home() / ".cache/ms-playwright").glob("chromium-*/chrome-linux*/chrome"))
+                executable = str(candidates[-1]) if candidates else None
+            browser = playwright.chromium.launch(headless=True, executable_path=executable)
         except PlaywrightError as error:
             raise RuntimeError(f"无法启动 Chromium：{error}") from error
         page = browser.new_page()
@@ -116,17 +121,31 @@ def verify_browser(base_url: str, before: Path, after: Path) -> None:
             name_row = next(row for row in rows if row[0] == "字段" and row[2] == "name")
             assert "TEXT" in name_row[3] and "VARCHAR(80)" in name_row[4], "左右对照应显示字段类型变化"
 
-            with page.expect_navigation(wait_until="domcontentloaded"):
-                customer.locator(".catalog-link").click()
-            assert "/schema-catalog/?q=customers" in page.url
-            assert page.locator("#catalog-search").input_value() == "customers"
-            assert page.locator(".catalog-table h2").all_inner_texts() == ["customers"]
-            catalog_details = page.locator(".catalog-table code").all_inner_texts()
-            assert "legacy_code" in catalog_details and "idx_customers_name" in catalog_details, (
-                f"结构说明页应显示迁移前字段和索引：{catalog_details}"
-            )
-            page.go_back(wait_until="domcontentloaded")
-            page.locator("#change-filter").wait_for()
+            def verify_catalog(link, side: str, expected: str, absent: str = "", focused: bool = False):
+                with page.expect_popup() as opened:
+                    link.click()
+                catalog = opened.value
+                try:
+                    catalog.wait_for_load_state("domcontentloaded")
+                    assert "/schema-compare/catalog/" in catalog.url and f"/{side}?" in catalog.url
+                    assert catalog.locator(".catalog-table h2").all_inner_texts() == ["customers"]
+                    contents = catalog.locator("#catalog-target" if focused else ".catalog-table").inner_text()
+                    assert expected in contents, f"{side} 结构说明缺少 {expected}：{contents}"
+                    assert not absent or absent not in contents, f"{side} 结构说明错误包含 {absent}"
+                    if focused:
+                        assert catalog.locator("#catalog-target").get_attribute("class") == "catalog-focus"
+                finally:
+                    catalog.close()
+
+            name_details = customer.locator("tbody tr").filter(has=page.get_by_role("cell", name="name", exact=True))
+            verify_catalog(name_details.locator('.definition-link[data-side="before"]'), "before", "TEXT", "VARCHAR(80)", True)
+            verify_catalog(name_details.locator('.definition-link[data-side="after"]'), "after", "VARCHAR(80)", focused=True)
+            verify_catalog(customer.locator('.catalog-link[data-side="before"]'), "before", "legacy_code", "idx_customers_email")
+            verify_catalog(customer.locator('.catalog-link[data-side="after"]'), "after", "idx_customers_email", "legacy_code")
+            before_index = customer.locator("tbody tr").filter(has=page.get_by_role("cell", name="idx_customers_name", exact=True))
+            after_index = customer.locator("tbody tr").filter(has=page.get_by_role("cell", name="idx_customers_email", exact=True))
+            verify_catalog(before_index.locator(".definition-link"), "before", "idx_customers_name", focused=True)
+            verify_catalog(after_index.locator(".definition-link"), "after", "idx_customers_email", focused=True)
 
             for filter_value, expected in (
                 ("indexes", ["customers"]),
@@ -153,10 +172,13 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="schema-compare-browser-", dir=temp_parent) as temporary_directory:
         scratch = Path(temporary_directory)
         before, after = create_demo(scratch / "migration")
+        startup = scratch / "unrelated.sqlite"
+        with sqlite3.connect(startup) as connection:
+            connection.execute("CREATE TABLE startup_only (id INTEGER PRIMARY KEY)")
         port = free_port()
         base_url = f"http://127.0.0.1:{port}"
         log = scratch / "server.log"
-        process = start_server(before, base_url, log, scratch / "app-data")
+        process = start_server(startup, base_url, log, scratch / "app-data")
         try:
             verify_browser(base_url, before, after)
         finally:

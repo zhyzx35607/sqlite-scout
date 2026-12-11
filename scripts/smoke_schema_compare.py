@@ -149,7 +149,8 @@ def main() -> int:
 
         status, _, response = multipart_upload(before, after, "/schema-compare/api/compare", base_url)
         require(status == 200, f"网页结构比较失败：{response.decode('utf-8', errors='replace')}")
-        tables = {table["name"]: table for table in json.loads(response.decode("utf-8"))["tables"]}
+        result = json.loads(response.decode("utf-8"))
+        tables = {table["name"]: table for table in result["tables"]}
         require("new_orders" in tables and "retired_orders" in tables, "网页结果未显示新增、删除的表")
         customer_changes = tables["customers"]
         require(any(item["name"] == "legacy_code" for item in customer_changes["column_changes"]),
@@ -163,6 +164,16 @@ def main() -> int:
         index_changes = [item["name"] for item in customer_changes["index_changes"]]
         require("idx_customers_email" in index_changes and "idx_customers_name" in index_changes,
                 "网页结果未显示索引新增和删除")
+        for side, expected, absent in (
+            ("before", "idx_customers_name", "idx_customers_email"),
+            ("after", "idx_customers_email", "idx_customers_name"),
+        ):
+            status, _, catalog = request(
+                f"{base_url}/schema-compare/catalog/{result['comparison_id']}/{side}?table=customers"
+            )
+            contents = catalog.decode("utf-8")
+            require(status == 200 and expected in contents and absent not in contents,
+                    f"{side} 结构目录没有使用相应上传文件")
 
         status, report_headers, report = multipart_upload(before, after, "/schema-compare/api/report", base_url)
         require(status == 200 and b"new_orders" in report and b"VARCHAR(80)" in report,

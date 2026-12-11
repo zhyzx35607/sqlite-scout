@@ -49,14 +49,16 @@ def _html_script(focus_json: str) -> str:
     return """(() => {
   const viewport = document.querySelector('.diagram');
   const svg = viewport.querySelector('svg');
-  const exportedSvg = new XMLSerializer().serializeToString(svg);
-  const exportedHtml = '<!doctype html>\\n' + document.documentElement.outerHTML;
-  document.querySelectorAll('[data-export]').forEach((link) => {
-    const isSvg = link.dataset.export === 'svg';
-    const content = isSvg ? exportedSvg : exportedHtml;
-    const type = isSvg ? 'image/svg+xml;charset=utf-8' : 'text/html;charset=utf-8';
-    link.href = URL.createObjectURL(new Blob([content], { type }));
-  });
+  if (location.protocol === 'file:') {
+    const exportedSvg = new XMLSerializer().serializeToString(svg);
+    const exportedHtml = '<!doctype html>\\n' + document.documentElement.outerHTML;
+    document.querySelectorAll('[data-export]').forEach((link) => {
+      const isSvg = link.dataset.export === 'svg';
+      const content = isSvg ? exportedSvg : exportedHtml;
+      const type = isSvg ? 'image/svg+xml;charset=utf-8' : 'text/html;charset=utf-8';
+      link.href = URL.createObjectURL(new Blob([content], { type }));
+    });
+  }
   const label = document.getElementById('zoom-level');
   const baseWidth = Number(svg.getAttribute('width'));
   const baseHeight = Number(svg.getAttribute('height'));

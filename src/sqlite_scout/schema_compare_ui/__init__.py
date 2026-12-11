@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import sqlite3
 import tempfile
+from collections import OrderedDict
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 from typing import Any
 from urllib.parse import quote
+from uuid import uuid4
 
-from flask import Blueprint, Response, jsonify, render_template, request
+from flask import Blueprint, Response, abort, jsonify, render_template, request
 
+from ..schema_catalog import SchemaCatalogError, describe_database, search_catalog
 from ..schema_compare import SchemaCompareError, compare_databases, format_report, write_csv, write_html
 
 
@@ -22,6 +27,7 @@ def create_blueprint() -> Blueprint:
         template_folder="templates",
         static_folder="static",
     )
+    snapshots = _CatalogSnapshots()
 
     @blueprint.get("/")
     def index() -> str:
@@ -34,9 +40,37 @@ def create_blueprint() -> Blueprint:
                 result = compare_databases(before, after)
                 result["before"] = before_name
                 result["after"] = after_name
+                catalogs = {"before": describe_database(before), "after": describe_database(after)}
+                catalogs["before"]["source"] = before_name
+                catalogs["after"]["source"] = after_name
+                result["comparison_id"] = snapshots.remember(catalogs)
                 return jsonify(result)
-        except (SchemaCompareError, ValueError, sqlite3.Error, OSError) as exc:
+        except (SchemaCompareError, SchemaCatalogError, ValueError, sqlite3.Error, OSError) as exc:
             return _error(exc)
+
+    @blueprint.get("/catalog/<comparison_id>/<side>")
+    def catalog(comparison_id: str, side: str) -> str:
+        snapshot = snapshots.get(comparison_id, side)
+        if snapshot is None:
+            abort(404, description="结构说明已过期或不存在，请重新比较。")
+        table_name = request.args.get("table", "")
+        query = request.args.get("q", "").strip()
+        selected = snapshot
+        if table_name:
+            tables = [table for table in snapshot["tables"] if table["name"] == table_name]
+            if not tables:
+                abort(404)
+            selected = {**snapshot, "tables": tables}
+        elif query:
+            selected = search_catalog(snapshot, query)
+        return render_template(
+            "schema_compare_catalog.html",
+            catalog=selected,
+            side_label="对比前" if side == "before" else "对比后",
+            query=query,
+            focus_kind=request.args.get("kind", ""),
+            focus_item=request.args.get("item", ""),
+        )
 
     @blueprint.post("/api/report")
     def report() -> Any:
@@ -71,6 +105,35 @@ def create_blueprint() -> Blueprint:
             return _error(exc)
 
     return blueprint
+
+
+class _CatalogSnapshots:
+    """每次比较只保留结构元数据，最多 16 组、30 分钟；不保留上传文件。"""
+
+    def __init__(self) -> None:
+        self._entries: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+        self._lock = Lock()
+
+    def _prune(self, now: float) -> None:
+        for key in list(self._entries):
+            if self._entries[key][0] <= now:
+                del self._entries[key]
+
+    def remember(self, catalogs: dict[str, Any]) -> str:
+        identifier = uuid4().hex
+        now = monotonic()
+        with self._lock:
+            self._prune(now)
+            self._entries[identifier] = (now + 30 * 60, catalogs)
+            while len(self._entries) > 16:
+                self._entries.popitem(last=False)
+        return identifier
+
+    def get(self, identifier: str, side: str) -> dict[str, Any] | None:
+        with self._lock:
+            self._prune(monotonic())
+            entry = self._entries.get(identifier)
+            return entry[1].get(side) if entry else None
 
 
 class _uploaded_pair:

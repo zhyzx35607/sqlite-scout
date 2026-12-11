@@ -78,7 +78,7 @@ class SchemaCompareSmokeTests(unittest.TestCase):
             self.assertEqual(page.status_code, 200)
             self.assertIn("before".encode(), page.data)
             self.assertIn(b'id="change-filter"', page.data)
-            self.assertIn(b'data-catalog-url="/schema-catalog/"', page.data)
+            self.assertIn(b'data-catalog-url="/schema-compare/catalog/"', page.data)
 
             def upload(endpoint: str):
                 with before.open("rb") as before_file, after.open("rb") as after_file:
@@ -125,6 +125,8 @@ class SchemaCompareSmokeTests(unittest.TestCase):
             self.assertEqual(after_name.status_code, 200, after_name.get_data(as_text=True))
             self.assertIn("TEXT", before_name.get_data(as_text=True))
             self.assertIn("VARCHAR(80)", after_name.get_data(as_text=True))
+            self.assertIn(b'id="catalog-target" class="catalog-focus"', after_name.data)
+            self.assertNotIn(str(root), after_name.get_data(as_text=True))
 
             before_index = client.get(
                 f"/schema-compare/catalog/{comparison_id}/before",
@@ -142,6 +144,19 @@ class SchemaCompareSmokeTests(unittest.TestCase):
             self.assertNotIn("idx_customers_name", after_index.get_data(as_text=True))
             missing_comparison = client.get(f"/schema-compare/catalog/unknown/after?table=customers")
             self.assertEqual(missing_comparison.status_code, 404)
+            self.assertEqual(client.get(f"/schema-compare/catalog/{comparison_id}/other").status_code, 404)
+            self.assertEqual(
+                client.get(f"/schema-compare/catalog/{comparison_id}/after?table=retired_orders").status_code,
+                404,
+            )
+            # 新一轮上传不能覆盖已有快照，不同应用实例也不能读取该快照。
+            newer = upload("/schema-compare/api/compare").get_json()
+            self.assertNotEqual(newer["comparison_id"], comparison_id)
+            self.assertEqual(client.get(f"/schema-compare/catalog/{comparison_id}/before").status_code, 200)
+            self.assertEqual(
+                create_app(before).test_client().get(f"/schema-compare/catalog/{comparison_id}/before").status_code,
+                404,
+            )
 
             report = upload("/schema-compare/api/report")
             self.assertEqual(report.status_code, 200)

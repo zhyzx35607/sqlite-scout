@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -15,7 +16,7 @@ import sys
 import tempfile
 import time
 from urllib.error import URLError
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import urlparse
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
@@ -156,28 +157,58 @@ def verify_interactions(page, expect, base_url: str) -> None:
     print("通过：CLI 网页进程、首页结构图入口及兼容路由，跳转真实表数据，SQL 预填并执行得到 101/1/42.5。")
 
 
+def download_exports(page, directory: Path) -> list[Path]:
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for extension in ("svg", "html"):
+        with page.expect_download() as pending:
+            page.locator(f'nav a[data-export="{extension}"]').click()
+        download = pending.value
+        target = directory / download.suggested_filename
+        download.save_as(target)
+        assert download.failure() is None
+        paths.append(target)
+    return paths
+
+
+def open_export(page, expect, path: Path) -> None:
+    if path.suffix == ".svg":
+        document = ET.parse(path).getroot()
+        assert document.tag == "{http://www.w3.org/2000/svg}svg"
+    page.goto(path.as_uri())
+    expect(page.locator("parsererror")).to_have_count(0)
+    expect(page.locator(".table-node")).to_have_count(3)
+    expect(page.locator("svg")).to_contain_text("customer_id")
+
+
 def verify_export_files(page, expect, paths: list[Path], *, base_url: str) -> None:
     for path in paths:
-        if path.suffix == ".svg":
-            document = ET.parse(path).getroot()
-            assert document.tag == "{http://www.w3.org/2000/svg}svg"
-        page.goto(path.as_uri())
-        expect(page.locator("parsererror")).to_have_count(0)
-        expect(page.locator(".table-node")).to_have_count(3)
-        expect(page.locator("svg")).to_contain_text("customer_id")
+        open_export(page, expect, path)
         if path.suffix == ".html":
+            # 单独移动 HTML，确认再次导出不依赖旁边存在 SVG 文件。
+            standalone_directory = path.parent / f"{path.stem}-standalone"
+            standalone_directory.mkdir()
+            standalone = standalone_directory / "diagram.html"
+            shutil.copy2(path, standalone)
+            open_export(page, expect, standalone)
             page.locator("#table-search").fill("import_notes")
             expect(page.locator(".table-detail:visible")).to_have_count(1)
             page.locator("#table-search").fill("")
             page.locator('[data-zoom="in"]').click()
             expect(page.locator("#zoom-level")).to_have_text("118%")
-            for link in page.locator("nav a").all():
-                target = urlparse(urljoin(page.url, link.get_attribute("href")))
-                assert target.scheme == "file" and Path(unquote(target.path)).is_file(), target.geturl()
+            offline_exports = download_exports(page, standalone_directory / "downloads")
+            for downloaded in offline_exports:
+                open_export(page, expect, downloaded)
+            page.locator("#table-search").fill("orders")
+            expect(page.locator(".table-detail:visible")).to_have_count(1)
             page.locator('svg a[aria-label="浏览 orders 表数据"]').click()
             assert page.url.startswith(base_url + "/?table=orders")
             expect(page.locator("#data-table tbody tr").first).to_contain_text("101")
-    print("通过：CLI 与网页导出的 SVG/HTML 均由 Chromium 以 file:// 打开，HTML 搜索、缩放、同目录导出链接及回到表浏览可用。")
+            page.goto(offline_exports[-1].as_uri())
+            page.locator('svg a[aria-label="在 SQL 编辑器中查询 orders"]').click()
+            assert page.url.startswith(base_url + "/?table=orders")
+            expect(page.locator("#sql-editor")).to_have_value('SELECT * FROM "orders" LIMIT 100;')
+    print("通过：CLI、网页及离线二次下载的 SVG/HTML 均由 Chromium 以 file:// 打开，独立 HTML 搜索、缩放、再次导出及回到表浏览/SQL 可用。")
 
 
 def run_browser(playwright, expect, scratch: Path, environment: dict[str, str], databases: list[Path]) -> None:
@@ -193,14 +224,7 @@ def run_browser(playwright, expect, scratch: Path, environment: dict[str, str], 
         with cli_server(databases[0], environment, scratch) as (base_url, port):
             exports = cli_exports(databases[0], scratch, environment, port)
             verify_interactions(page, expect, base_url)
-            for extension in ("svg", "html"):
-                with page.expect_download() as pending:
-                    page.locator(f'nav a[href$=".{extension}"]').click()
-                download = pending.value
-                target = scratch / download.suggested_filename
-                download.save_as(target)
-                assert download.failure() is None
-                exports.append(target)
+            exports.extend(download_exports(page, scratch / "web-exports"))
             verify_export_files(page, expect, exports, base_url=base_url)
         with cli_server(databases[1], environment, scratch) as (base_url, _):
             page.goto(base_url + "/schema-diagram/")
@@ -217,6 +241,7 @@ def run_browser(playwright, expect, scratch: Path, environment: dict[str, str], 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-browser", action="store_true", help="缺少 Playwright 或 Chromium 时返回失败")
+    parser.add_argument("--artifacts-dir", type=Path, help="保留本轮实际验收的 SVG/HTML，便于检查和扫描")
     args = parser.parse_args()
     try:
         from playwright.sync_api import expect, sync_playwright
@@ -244,6 +269,13 @@ def main() -> int:
                 assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                 assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         print("通过：两个 SQLite 源文件 SHA-256 均保持一致，integrity_check=ok，foreign_key_check 无违规。")
+        if args.artifacts_dir:
+            for path in scratch.rglob("*"):
+                if path.suffix in {".svg", ".html"}:
+                    target = args.artifacts_dir / path.relative_to(scratch)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(path, target)
+            print(f"导出验收产物已保留：{args.artifacts_dir}")
     return 0
 
 
