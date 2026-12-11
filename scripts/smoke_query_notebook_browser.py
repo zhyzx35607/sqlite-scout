@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 from smoke_query_notebook import (
@@ -34,6 +35,7 @@ PARAMETER_DESCRIPTIONS = {
 DATE_RANGE = ("2025-03-01", "2025-04-30")
 EDITED_QUERY_NAME = QUERY_NAME + "（网页已编辑）"
 BOOKMARK_API_ROOT = "/query-notebook/api/query-notebook"
+MAIN_BOOKMARK_API_ROOT = "/api/query-bookmarks"
 LEGACY_SMOKE = ROOT / "scripts/smoke_query_notebook.py"
 
 
@@ -78,7 +80,12 @@ def exercise_query_notebook_page(page, base_url: str, csv_path: Path) -> None:
     page.locator("#notice").filter(has_text="查询笔记已保存。").wait_for()
     assert page.locator("#parameter-fields label").count() == 3, "查询笔记参数输入项不完整"
 
+    page.locator("#query-name").fill("等待重新打开")
     page.locator("#query-list .query-item").filter(has_text=QUERY_NAME).click()
+    page.wait_for_function(
+        "name => document.querySelector('#query-name').value === name",
+        arg=QUERY_NAME,
+    )
     page.locator("#parameter-customer_id").wait_for()
 
     edited_sql = sql + "\n-- 浏览器编辑验证"
@@ -91,11 +98,15 @@ def exercise_query_notebook_page(page, base_url: str, csv_path: Path) -> None:
     page.locator("#parameter-descriptions").fill(
         json.dumps(edited_descriptions, ensure_ascii=False)
     )
-    page.locator("#save-query").click()
-    page.wait_for_function(
-        "name => document.querySelector('#query-name').value === name",
-        arg=EDITED_QUERY_NAME,
+    assert page.locator("#query-name").input_value() == EDITED_QUERY_NAME, (
+        "查询笔记重命名前的名称输入不正确"
     )
+    with page.expect_response(
+        lambda response: urlsplit(response.url).path.startswith(BOOKMARK_API_ROOT + "/")
+        and response.request.method == "PUT"
+    ) as edit_response:
+        page.locator("#save-query").click()
+    assert edit_response.value.status == 200, "查询笔记重命名请求失败"
     page.locator("#notice").filter(has_text="查询笔记已保存。").wait_for()
     assert page.locator("#query-list .query-item").count() == 1, "编辑查询意外增加了记录"
     assert page.locator("#query-list .query-item").inner_text().startswith(EDITED_QUERY_NAME), (
@@ -190,12 +201,16 @@ def run_for_customer(
         and response.request.method == "POST"
     ) as response_info:
         page.locator("#run-query").click()
-    assert response_info.value.status == 200, "主编辑器的参数查询请求失败"
+    assert response_info.value.status == 200, (
+        f"主编辑器的参数查询请求失败：HTTP {response_info.value.status}，"
+        f"{response_info.value.text()}"
+    )
     wait_for_rows(page, expected_order_ids)
     return visible_rows(page)
 
 
 def open_saved_query(page, bookmark_id: str, name: str = QUERY_NAME) -> None:
+    page.locator("#sql-editor").fill("SELECT 1;")
     page.locator("#query-bookmark-select").select_option(value=bookmark_id)
     with page.expect_response(
         lambda response: response.url.endswith(f"{BOOKMARK_API_ROOT}/{bookmark_id}")
@@ -242,6 +257,7 @@ def main() -> int:
     database = scratch / "orders.sqlite"
     log_path = scratch / "server.log"
     csv_path = scratch / "customer-orders.csv"
+    paged_csv_path = scratch / "paged-customer-orders.csv"
     process = None
     log_file = None
     try:
@@ -254,6 +270,16 @@ def main() -> int:
             capture_output=True,
             text=True,
         )
+        # Seed one customer with enough matching rows to exercise the main editor's 50-row pager.
+        with sqlite3.connect(database) as connection:
+            connection.executemany(
+                "INSERT INTO orders(order_id, customer_id, order_date, status, total_amount) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [
+                    (6001 + index, 103, "2025-03-15", "已完成", float(index + 1))
+                    for index in range(55)
+                ],
+            )
         sql = QUERY_FILE.read_text(encoding="utf-8").strip()
         original_hash = hashlib.sha256(database.read_bytes()).digest()
         port = free_port()
@@ -355,36 +381,86 @@ def main() -> int:
                 ["5005", "102", "周宁", "2025-03-26", "已完成", "89.0"],
             ], "第二组参数的网页 CSV 内容不正确"
 
-            # 新建一次性副本后删除，验证删除入口不会影响用于执行的原查询。
-            page.locator("#new-query-bookmark").click()
-            temporary_name = "临时查询删除验证"
-            page.locator("#query-bookmark-name").fill(temporary_name)
+            first_page_ids = [str(order_id) for order_id in range(6001, 6051)]
+            page_one_rows = run_for_customer(
+                page, "103", "2025-03-01", "2025-04-30", first_page_ids
+            )
+            assert len(page_one_rows) == 50 and page_one_rows[0][2] == "陈默", (
+                "主编辑器第一页没有显示 50 条客户 103 订单"
+            )
+            assert page.locator("#query-page-label").inner_text() == "第 1 页，还有更多结果", (
+                "主编辑器没有显示下一页状态"
+            )
+            assert page.locator("#query-prev-page").is_disabled(), "第一页的上一页按钮应禁用"
+            assert page.locator("#query-next-page").is_enabled(), "第一页的下一页按钮应可用"
             with page.expect_response(
-                lambda response: response.url.endswith(BOOKMARK_API_ROOT)
+                lambda response: response.url.endswith("/api/query")
                 and response.request.method == "POST"
-            ) as temporary_save_response:
-                page.locator("#save-query-bookmark").click()
-            assert temporary_save_response.value.status == 201, "主编辑器无法创建待删除查询"
-            temporary_id = temporary_save_response.value.json()["query"]["id"]
+            ) as next_page_response:
+                page.locator("#query-next-page").click()
+            assert next_page_response.value.status == 200, "主编辑器翻到第二页失败"
+            assert next_page_response.value.json()["page"] == 2, "翻页请求没有执行第二页"
+            last_page_ids = [str(order_id) for order_id in range(6051, 6056)]
+            wait_for_rows(page, last_page_ids)
+            assert page.locator("#query-page-label").inner_text() == "第 2 页，已到末页", (
+                "主编辑器第二页状态不正确"
+            )
+            assert page.locator("#query-prev-page").is_enabled(), "第二页的上一页按钮应可用"
+            assert page.locator("#query-next-page").is_disabled(), "末页的下一页按钮应禁用"
+            with page.expect_download(timeout=10000) as paged_download_info:
+                page.locator("#download-csv").click()
+            paged_download = paged_download_info.value
+            assert paged_download.suggested_filename == "sqlite-scout-query.csv", (
+                "分页查询 CSV 文件名不正确"
+            )
+            paged_download.save_as(paged_csv_path)
+            with paged_csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
+                paged_csv_rows = list(csv.reader(csv_file))
+            assert paged_csv_rows[0] == [
+                "order_id", "customer_id", "customer_name", "order_date", "status", "total_amount"
+            ], "分页查询 CSV 表头不正确"
+            assert [row[0] for row in paged_csv_rows[1:]] == [
+                str(order_id) for order_id in range(6001, 6056)
+            ], "分页查询导出的 CSV 没有包含完整的 55 条结果"
+            assert all(row[1] == "103" and row[2] == "陈默" for row in paged_csv_rows[1:]), (
+                "分页查询 CSV 参数结果不正确"
+            )
+
+            # Delete the restored and exercised bookmark, then restart once more to verify persistence.
             with page.expect_response(
-                lambda response: response.url.endswith(f"{BOOKMARK_API_ROOT}/{temporary_id}")
+                lambda response: response.url.endswith(f"{MAIN_BOOKMARK_API_ROOT}/{bookmark_id}")
                 and response.request.method == "DELETE"
             ) as delete_response:
                 page.locator("#delete-query-bookmark").click()
             assert delete_response.value.status == 200, "主编辑器删除查询失败"
-            assert page.locator(f'#query-bookmark-select option[value="{temporary_id}"]').count() == 0, (
-                "删除后查询仍显示在主编辑器列表中"
+            page.wait_for_function(
+                "id => !Array.from(document.querySelectorAll('#query-bookmark-select option'))"
+                ".some(option => option.value === id)",
+                arg=bookmark_id,
             )
+            stop_server(process, log_file)
+            process, log_file = start_server(scout, database, port, environment, log_path)
+            wait_for_server(process, base_url + "/", log_path)
+            page.goto(base_url + "/", wait_until="domcontentloaded")
+            page.wait_for_function(
+                "() => document.querySelector('#query-bookmark-select')?.options.length > 0"
+            )
+            assert page.locator(f'#query-bookmark-select option[value="{bookmark_id}"]').count() == 0, (
+                "重启后已删除的查询仍显示在主编辑器列表中"
+            )
+            assert page.request.get(
+                f"{base_url}{MAIN_BOOKMARK_API_ROOT}/{bookmark_id}"
+            ).status == 404, "重启后已删除的查询仍可重新打开"
             assert not page_errors, f"浏览器页面发生脚本错误：{page_errors}"
             context.close()
             browser.close()
 
         assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "查询操作修改了源数据库"
         with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as connection:
-            assert connection.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 6
+            assert connection.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 61
         print(
             f"通过：Chromium {browser_version} 覆盖查询笔记和主 SQL 编辑器保存、编辑、复制、删除、"
-            "重开及重启恢复，使用两组客户和日期参数取得不同结果并核对 CSV；源数据库未改变。"
+            "重开及重启恢复，使用客户和日期参数执行查询并核对分页、完整 CSV 导出；源数据库未改变。"
         )
         return 0
     finally:
