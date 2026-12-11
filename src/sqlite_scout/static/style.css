@@ -274,11 +274,18 @@ textarea { display: block; width: 100%; min-height: 104px; resize: vertical; pad
 .plan-scan { color: #8a3b21; background: #fff0e9; }
 .plan-index { color: #176045; background: #e9f7ef; }
 .plan-clear { color: #176045; background: #e9f7ef; }
+.plan-temp { color: #755513; background: #fff6db; }
 .plan-neutral { color: #566979; background: #f1f4f6; }
 .query-plan-steps { display: grid; gap: 5px; margin: 10px 0 0; padding: 0; list-style: none; }
 .plan-step { display: grid; gap: 3px; padding: 7px 8px; border-left: 3px solid #b9c8d2; background: #f7f9fa; font-size: 10px; }
 .plan-step-scan { border-left-color: #d2784e; background: #fff8f4; }
 .plan-step-index { border-left-color: #45a078; background: #f4fbf7; }
+.plan-step-temp { border-left-color: #c39a37; background: #fffcf1; }
+.query-plan-children { display: grid; gap: 5px; margin: 4px 0 0 12px; padding: 0 0 0 8px; border-left: 1px solid #d7e0e6; list-style: none; }
+.plan-loading { padding: 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); background: #fff; font-size: 11px; }
+.plan-raw { color: var(--muted); }
+.plan-raw summary { cursor: pointer; font-size: 10px; }
+.plan-raw code { display: block; margin-top: 3px; }
 .plan-step code { color: var(--muted); font: 10px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 .query-table { max-height: 250px; }
 .query-chart { margin-bottom: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }

@@ -1151,6 +1151,33 @@ def create_app(db_path: str | Path) -> Flask:
         except (TypeError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 
+    @app.post("/api/query-plan")
+    def query_plan_api() -> Response:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("sql", ""), str):
+            return jsonify({"error": "查询计划请求格式无效。"}), 400
+        sql = body.get("sql", "")
+        parameters = body.get("parameters", {})
+        if not isinstance(parameters, dict) or any(
+            isinstance(value, (dict, list)) for value in parameters.values()
+        ):
+            return jsonify({"error": "查询参数格式无效。"}), 400
+        try:
+            statement = _validate_read_only(sql)
+            plan_statement = _strip_sql_comments(statement)
+            if re.match(r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", plan_statement, re.IGNORECASE):
+                raise ValueError("请输入待分析的 SELECT、WITH 或 VALUES 查询。")
+            with _connect(database) as connection:
+                connection.set_authorizer(_read_only_authorizer)
+                steps = explain_query_plan(connection, statement, parameters)
+            return jsonify({
+                "sql": statement,
+                "steps": steps,
+                "summary": summarize_query_plan(steps),
+            })
+        except (TypeError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
+
     @app.get("/api/query/history")
     def query_history_api() -> Response:
         queries = query_history.list(database)

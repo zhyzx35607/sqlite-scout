@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from copy import deepcopy
 from typing import Any, Mapping, Sequence
 
 from ..query_notebook import validate_parameters
@@ -84,6 +85,15 @@ def explain_query_plan(
         elif operation == "SEARCH":
             kind = "search"
             summary = f"检索 {table}"
+        elif detail.upper().startswith("USE TEMP B-TREE"):
+            kind = "temporary_sort"
+            summary = _explain_other_detail(detail)
+        elif detail.upper() == "MULTI-INDEX OR":
+            kind = "multi_index_or"
+            summary = _explain_other_detail(detail)
+        elif detail.upper().startswith("MATERIALIZE "):
+            kind = "materialize"
+            summary = _explain_other_detail(detail)
         else:
             kind = "other"
             summary = _explain_other_detail(detail)
@@ -100,9 +110,45 @@ def explain_query_plan(
                 "full_scan": full_scan,
                 "kind": kind,
                 "summary": summary,
+                "explanation": summary,
+                "children": [],
             }
         )
+    _attach_children(steps)
     return steps
+
+
+def query_plan_tree(steps: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """将 EXPLAIN QUERY PLAN 的平面步骤整理为父子树，保留每步的原始 detail。"""
+    by_id: dict[int, dict[str, Any]] = {}
+    nodes: list[dict[str, Any]] = []
+    for step in steps:
+        node = {key: deepcopy(value) for key, value in step.items() if key != "children"}
+        node["children"] = []
+        nodes.append(node)
+        by_id[int(node["id"])] = node
+
+    roots: list[dict[str, Any]] = []
+    for node in nodes:
+        parent = by_id.get(int(node["parent"]))
+        if parent is None or parent is node:
+            roots.append(node)
+        else:
+            parent["children"].append(node)
+    return roots
+
+
+def _attach_children(steps: list[dict[str, Any]]) -> None:
+    """在平面结果中保留子节点编号，供不需要复制树结构的调用方使用。"""
+    children: dict[int, list[int]] = {}
+    ids = {int(step["id"]) for step in steps}
+    for step in steps:
+        parent = int(step["parent"])
+        step_id = int(step["id"])
+        if parent in ids and parent != step_id:
+            children.setdefault(parent, []).append(step_id)
+    for step in steps:
+        step["children"] = children.get(int(step["id"]), [])
 
 
 def summarize_query_plan(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -172,13 +218,25 @@ def _target_without_alias_suffix(target: str) -> str:
 
 
 def _explain_other_detail(detail: str) -> str:
-    if detail.startswith("USE TEMP B-TREE"):
-        return "SQLite 使用临时 B 树完成排序或分组"
-    if detail == "MULTI-INDEX OR":
+    upper_detail = detail.upper()
+    if upper_detail.startswith("USE TEMP B-TREE FOR ORDER BY"):
+        return "使用临时 B 树排序结果"
+    if upper_detail.startswith("USE TEMP B-TREE FOR GROUP BY"):
+        return "使用临时 B 树对结果分组"
+    if upper_detail.startswith("USE TEMP B-TREE FOR DISTINCT"):
+        return "使用临时 B 树去除重复结果"
+    if upper_detail.startswith("USE TEMP B-TREE"):
+        return "使用临时 B 树整理结果"
+    if upper_detail == "MULTI-INDEX OR":
         return "SQLite 为 OR 条件合并多个索引结果"
-    if detail.startswith("MATERIALIZE "):
+    if upper_detail.startswith("MATERIALIZE "):
         return f"SQLite 暂存子查询 {detail.removeprefix('MATERIALIZE ')}"
     return detail
 
 
-__all__ = ["explain_query_plan", "format_query_plan", "summarize_query_plan"]
+__all__ = [
+    "explain_query_plan",
+    "format_query_plan",
+    "query_plan_tree",
+    "summarize_query_plan",
+]

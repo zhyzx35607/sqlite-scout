@@ -313,6 +313,7 @@
           </div>
           <div class="query-actions">
             <button id="run-query" class="primary" type="button">运行查询 <span>Ctrl ↵</span></button>
+            <button id="show-query-plan" type="button">查看查询计划</button>
             <button id="download-csv" type="button">下载 CSV</button>
             <button id="download-json" type="button">下载 JSON</button>
           </div>
@@ -344,6 +345,7 @@
           </div>
           <div id="query-parameter-fields" class="query-bookmark-fields" aria-label="查询参数"></div>
         </div>
+        <div id="query-plan-view" class="query-plan-view hidden" aria-live="polite"></div>
         <div class="query-history">
           <label for="query-history-select">历史查询</label>
           <select id="query-history-select"><option value="">暂无历史查询</option></select>

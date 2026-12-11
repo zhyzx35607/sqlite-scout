@@ -38,7 +38,7 @@ sqlite-scout open /path/to/your.sqlite
 - 对具有唯一定位键的记录进入编辑模式，修改文本、数字、空值或布尔值，先查看字段级前后值，再确认写入并查看更新后的记录与受影响行数；
 - 在记录详情中预览字段修改，查看前后差异并生成可复制的 `UPDATE`、`INSERT` 或 `DELETE` SQL；
 - 在“关系图”中浏览表、字段、主键及数据库声明的外键关系；
-- 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史，并可收藏带中文名称与备注的常用 SQL，稍后再次执行；
+- 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史；点击“查看查询计划”可按父子关系浏览 SQLite 实际返回的步骤、查看全表扫描和索引使用，并展开原始计划文本；也可收藏带中文名称与备注的常用 SQL，稍后再次执行；
 - 从表名与字段生成基础查询，定位 SQL 错误，并将查询结果导出为 CSV 或 JSON；
 - 从当前查询结果选择横轴、纵轴和聚合方式，预览柱状图、折线图或散点图，并下载 PNG 图片；
 - 在“查询笔记”中创建、编辑、复制和删除具名 SQL 查询，保存命名参数的中文说明，再次打开时填写参数即可运行并下载结果；
@@ -368,27 +368,38 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
 
 ## 查看 SQL 查询计划
 
-在 CLI 查询后添加 `--explain`，即可同时查看查询结果和 SQLite 的执行计划。计划会标出全表扫描（`SCAN`）以及使用索引检索（`SEARCH ... USING INDEX`）等步骤。网页 SQL 编辑器也会在查询结果旁自动显示计划。
+查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。网页在“SQL 查询”中使用当前打开的连接和参数值分析，不会执行建索引，也不会自动修改数据库。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重）。计划描述的是 SQLite 为当前 SQL 选择的执行方式；它不会自动改写查询。
 
-生成包含两张相同订单表的示例数据库。一张没有客户编号索引，另一张建有索引：
+在网页 SQL 编辑器中输入带命名参数的只读查询，填写参数，再点“查看查询计划”。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
+
+```sql
+SELECT order_id, customer_name, total_amount
+FROM orders
+WHERE customer_id = :customer_id;
+```
+
+结果树中可以展开步骤查看 SQLite 原始文本；`SCAN` 会标出扫描目标，`SEARCH` 会显示 SQLite 实际使用的索引名称。修改参数后再次查看计划，会按新参数重新分析。SQLite 的计划选择会受版本、表结构和统计信息影响，因此应以页面展示的原始计划为准。
+
+也可以在 CLI 查询后添加 `--explain` 查看计划，并用重复的 `--param 名称=JSON值` 绑定命名参数。下面使用同一张订单表和同一条参数查询，对比创建 `customer_id` 索引前后的结果。先生成数据库并分析无索引计划：
 
 ```bash
 python examples/query_plan/create_demo.py
 sqlite-scout query examples/query_plan/orders.sqlite \
-  "SELECT order_id, customer_name, total_amount FROM orders_without_index WHERE customer_id = 37" \
-  --explain
-sqlite-scout query examples/query_plan/orders.sqlite \
-  "SELECT order_id, customer_name, total_amount FROM orders_with_index WHERE customer_id = 37" \
-  --explain
+  "SELECT order_id, customer_name, total_amount FROM orders WHERE customer_id = :customer_id" \
+  --param customer_id=37 --explain
 ```
 
-第一条查询会扫描 `orders_without_index`；第二条查询会通过 `idx_orders_customer_id` 索引查找。可在网页中打开同一数据库并粘贴相同 SQL 对照查看：
+此时计划会显示扫描 `orders`。保持数据库不变，执行示例脚本显式创建 `idx_orders_customer_id`，然后用同一 SQL 和参数再次分析；计划会显示通过该索引检索。创建索引需要由用户明确执行，SQLite Scout 不会替用户建索引。可在网页中打开同一数据库并用“查看查询计划”对照：
 
 ```bash
+python examples/query_plan/create_index.py
+sqlite-scout query examples/query_plan/orders.sqlite \
+  "SELECT order_id, customer_name, total_amount FROM orders WHERE customer_id = :customer_id" \
+  --param customer_id=37 --explain
 sqlite-scout open examples/query_plan/orders.sqlite
 ```
 
-示例 SQL 也分别保存在 [无索引查询](examples/query_plan/without_index.sql) 和 [有索引查询](examples/query_plan/with_index.sql) 文件中。CLI 与网页均以只读方式访问数据库。
+示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。CLI 和网页查询计划均不会创建索引，普通 SQL 查询也保持只读。
 
 ## 把查询结果绘成图表
 
@@ -529,6 +540,8 @@ python3 scripts/smoke_sqlite_scout.py
 python3 examples/data_profile/smoke.py
 python3 scripts/smoke_query_notebook.py
 python3 scripts/smoke_query_charts.py
+python3 scripts/smoke_query_plan.py
+python3 scripts/smoke_query_plan_browser.py
 python3 scripts/smoke_table_compare.py
 python3 scripts/smoke_database_compare.py
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_relationship_diagram.py'
@@ -554,6 +567,14 @@ python3 scripts/smoke_saved_table_views_browser.py --require-browser
 ```
 
 字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。关系图测试会创建真实 SQLite 数据库，检查实际外键关系、CLI 导出、网页渲染和源库只读保护；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
+
+查询计划浏览器脚本需要安装 Playwright 和 Chromium；它会在真实页面中输入命名参数、点击“查看查询计划”，并逐步核对索引创建前后的原始计划文本：
+
+```bash
+python3 -m pip install playwright
+python3 -m playwright install chromium
+python3 scripts/smoke_query_plan_browser.py
+```
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
 

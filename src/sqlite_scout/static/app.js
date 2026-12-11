@@ -18,6 +18,7 @@
   const notice = $("#notice");
   const editor = $("#sql-editor");
   const queryResult = $("#query-result");
+  const queryPlanView = $("#query-plan-view");
   const queryError = $("#query-error");
   const queryHistorySelect = $("#query-history-select");
   const queryBookmarkSelect = $("#query-bookmark-select");
@@ -44,6 +45,7 @@
   let latestQueryParameters = {};
   let activeSavedQueryId = null;
   let latestQueryRequest = 0;
+  let latestQueryPlanRequest = 0;
   let latestChangeSqlRequest = 0;
   let latestRecordUpdateRequest = 0;
   let pendingRecordUpdateChanges = null;
@@ -1519,8 +1521,9 @@
     for (const [rowIndex, columnIndex, value] of payload.integer_cells || []) {
       rows[rowIndex][columnIndex] = BigInt(value);
     }
-    const plan = renderQueryPlan(payload.query_plan);
-    queryResult.innerHTML = `${plan}
+    if (payload.query_plan) renderQueryPlan(payload.query_plan);
+    else if (Number(payload.page || 1) === 1) clearQueryPlan();
+    queryResult.innerHTML = `
       <div class="data-wrap"><table id="query-result-table" class="data-table query-table">
         <thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr></thead>
         <tbody>${rows.length
@@ -1545,24 +1548,91 @@
   };
 
   const renderQueryPlan = (queryPlan) => {
-    if (!queryPlan) return "";
     const summary = queryPlan.summary || {};
     const steps = queryPlan.steps || [];
-    const scanSummary = summary.full_scan
-      ? `<div class="plan-indicator plan-scan"><strong>全表扫描</strong><span>${(summary.scanned_tables || []).map(escapeHtml).join("、")}</span></div>`
-      : '<div class="plan-indicator plan-clear"><strong>未识别到全表扫描</strong></div>';
-    const indexSummary = summary.uses_index
-      ? `<div class="plan-indicator plan-index"><strong>使用索引</strong><span>${(summary.indexes || []).map(escapeHtml).join("、")}</span></div>`
-      : '<div class="plan-indicator plan-neutral"><strong>未识别到索引</strong></div>';
-    const stepRows = steps.map((step) => {
-      const kind = step.full_scan ? "plan-step-scan" : step.uses_index ? "plan-step-index" : "";
-      return `<li class="plan-step ${kind}"><div>${escapeHtml(step.summary || step.detail)}</div><code>${escapeHtml(step.detail)}</code></li>`;
+    const indicators = [];
+    if (summary.full_scan) indicators.push(
+      `<div class="plan-indicator plan-scan"><strong>全表扫描</strong><span>${(summary.scanned_tables || []).map(escapeHtml).join("、")}</span></div>`,
+    );
+    if (summary.uses_index) indicators.push(
+      `<div class="plan-indicator plan-index"><strong>使用索引</strong><span>${(summary.indexes || []).map(escapeHtml).join("、")}</span></div>`,
+    );
+    const temporarySteps = steps.filter((step) => /^USE TEMP B-TREE\b/i.test(step.detail || ""));
+    if (temporarySteps.length) indicators.push(
+      `<div class="plan-indicator plan-temp"><strong>临时排序或分组</strong><span>${temporarySteps.length} 个步骤</span></div>`,
+    );
+
+    const nodesById = new Map(steps.map((step) => [Number(step.id), { ...step, children: [] }]));
+    const roots = [];
+    for (const step of steps) {
+      const node = nodesById.get(Number(step.id));
+      const parentId = Number(step.parent);
+      const parent = parentId === Number(step.id) ? null : nodesById.get(parentId);
+      if (parent) parent.children.push(node);
+      else roots.push(node);
+    }
+    const renderNodes = (nodes) => nodes.map((step) => {
+      const temporary = /^USE TEMP B-TREE\b/i.test(step.detail || "");
+      const kind = temporary ? "plan-step-temp" : step.full_scan ? "plan-step-scan" : step.uses_index ? "plan-step-index" : "";
+      const children = step.children.length
+        ? `<ol class="query-plan-children">${renderNodes(step.children)}</ol>`
+        : "";
+      return `<li class="plan-step ${kind}"><div>${escapeHtml(step.summary || step.detail)}</div><details class="plan-raw"><summary>查看原始计划文本</summary><code>${escapeHtml(step.detail)}</code></details>${children}</li>`;
     }).join("");
-    return `<section class="query-plan" aria-label="SQLite 查询计划">
+
+    queryPlanView.innerHTML = `<section class="query-plan" aria-label="SQLite 查询计划">
       <div class="query-plan-heading"><h3>SQLite 查询计划</h3><span>${escapeHtml(summary.headline || "执行计划")}</span></div>
-      <div class="plan-indicators">${scanSummary}${indexSummary}</div>
-      <ol class="query-plan-steps">${stepRows || '<li class="plan-step">SQLite 未返回计划步骤。</li>'}</ol>
+      ${indicators.length ? `<div class="plan-indicators">${indicators.join("")}</div>` : ""}
+      <ol class="query-plan-steps">${renderNodes(roots) || '<li class="plan-step">SQLite 未返回计划步骤。</li>'}</ol>
     </section>`;
+    queryPlanView.classList.remove("hidden");
+  };
+
+  const clearQueryPlan = () => {
+    queryPlanView.replaceChildren();
+    queryPlanView.classList.add("hidden");
+  };
+
+  const invalidateQueryPlan = () => {
+    latestQueryPlanRequest += 1;
+    clearQueryPlan();
+    $("#show-query-plan").disabled = false;
+  };
+
+  const showQueryPlan = async () => {
+    const request = ++latestQueryPlanRequest;
+    const sql = editor.value.trim();
+    const parameters = collectQueryParameters();
+    const button = $("#show-query-plan");
+    if (!sql) {
+      showNotice("请输入 SQL 查询。", "error");
+      return;
+    }
+    clearQueryError();
+    queryPlanView.innerHTML = '<div class="plan-loading">正在读取 SQLite 查询计划…</div>';
+    queryPlanView.classList.remove("hidden");
+    button.disabled = true;
+    showNotice("正在分析查询计划…");
+    try {
+      const response = await fetch("/api/query-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sql, parameters }),
+      });
+      const payload = await response.json();
+      if (request !== latestQueryPlanRequest) return;
+      if (!response.ok) {
+        clearQueryPlan();
+        showQueryError(payload);
+        throw new Error(payload.error || "读取查询计划失败");
+      }
+      renderQueryPlan(payload);
+      showNotice("查询计划已读取。", "success");
+    } catch (error) {
+      if (request === latestQueryPlanRequest) showNotice(error.message, "error");
+    } finally {
+      if (request === latestQueryPlanRequest) button.disabled = false;
+    }
   };
 
   const clearQueryError = () => {
@@ -1890,6 +1960,7 @@
       queryBookmarksById.set(activeSavedQueryId, query);
       $("#query-bookmark-name").value = query.name;
       editor.value = query.sql;
+      invalidateQueryPlan();
       renderQueryParameterFields(query.parameter_descriptions, false);
       updateQueryBookmarkControls();
       showNotice(`已打开查询“${query.name}”。`, "success");
@@ -1916,6 +1987,7 @@
       await refreshQueryBookmarks(query.id, true);
       $("#query-bookmark-name").value = query.name;
       editor.value = query.sql;
+      invalidateQueryPlan();
       renderQueryParameterFields(query.parameter_descriptions, true);
       updateQueryBookmarkControls();
       showNotice(`已${bookmarkId ? "更新" : "保存"}查询“${query.name}”。`, "success");
@@ -1980,6 +2052,7 @@
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "生成查询失败");
       editor.value = payload.sql;
+      invalidateQueryPlan();
       clearQueryError();
       editor.focus();
       showNotice("SQL 已生成，可以编辑后运行。", "success");
@@ -2114,6 +2187,7 @@
   });
   $("#open-group-summary-sql").addEventListener("click", () => {
     editor.value = latestGroupSummarySql;
+    invalidateQueryPlan();
     queryPanel.scrollIntoView({ behavior: "smooth", block: "start" });
     editor.focus();
   });
@@ -2303,6 +2377,7 @@
   $("#related-prev-page").addEventListener("click", () => currentView.kind === "related" && currentView.page > 1 && loadRelatedPage(currentView.page - 1));
   $("#related-next-page").addEventListener("click", () => currentView.kind === "related" && currentView.page < (currentView.payload.pages || 1) && loadRelatedPage(currentView.page + 1));
   $("#run-query").addEventListener("click", runQuery);
+  $("#show-query-plan").addEventListener("click", showQueryPlan);
   queryBookmarkSelect.addEventListener("change", updateQueryBookmarkControls);
   $("#run-query-bookmark").addEventListener("click", openQueryBookmark);
   $("#new-query-bookmark").addEventListener("click", () => {
@@ -2328,18 +2403,22 @@
     const query = queryHistoryById.get(queryHistorySelect.value);
     if (!query) return;
     editor.value = query.sql;
+    invalidateQueryPlan();
     editor.focus();
     runQuery();
   });
   document.querySelectorAll("[data-sql]").forEach((button) => button.addEventListener("click", () => {
     editor.value = button.dataset.sql;
+    invalidateQueryPlan();
     renderQueryParameterFields(null, false);
     runQuery();
   }));
   editor.addEventListener("input", () => {
+    invalidateQueryPlan();
     renderQueryParameterFields();
     updateQueryBookmarkControls();
   });
+  queryParameterFields.addEventListener("input", invalidateQueryPlan);
   editor.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();

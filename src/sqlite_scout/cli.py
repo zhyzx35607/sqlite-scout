@@ -77,6 +77,10 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--page", metavar="页码", type=int, default=1, help="查看结果页码（默认：1）")
     query.add_argument("--page-size", metavar="每页行数", type=int, help="每页读取行数（默认：50）")
     query.add_argument("--max-rows", metavar="最大行数", type=int, help="兼容旧用法，设置每页行数")
+    query.add_argument(
+        "--param", action="append", default=[], metavar="名称=值",
+        help="填写 SQL 命名参数 :名称 的值，可重复；整数、浮点数和 null 按 JSON 解析",
+    )
     query.add_argument("--csv", "--output", dest="output", metavar="文件", help="将完整查询结果导出到文件")
     query.add_argument("--format", choices=("csv", "json"), default="csv", metavar="格式", help="导出格式：csv 或 json（默认：csv）")
     query.add_argument("--history", action="store_true", help="列出此数据库的历史查询")
@@ -534,6 +538,7 @@ def _query(args: argparse.Namespace) -> int:
             or args.max_rows is not None
             or args.format != "csv"
             or args.explain
+            or args.param
         ):
             raise ValueError("--history 不能与 SQL、查询来源或导出选项同时使用")
         records = history.list(args.database)
@@ -611,6 +616,7 @@ def _query(args: argparse.Namespace) -> int:
         page_size = 50
     if args.output is not None:
         _ensure_export_does_not_overwrite_database(args.database, args.output)
+    parameters = _query_parameter_values(args.param)
 
     try:
         with SQLiteReader(args.database) as reader:
@@ -622,17 +628,21 @@ def _query(args: argparse.Namespace) -> int:
                     r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", statement, flags=re.IGNORECASE
                 )
                 plan_statement = statement[explain_prefix.end():] if explain_prefix else statement
-                plan = explain_query_plan(reader.connection, plan_statement)
+                plan = explain_query_plan(reader.connection, plan_statement, parameters)
                 print("查询计划：")
                 print(format_query_plan(plan))
                 print()
 
             if args.output is not None:
                 started = time.perf_counter()
-                row_count = runner.export(statement, args.output, format=args.format)
+                row_count = runner.export(
+                    statement, args.output, format=args.format, parameters=parameters
+                )
                 elapsed_ms = (time.perf_counter() - started) * 1000
             else:
-                result = runner.run(statement, page=args.page, page_size=page_size)
+                result = runner.run(
+                    statement, page=args.page, page_size=page_size, parameters=parameters
+                )
     except QueryError as exc:
         _print_query_error(statement, exc)
         return 2
@@ -901,6 +911,25 @@ def _query_descriptions(specifications: Sequence[str]) -> dict[str, str]:
             raise ValueError(f"参数名称为空或重复：{name}")
         descriptions[name] = description
     return descriptions
+
+
+def _query_parameter_values(specifications: Sequence[str]) -> dict[str, object]:
+    """将 CLI 的 名称=值 参数转换为 SQLite 可绑定值。"""
+    parameters: dict[str, object] = {}
+    for specification in specifications:
+        if "=" not in specification:
+            raise ValueError(f"参数格式应为 名称=值：{specification}")
+        name, raw_value = specification.split("=", 1)
+        if not name or name in parameters:
+            raise ValueError(f"参数名称为空或重复：{name}")
+        try:
+            value = json.loads(raw_value)
+            if isinstance(value, (dict, list)):
+                value = raw_value
+        except json.JSONDecodeError:
+            value = raw_value
+        parameters[name] = value
+    return parameters
 
 
 def _filter(args: argparse.Namespace) -> int:

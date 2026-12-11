@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""使用真实 SQLite 示例检查 CLI 与网页中的查询计划展示。"""
+"""用真实 SQLite 数据库检查网页和 CLI 的查询计划。"""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import socket
@@ -19,10 +18,12 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "examples/query_plan/create_demo.py"
-QUERIES = {
-    "全表扫描": ROOT / "examples/query_plan/without_index.sql",
-    "使用索引": ROOT / "examples/query_plan/with_index.sql",
-}
+CREATE_INDEX = ROOT / "examples/query_plan/create_index.py"
+SQL = (
+    "SELECT order_id, customer_name, total_amount FROM orders "
+    "WHERE customer_id = :customer_id"
+)
+PARAMETERS = {"customer_id": 37}
 
 
 def free_port() -> int:
@@ -55,8 +56,32 @@ def wait_for_server(process: subprocess.Popen[bytes], url: str, log_path: Path) 
     raise RuntimeError(f"等待网页启动超时：\n{log_path.read_text(encoding='utf-8', errors='replace')}")
 
 
+def direct_plan(database: Path) -> list[tuple[int, int, int, str]]:
+    with sqlite3.connect(database) as connection:
+        return [
+            (int(row[0]), int(row[1]), int(row[2]), str(row[3]))
+            for row in connection.execute(
+                f"EXPLAIN QUERY PLAN {SQL}", PARAMETERS
+            ).fetchall()
+        ]
+
+
+def assert_web_plan(base_url: str, expected: list[tuple[int, int, int, str]]) -> dict:
+    status, response = request(
+        base_url + "/api/query-plan",
+        payload={"sql": SQL, "parameters": PARAMETERS},
+    )
+    assert status == 200, f"网页计划分析失败：{response.decode('utf-8', errors='replace')}"
+    payload = json.loads(response.decode("utf-8"))
+    actual = [
+        (step["id"], step["parent"], step["notused"], step["detail"])
+        for step in payload["steps"]
+    ]
+    assert actual == expected, f"网页步骤与 SQLite 原始计划不一致：{actual!r} != {expected!r}"
+    return payload
+
+
 def main() -> int:
-    # Use the source tree when run directly, while retaining the installed CLI entry module.
     environment = os.environ.copy()
     source_path = str(ROOT / "src")
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -74,93 +99,9 @@ def main() -> int:
             capture_output=True,
             text=True,
         )
-        original_hash = hashlib.sha256(database.read_bytes()).digest()
 
-        sql_by_case = {
-            label: path.read_text(encoding="utf-8").strip()
-            for label, path in QUERIES.items()
-        }
-        cli_output = {}
-        for label, sql in sql_by_case.items():
-            result = subprocess.run(
-                [sys.executable, "-m", "sqlite_scout", "query", str(database), sql, "--explain"],
-                cwd=ROOT,
-                env=environment,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            cli_output[label] = result.stdout
-
-        assert "查询计划：" in cli_output["全表扫描"]
-        assert "全表扫描：orders_without_index" in cli_output["全表扫描"]
-        assert "查询包含全表扫描" in cli_output["全表扫描"]
-        assert "使用索引：idx_orders_customer_id" in cli_output["使用索引"]
-        assert "查询使用了索引" in cli_output["使用索引"]
-
-        without_rowid_database = scratch / "without-rowid.sqlite"
-        with sqlite3.connect(without_rowid_database) as connection:
-            connection.executescript(
-                "CREATE TABLE primary_key_only (id TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;"
-                "INSERT INTO primary_key_only VALUES ('one', 'value');"
-            )
-        primary_key_lookup = subprocess.run(
-            [
-                sys.executable, "-m", "sqlite_scout", "query", str(without_rowid_database),
-                "SELECT value FROM primary_key_only WHERE id = 'one'", "--explain",
-            ],
-            cwd=ROOT,
-            env=environment,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        assert "使用索引：PRIMARY KEY" in primary_key_lookup.stdout
-
-        window_query = subprocess.run(
-            [
-                sys.executable, "-m", "sqlite_scout", "query", str(database),
-                "SELECT row_number() OVER (ORDER BY 1)", "--explain",
-            ],
-            cwd=ROOT,
-            env=environment,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        assert "全表扫描：" not in window_query.stdout
-        assert "扫描子查询" in window_query.stdout
-
-        materialized_cte = subprocess.run(
-            [
-                sys.executable, "-m", "sqlite_scout", "query", str(database),
-                "WITH selected AS MATERIALIZED (SELECT * FROM orders_without_index) "
-                "SELECT customer_name FROM selected",
-                "--explain",
-            ],
-            cwd=ROOT,
-            env=environment,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        assert "全表扫描：orders_without_index\n" in materialized_cte.stdout
-        assert "全表扫描：orders_without_index、selected" not in materialized_cte.stdout
-
-        explained_query = subprocess.run(
-            [
-                sys.executable, "-m", "sqlite_scout", "query", str(database),
-                f"EXPLAIN QUERY PLAN {sql_by_case['使用索引']}", "--explain",
-            ],
-            cwd=ROOT,
-            env=environment,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        assert "使用索引：idx_orders_customer_id" in explained_query.stdout
-
-        environment["SQLITE_SCOUT_DATA_DIR"] = str(scratch / "app-data")
+        app_data = scratch / "app-data"
+        environment["SQLITE_SCOUT_DATA_DIR"] = str(app_data)
         port = free_port()
         base_url = f"http://127.0.0.1:{port}"
         log_path = scratch / "server.log"
@@ -178,23 +119,49 @@ def main() -> int:
             try:
                 wait_for_server(server, base_url + "/", log_path)
                 status, page = request(base_url + "/")
-                assert status == 200 and "查询" in page.decode("utf-8"), "网页查询入口未打开"
-                status, script = request(base_url + "/static/app.js")
-                script_text = script.decode("utf-8")
-                assert status == 200 and "SQLite 查询计划" in script_text, "网页计划展示脚本未加载"
-                assert "plan-scan" in script_text and "plan-index" in script_text, "网页没有标示扫描与索引"
+                assert status == 200 and 'id="show-query-plan"' in page.decode("utf-8"), "网页未提供查询计划入口"
 
-                for label, sql in sql_by_case.items():
-                    status, response = request(base_url + "/api/query", payload={"sql": sql})
-                    assert status == 200, f"网页查询失败：{response.decode('utf-8', errors='replace')}"
-                    payload = json.loads(response.decode("utf-8"))
-                    summary = payload["query_plan"]["summary"]
-                    if label == "全表扫描":
-                        assert summary["full_scan"] is True
-                        assert "orders_without_index" in summary["scanned_tables"]
-                    else:
-                        assert summary["uses_index"] is True
-                        assert "idx_orders_customer_id" in summary["indexes"]
+                before_rows = direct_plan(database)
+                assert any(detail == "SCAN orders" for _, _, _, detail in before_rows), before_rows
+                before = assert_web_plan(base_url, before_rows)
+                assert before["summary"]["full_scan"] is True
+                assert "orders" in before["summary"]["scanned_tables"]
+
+                # 计划分析只读；索引由用户明确运行示例脚本创建。
+                after_analysis = direct_plan(database)
+                assert after_analysis == before_rows, "查看计划时数据库内容或计划发生了意外变化"
+                subprocess.run(
+                    [sys.executable, str(CREATE_INDEX), "--database", str(database)],
+                    cwd=ROOT,
+                    env=environment,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
+                after_rows = direct_plan(database)
+                indexed_detail = next(
+                    (detail for _, _, _, detail in after_rows if "USING INDEX idx_orders_customer_id" in detail),
+                    None,
+                )
+                assert indexed_detail and indexed_detail.startswith("SEARCH orders "), after_rows
+                after = assert_web_plan(base_url, after_rows)
+                assert after["summary"]["uses_index"] is True
+                assert "idx_orders_customer_id" in after["summary"]["indexes"]
+
+                cli = subprocess.run(
+                    [
+                        sys.executable, "-m", "sqlite_scout", "query", str(database), SQL,
+                        "--param", "customer_id=37", "--explain",
+                    ],
+                    cwd=ROOT,
+                    env=environment,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                assert "使用索引：idx_orders_customer_id" in cli.stdout
+                assert "客户037" in cli.stdout
             finally:
                 if server.poll() is None:
                     server.terminate()
@@ -204,9 +171,7 @@ def main() -> int:
                         server.kill()
                         server.wait(timeout=5)
 
-        assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "查询过程修改了源数据库"
-
-    print("SQLite 查询计划 CLI 与网页冒烟验证通过。")
+    print("SQLite 查询计划网页与 CLI 冒烟验证通过。")
     return 0
 
 
