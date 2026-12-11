@@ -82,7 +82,7 @@ class RelationshipDiagramTests(unittest.TestCase):
             svg_document = svg_path.read_text(encoding="utf-8")
             self.assertRegex(
                 html_document,
-                r'<details id="table-detail-\d+" open><summary>orders</summary>',
+                r'<details\b(?=[^>]*\bdata-table-name="orders")(?=[^>]*\bopen(?:\s|=|>))[^>]*>',
             )
             self.assertIn("<svg", html_document)
             self.assertIn("table-detail-", html_document)
@@ -98,7 +98,7 @@ class RelationshipDiagramTests(unittest.TestCase):
             page = response.get_data(as_text=True)
             self.assertIn("table-node", page)
             self.assertIn('id="table-detail-', page)
-            self.assertIn('role="group"', page)
+            self.assertIn('role="img"', page)
             self.assertIn("customer_id", page)
             self.assertIn("order_items", page)
 
@@ -115,7 +115,7 @@ class RelationshipDiagramTests(unittest.TestCase):
             self.assertEqual(table_page.status_code, 200)
             self.assertRegex(
                 table_page.get_data(as_text=True),
-                r'<a\b(?=[^>]*\bid="open-relationship-diagram")(?=[^>]*\bhref="/relationship-diagram/\?table=orders")[^>]*>',
+                r'<a\b(?=[^>]*\bid="open-relationship-diagram")(?=[^>]*\bhref="/schema-diagram/\?table=orders")[^>]*>',
             )
             self.assertEqual(file_digest(database), original_digest)
 

@@ -13,6 +13,7 @@ import time
 import webbrowser
 from pathlib import Path
 from typing import Sequence
+from urllib.parse import quote
 
 from .db import DatabaseError, QueryResult, SQLiteReader, export_query_csv, format_table, result_to_csv
 from .examples import create_demo_database
@@ -269,20 +270,23 @@ def build_parser() -> argparse.ArgumentParser:
     schema_compare.add_argument("--html", metavar="文件", help="导出离线 HTML 审阅报告")
 
     diagram = subparsers.add_parser(
-        "关系图",
-        aliases=["diagram"],
-        help="导出 SQLite 表关系图",
-        description="从只读 SQLite 数据库导出包含字段、主键和外键关系的独立关系图。",
+        "schema-diagram",
+        aliases=["diagram", "关系图"],
+        help="浏览或导出 SQLite 数据库结构图",
+        description="查看包含表、字段、索引和外键关系的 SQLite 结构图；无外键的表也会独立显示。",
     )
     diagram.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
-    diagram_format = diagram.add_mutually_exclusive_group(required=True)
+    diagram_format = diagram.add_mutually_exclusive_group()
     diagram_format.add_argument("--html", metavar="文件", help="导出可离线浏览的 HTML 文件")
     diagram_format.add_argument("--svg", metavar="文件", help="导出 SVG 矢量图文件")
     diagram.add_argument(
         "--table",
         metavar="表名",
-        help="HTML 打开时定位并展开指定表（仅适用于 --html）",
+        help="打开网页或 HTML 时定位并展开指定表",
     )
+    diagram.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
+    diagram.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
+    diagram.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
     return parser
 
 
@@ -321,7 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _table_compare(args)
         if args.command in {"schema-compare", "结构对比"}:
             return _schema_compare(args)
-        if args.command in {"关系图", "diagram"}:
+        if args.command in {"关系图", "diagram", "schema-diagram"}:
             return _relationship_diagram(args)
         if args.command == "demo":
             database = Path(args.database) if args.database else Path("examples") / "shop.sqlite"
@@ -470,12 +474,19 @@ def _table_compare_json_value(value: object) -> object:
 
 
 def _relationship_diagram(args: argparse.Namespace) -> int:
-    from .relationship_diagram import build_diagram, render_html, render_svg
+    from .schema_diagram import build_diagram
+    from .schema_diagram.render import render_html, render_svg
 
-    if args.table is not None and not args.html:
+    if args.table is not None and args.svg:
         raise ValueError("--table 仅适用于 --html")
 
     database = Path(args.database).expanduser().resolve()
+    if not args.html and not args.svg:
+        initial_path = "/schema-diagram/"
+        if args.table:
+            initial_path += f"?table={quote(args.table, safe='')}"
+        return _open(database, args.host, args.port, args.no_browser, initial_path=initial_path)
+
     destination = Path(args.html or args.svg).expanduser().resolve()
     if destination == database or (
         destination.exists() and os.path.samefile(destination, database)
@@ -485,10 +496,20 @@ def _relationship_diagram(args: argparse.Namespace) -> int:
     with SQLiteReader(database) as reader:
         diagram = build_diagram(reader.connection)
 
+    base_url = f"http://127.0.0.1:{args.port}"
+
+    def table_url(table: str) -> str:
+        return f"{base_url}/?table={quote(table, safe='')}"
+
+    def sql_url(table: str) -> str:
+        identifier = table.replace('"', '""')
+        sql = f'SELECT * FROM "{identifier}" LIMIT 100;'
+        return f"{base_url}/?table={quote(table, safe='')}&sql={quote(sql, safe='')}#query-panel"
+
     document = (
-        render_html(diagram, focus_table=args.table)
+        render_html(diagram, focus_table=args.table, table_url=table_url, sql_url=sql_url)
         if args.html
-        else render_svg(diagram)
+        else render_svg(diagram, table_url=table_url, sql_url=sql_url)
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(document, encoding="utf-8")
@@ -1037,7 +1058,7 @@ def _summarize(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
     return 0
 
 
-def _open(database: Path, host: str, port: int, no_browser: bool) -> int:
+def _open(database: Path, host: str, port: int, no_browser: bool, *, initial_path: str = "/") -> int:
     # 延迟导入，确保 query 和 demo 生成数据库时不需要加载 Web 依赖。
     try:
         from .web import create_app
@@ -1045,7 +1066,7 @@ def _open(database: Path, host: str, port: int, no_browser: bool) -> int:
         raise RuntimeError("网页依赖未安装，请重新执行 pip install .") from exc
     app = create_app(database)
     url_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
-    url = f"http://{url_host}:{port}/"
+    url = f"http://{url_host}:{port}{initial_path}"
     print(f"已打开数据库网页：{database.resolve()}")
     print(f"浏览器地址：{url}")
     print("网页服务运行中，按 Ctrl+C 退出；记录修改需在详情页确认。")

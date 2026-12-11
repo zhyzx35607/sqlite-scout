@@ -13,7 +13,7 @@
       <div class="subtitle">本地 SQLite 浏览、查询与导出</div>
     </div>
     <nav class="topbar-actions" aria-label="主要导航">
-      <a class="snapshot-link" href="/relationship-diagram/">关系图</a>
+      <a class="snapshot-link" href="/schema-diagram/">结构图</a>
       <a class="snapshot-link" href="/schema-catalog/">结构说明</a>
       <a class="snapshot-link" href="#query-panel">查询计划</a>
       <a class="snapshot-link" href="/query-notebook/">查询笔记</a>
@@ -61,7 +61,7 @@
             <p id="active-view-label" class="active-view-label" hidden></p>
           </div>
           <div class="table-heading-actions">
-            <a id="open-relationship-diagram" class="summary-open" href="{{ url_for('relationship_diagram_page', table=selected_table) }}">关系图</a>
+            <a id="open-relationship-diagram" class="summary-open" href="/schema-diagram/{% if selected_table %}?table={{ selected_table|urlencode }}{% endif %}">结构图</a>
             <button id="open-profile" class="summary-open" type="button" hidden>字段分析</button>
             <button id="open-group-summary" class="summary-open" type="button">分组汇总</button>
             <div id="pager" class="pager hidden">
@@ -327,7 +327,7 @@
           <button id="generate-query" type="button">生成 SQL</button>
           <span>不选字段时查询整张表。</span>
         </div>
-        <textarea id="sql-editor" spellcheck="false" aria-label="SQL 查询编辑器">SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name;</textarea>
+        <textarea id="sql-editor" spellcheck="false" aria-label="SQL 查询编辑器">{{ initial_sql or "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name;" }}</textarea>
         <div id="query-error" class="query-error hidden" role="alert"></div>
         <div class="query-bookmarks" aria-label="已保存参数查询">
           <div class="query-bookmark-controls">

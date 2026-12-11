@@ -487,7 +487,7 @@
     showPanel("table");
     title.textContent = table;
     const diagramLink = $("#open-relationship-diagram");
-    if (diagramLink) diagramLink.href = `/relationship-diagram/?table=${encodeURIComponent(table)}`;
+    if (diagramLink) diagramLink.href = `/schema-diagram/?table=${encodeURIComponent(table)}`;
     showNotice("正在读取表数据…");
     try {
       const [response, foreignKeys] = await Promise.all([
@@ -2432,6 +2432,13 @@
   void refreshSavedViews(true);
   void refreshQueryBookmarks("", true);
   const querySourceTable = $("#query-source-table");
+  if (querySourceTable && initialTable) querySourceTable.value = initialTable.dataset.table;
   if (querySourceTable?.value) loadQuerySourceFields(querySourceTable.value);
+  if (new URLSearchParams(location.search).has("sql")) {
+    requestAnimationFrame(() => {
+      queryPanel.scrollIntoView({ block: "start" });
+      editor.focus({ preventScroll: true });
+    });
+  }
   void loadQueryHistory();
 })();

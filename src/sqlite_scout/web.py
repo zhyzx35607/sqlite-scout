@@ -12,6 +12,7 @@ import io
 import json
 import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -33,7 +34,9 @@ from .query_notebook import QueryNotebookStore
 from .query_bookmarks import QueryBookmarkStore
 from .saved_table_views import SavedTableViewsStore
 from .data_profile import profile_table
-from .relationship_diagram import build_diagram, render_svg
+from .schema_diagram import build_diagram
+from .schema_diagram.render import render_html as render_schema_diagram_html
+from .schema_diagram.render import render_svg as render_schema_diagram_svg
 from .query_plan_viewer import explain_query_plan, summarize_query_plan
 from .query_runner import QueryError, QueryHistoryStore, QueryRunner, build_select
 from .table_browser import browse_table as _browse_table
@@ -75,6 +78,18 @@ def _identifier(value: str) -> str:
     """安全引用 SQLite 标识符（表名可能包含空格或引号）。"""
 
     return '"' + value.replace('"', '""') + '"'
+
+
+def _attachment_header(filename: str) -> str:
+    """生成兼容 WSGI 的下载名，同时保留浏览器可读的 UTF-8 文件名。"""
+
+    filename = re.sub(r"[\x00-\x1f\x7f/\\]", "_", filename)
+    extension = Path(filename).suffix or ".bin"
+    encoded_name = quote(filename.encode("utf-8"), safe="")
+    return (
+        f'attachment; filename="sqlite-scout{extension}"; '
+        f"filename*=UTF-8''{encoded_name}"
+    )
 
 
 def _json_value(value: Any) -> Any:
@@ -617,18 +632,77 @@ def create_app(db_path: str | Path) -> Flask:
             db_path=str(database),
             tables=tables,
             selected_table=next((table["name"] for table in tables if table["name"] == requested_table), None),
+            initial_sql=request.args.get("sql", ""),
         )
 
-    @app.get("/relationship-diagram/")
-    def relationship_diagram_page() -> str:
+    def schema_diagram_for_web() -> dict[str, Any]:
         with _connect(database) as connection:
-            diagram = build_diagram(connection)
-        return render_template(
-            "relationship_diagram.html",
-            db_path=str(database),
-            tables=diagram["tables"],
-            svg=render_svg(diagram),
-            selected_table=request.args.get("table", ""),
+            return build_diagram(connection)
+
+    def schema_diagram_urls(
+        *, absolute: bool = False
+    ) -> tuple[Callable[[str], str], Callable[[str], str]]:
+        base_url = request.url_root.rstrip("/") if absolute else ""
+
+        def table_url(table: str) -> str:
+            return f"{base_url}/?table={quote(table, safe='')}"
+
+        def sql_url(table: str) -> str:
+            identifier = table.replace('"', '""')
+            sql = f'SELECT * FROM "{identifier}" LIMIT 100;'
+            return f"{base_url}/?table={quote(table, safe='')}&sql={quote(sql, safe='')}#query-panel"
+
+        return table_url, sql_url
+
+    @app.get("/schema-diagram/")
+    @app.get("/relationship-diagram/")
+    def relationship_diagram_page() -> str | tuple[Response, int]:
+        diagram = schema_diagram_for_web()
+        focus_table = request.args.get("table") or None
+        if focus_table and not any(
+            str(table.get("name", "")).casefold() == focus_table.casefold()
+            for table in diagram.get("tables", [])
+        ):
+            return jsonify({"error": f"数据库中不存在数据表：{focus_table}"}), 404
+        table_url, sql_url = schema_diagram_urls()
+        return render_schema_diagram_html(
+            diagram,
+            title=f"{database.name} · SQLite 数据库结构图",
+            focus_table=focus_table,
+            table_url=table_url,
+            sql_url=sql_url,
+            export_base="/schema-diagram",
+        )
+
+    @app.get("/schema-diagram.svg")
+    def schema_diagram_svg() -> Response:
+        diagram = schema_diagram_for_web()
+        table_url, sql_url = schema_diagram_urls(absolute=True)
+        filename = f"{database.stem}-结构图.svg"
+        return Response(
+            render_schema_diagram_svg(
+                diagram, table_url=table_url, sql_url=sql_url
+            ),
+            mimetype="image/svg+xml",
+            headers={"Content-Disposition": _attachment_header(filename)},
+        )
+
+    @app.get("/schema-diagram.html")
+    def schema_diagram_html_export() -> Response:
+        diagram = schema_diagram_for_web()
+        table_url, sql_url = schema_diagram_urls(absolute=True)
+        document = render_schema_diagram_html(
+            diagram,
+            title=f"{database.name} · SQLite 数据库结构图",
+            table_url=table_url,
+            sql_url=sql_url,
+            export_base="/schema-diagram",
+        )
+        filename = f"{database.stem}-结构图.html"
+        return Response(
+            document,
+            mimetype="text/html; charset=utf-8",
+            headers={"Content-Disposition": _attachment_header(filename)},
         )
 
     @app.get("/api/tables")

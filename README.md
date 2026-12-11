@@ -1,6 +1,6 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：像电子表格一样浏览和筛选表数据，查看表结构、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON，也可在确认字段变更后直接更新数据库中的单条记录。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON，并在确认字段变更后更新数据库中的单条记录。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
 
 ## 安装与第一次运行
 
@@ -37,7 +37,7 @@ sqlite-scout open /path/to/your.sqlite
 - 在记录详情中打开外键指向的记录，也可查看引用当前记录的记录；
 - 对具有唯一定位键的记录进入编辑模式，修改文本、数字、空值或布尔值，先查看字段级前后值，再确认写入并查看更新后的记录与受影响行数；
 - 在记录详情中预览字段修改，查看前后差异并生成可复制的 `UPDATE`、`INSERT` 或 `DELETE` SQL；
-- 在“关系图”中浏览表、字段、主键及数据库声明的外键关系；
+- 在“结构图”中缩放、按表名搜索，查看字段、主键、索引与外键关系；没有显式外键的表也完整展示，可直接打开表数据或 SQL 编辑器，并导出 SVG、HTML；
 - 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史；点击“查看查询计划”可按父子关系浏览 SQLite 实际返回的步骤、查看全表扫描和索引使用，并展开原始计划文本；也可收藏带中文名称与备注的常用 SQL，稍后再次执行；
 - 从表名与字段生成基础查询，定位 SQL 错误，并将查询结果导出为 CSV 或 JSON；
 - 从当前查询结果选择横轴、纵轴和聚合方式，预览柱状图、折线图或散点图，并下载 PNG 图片；
@@ -205,28 +205,42 @@ sqlite3 examples/shop.sqlite
 
 将复制的语句粘贴到 `sqlite3` 提示符中执行。新增记录时，在表详情中生成并复制 `INSERT` 模板；删除语句则从相应的记录详情生成。生成的语句以当前表结构和记录定位值为依据，执行前仍应核对目标数据库、主键条件和字段值。
 
-## 查看表关系图
+## 一键查看数据库结构图
 
-关系图读取 SQLite 中真实声明的表、字段、主键和外键，显示字段间的关联，不会猜测未声明的关系。打开数据库后，可从表格浏览器顶部点击“关系图”，也可直接访问 `/relationship-diagram/`。图中的表节点可点击；网页提供缩放控件，并会展开所选表的字段详情和“打开表数据”入口，便于在图与表格之间切换。
+打开数据库后，点击网页导航中的“结构图”，即可浏览全部用户表、字段、主键、索引和数据库声明的外键关系。结构图保留没有显式外键的表，并标明独立表；不会根据字段名称猜测关系。即使整个数据库没有外键，也能通过结构图了解各表的字段和索引。
 
-使用上面的多表订单示例打开关系图。可在关系图网址后添加 `?table=orders`，让图先定位并选中 `orders` 表；点击图中的“打开表数据”可返回表格浏览器并打开该表：
+用内置的多表订单示例试用：
 
 ```bash
 python examples/related_rows/create_demo.py
 sqlite-scout open examples/related_rows/shop.db
-# 浏览器中访问 http://127.0.0.1:8765/relationship-diagram/?table=orders
 ```
 
-也可以用 CLI 导出可离线浏览的 HTML，或导出 SVG 矢量图。HTML 可用 `--table` 指定初始选中的表；不指定时显示全部表。`关系图` 命令也可写作 `diagram`：
+在浏览器中打开 `http://127.0.0.1:8765/schema-diagram/`。搜索框按表名查找，缩放按钮可调整图的大小；点击表节点可查看字段详情和索引。选择 `orders` 后，点击“打开表数据”浏览订单，或点击 SQL 编辑器入口打开预填查询。示例中的 `legacy_orders` 没有声明外键，因此显示为独立表。网址追加 `?table=orders` 可在打开时直接选中订单表。
+
+也可以用专用命令启动网页并直接打开结构图：
 
 ```bash
-sqlite-scout diagram examples/related_rows/shop.db --html /tmp/shop-关系图.html --table orders
-sqlite-scout 关系图 examples/related_rows/shop.db --svg /tmp/shop-关系图.svg
+sqlite-scout schema-diagram examples/related_rows/shop.db --table orders
 ```
 
-HTML 文件可直接用浏览器打开，点击表节点即可展开字段详情；SVG 可嵌入文档或图片查看器。命令以只读模式读取数据库，不会更改源文件。
+终端提示服务地址和退出方式；添加 `--no-browser` 可只启动服务，添加 `--port 8766` 可更换端口。
 
-原创中文数据库的在线关系图、离线文件与字段点击核对记录见[关系图浏览验收记录](docs/relationship-diagram-acceptance.md)。
+页面支持下载 SVG 和 HTML。也可以从 CLI 导出：
+
+```bash
+# 导出可缩放、搜索和查看字段的离线网页，并预先选中 orders。
+sqlite-scout schema-diagram examples/related_rows/shop.db --html /tmp/shop-结构图.html --table orders
+
+# 导出可嵌入文档的 SVG 矢量图。
+sqlite-scout schema-diagram examples/related_rows/shop.db --svg /tmp/shop-结构图.svg
+
+sqlite-scout schema-diagram --help
+```
+
+HTML 文件直接用浏览器打开即可离线搜索、缩放、查看字段和索引，并再次下载 SVG。导出的 HTML、SVG 中，表数据和 SQL 编辑器链接指向 `http://127.0.0.1:8765`，需要该端口正在运行同一数据库的网页服务；服务使用其他端口时，在 CLI 导出命令中添加相同的 `--port`，例如 `--port 8766`。导出使用只读连接，不会更改源数据库。原有 `diagram`、`关系图` 命令以及 `/relationship-diagram/` 地址继续可用。
+
+早期关系图的真实数据库核对记录见[关系图浏览验收记录](docs/relationship-diagram-acceptance.md)。
 
 ## 生成 SQLite 结构说明书
 
@@ -524,7 +538,7 @@ sqlite-scout profile --help
 sqlite-scout diff --help
 sqlite-scout table-compare --help
 sqlite-scout schema-compare --help
-sqlite-scout diagram --help
+sqlite-scout schema-diagram --help
 sqlite-scout chart --help
 sqlite-scout catalog --help
 ```
@@ -544,8 +558,17 @@ python3 scripts/smoke_query_plan.py
 python3 scripts/smoke_query_plan_browser.py
 python3 scripts/smoke_table_compare.py
 python3 scripts/smoke_database_compare.py
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_diagram.py'
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_relationship_diagram.py'
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_catalog.py'
+```
+
+结构图浏览器冒烟会创建真实 SQLite 文件，实际操作结构图、搜索、缩放、字段详情、表数据与 SQL 编辑器跳转及文件导出，并检查没有外键的独立表。安装 Playwright 和 Chromium 后运行：
+
+```bash
+python3 -m pip install playwright
+python3 -m playwright install chromium
+python3 scripts/smoke_schema_diagram_browser.py
 ```
 
 记录编辑冒烟脚本会复制真实 SQLite 示例库，在独立副本上启动网页服务，通过 HTTP 读取记录、预览字段变更并确认 `UPDATE`，随后使用 Python `sqlite3` 模块重新查询，核对修改值、详情响应和受影响行数。该脚本不会写入仓库中的示例库。
@@ -566,7 +589,7 @@ python3 -m playwright install chromium
 python3 scripts/smoke_saved_table_views_browser.py --require-browser
 ```
 
-字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。关系图测试会创建真实 SQLite 数据库，检查实际外键关系、CLI 导出、网页渲染和源库只读保护；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
+字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。结构图测试会创建包含多表、索引和外键的真实 SQLite 文件，检查结构读取、CLI SVG/HTML 导出、网页图、表浏览跳转及源库只读保护；还会创建没有外键的数据库，确认其独立表可正常展示。关系图测试覆盖旧入口；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
 查询计划浏览器脚本需要安装 Playwright 和 Chromium；它会在真实页面中输入命名参数、点击“查看查询计划”，并逐步核对索引创建前后的原始计划文本：
 
