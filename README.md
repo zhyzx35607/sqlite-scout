@@ -240,9 +240,15 @@ sqlite-scout open examples/related_rows/shop.db
 
 ## 比较两个 SQLite 数据库的表结构
 
-`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示易读报告，也可以同时导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
+`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示报告，也可以导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
 
-仓库附带的两个真实 SQLite 示例具有不同结构：`orders` 表在旧库中有 `legacy_note` 字段，在新库中则改为 `channel` 字段。可以直接查看差异并导出报告：
+先生成两份可重复使用的迁移前后示例文件。`orders` 表在迁移前含有 `legacy_note` 字段，在迁移后改为 `channel` 字段：
+
+```bash
+python examples/snapshot_diff/create_demo.py
+```
+
+CLI 可直接查看差异并导出报告：
 
 ```bash
 sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db
@@ -250,11 +256,25 @@ sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_d
   --csv /tmp/schema-diff.csv --html /tmp/schema-diff.html
 ```
 
-网页中也可比较任意两个本地 SQLite 文件：先运行 `sqlite-scout open` 打开任一数据库，再从顶部导航进入“结构比较”，分别选择对比前和对比后的数据库文件并点击“比较结构”，即可查看差异并下载 CSV 或 HTML 报告。浏览器将文件交给本机服务临时读取；比较完成后临时文件会清理，源数据库不会被修改。
+网页比较可使用任意两份本地 SQLite 文件。启动本地服务后，从顶部导航进入“结构比较”，分别选择迁移前和迁移后的文件，再点击“比较结构”。页面按表展示差异，可通过“变化类型”筛选有变化的表、字段变化、索引变化、新增表、删除表、无变化表或全部表。展开表后可逐项查看字段和索引定义的前后值，表字段顺序变化也会单独列出。字段和索引差异行的前后值分别链接到对应上传文件的只读结构说明目录，表级也提供前后两份结构入口；目录定位到相应的表、字段或索引，供核对具体定义。页面始终使用本次选择的两份文件作为比较和详情来源，不依赖启动服务时打开的数据库。结果还可以下载 CSV 或 HTML 报告。
 
 ```bash
 sqlite-scout open examples/snapshot_diff/before.db
 ```
+
+打开网页顶部的“结构比较”后，以上传文件选择框分别载入 `before.db` 和 `after.db`。本机服务会将上传文件短期保存在临时位置，以便比较结果中的链接继续打开该文件的结构说明。比较和结构说明查询均以只读方式访问。
+
+可以运行结构比较的 CLI/HTTP 冒烟和真实浏览器冒烟：
+
+```bash
+python scripts/smoke_schema_compare.py
+PYTHONPATH=src python -m unittest discover -s tests -p 'test_schema_compare.py'
+python -m pip install playwright
+python -m playwright install chromium
+python scripts/smoke_schema_compare_browser.py
+```
+
+CLI/HTTP 脚本会创建真实 SQLite 文件并检查结构差异、CSV/HTML 报告和源文件哈希。单元测试覆盖网页上传比较及报告导出。Chromium 脚本会操作上传控件、切换变化类型筛选、核对字段前后值，并验证差异详情跳转和源文件只读保护。
 
 ## 比较数据库结构和表数据
 

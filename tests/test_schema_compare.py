@@ -95,6 +95,7 @@ class SchemaCompareSmokeTests(unittest.TestCase):
             self.assertEqual(compared.status_code, 200, compared.get_data(as_text=True))
             result = compared.get_json()
             self.assertIsInstance(result, dict)
+            comparison_id = result["comparison_id"]
             table_changes = {table["name"]: table for table in result["tables"]}
             self.assertIn("new_orders", table_changes)
             self.assertIn("retired_orders", table_changes)
@@ -111,6 +112,36 @@ class SchemaCompareSmokeTests(unittest.TestCase):
                 customers["column_order_change"],
                 {"before": ["id", "name", "active"], "after": ["id", "active", "name"]},
             )
+
+            before_name = client.get(
+                f"/schema-compare/catalog/{comparison_id}/before",
+                query_string={"table": "customers", "kind": "column", "item": "name"},
+            )
+            after_name = client.get(
+                f"/schema-compare/catalog/{comparison_id}/after",
+                query_string={"table": "customers", "kind": "column", "item": "name"},
+            )
+            self.assertEqual(before_name.status_code, 200, before_name.get_data(as_text=True))
+            self.assertEqual(after_name.status_code, 200, after_name.get_data(as_text=True))
+            self.assertIn("TEXT", before_name.get_data(as_text=True))
+            self.assertIn("VARCHAR(80)", after_name.get_data(as_text=True))
+
+            before_index = client.get(
+                f"/schema-compare/catalog/{comparison_id}/before",
+                query_string={"table": "customers", "kind": "index", "item": "idx_customers_name"},
+            )
+            after_index = client.get(
+                f"/schema-compare/catalog/{comparison_id}/after",
+                query_string={"table": "customers", "kind": "index", "item": "idx_customers_email"},
+            )
+            self.assertEqual(before_index.status_code, 200, before_index.get_data(as_text=True))
+            self.assertEqual(after_index.status_code, 200, after_index.get_data(as_text=True))
+            self.assertIn("idx_customers_name", before_index.get_data(as_text=True))
+            self.assertNotIn("idx_customers_email", before_index.get_data(as_text=True))
+            self.assertIn("idx_customers_email", after_index.get_data(as_text=True))
+            self.assertNotIn("idx_customers_name", after_index.get_data(as_text=True))
+            missing_comparison = client.get(f"/schema-compare/catalog/unknown/after?table=customers")
+            self.assertEqual(missing_comparison.status_code, 404)
 
             report = upload("/schema-compare/api/report")
             self.assertEqual(report.status_code, 200)
