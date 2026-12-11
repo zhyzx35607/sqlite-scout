@@ -176,16 +176,32 @@ def verify_customers_view(page, name: str, operations: list[dict]) -> None:
     operations.append({"操作": f"打开视图“{name}”", "结果": "customers 范围筛选、降序、可见列和列顺序均恢复"})
 
 
-def verify_browser(base_url: str, operations: list[dict], log: Path, data_dir: Path) -> None:
+def verify_browser(
+    base_url: str,
+    operations: list[dict],
+    log: Path,
+    data_dir: Path,
+    require_browser: bool = False,
+) -> bool:
     try:
+        from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
     except ImportError as error:
-        raise RuntimeError("缺少 Playwright，请在工作区临时环境安装 playwright") from error
+        if require_browser:
+            raise RuntimeError("缺少 Playwright，请安装 playwright 并运行 `python -m playwright install chromium`") from error
+        print("跳过浏览器操作：未安装 Playwright。使用 --require-browser 可将缺失环境视为失败。")
+        return False
 
     order_view_name = "待付款订单常用视图"
     customer_view_name = "客户编号区间视图"
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        try:
+            browser = playwright.chromium.launch(headless=True)
+        except PlaywrightError as error:
+            if require_browser:
+                raise RuntimeError(f"无法启动 Chromium：{error}") from error
+            print(f"跳过浏览器操作：Chromium 不可用（{error}）。使用 --require-browser 可将缺失环境视为失败。")
+            return False
         page = browser.new_page()
         process = start_server(base_url, log, data_dir)
         try:
@@ -246,10 +262,12 @@ def verify_browser(base_url: str, operations: list[dict], log: Path, data_dir: P
         finally:
             stop_server(process)
             browser.close()
+    return True
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="用真实浏览器验证常用表格视图")
+    parser.add_argument("--require-browser", action="store_true", help="Playwright 或 Chromium 不可用时返回失败")
     parser.add_argument("--output", type=Path, help="操作记录 JSONL 输出路径")
     args = parser.parse_args()
 
@@ -263,7 +281,9 @@ def main() -> int:
     operations: list[dict] = []
 
     with tempfile.TemporaryDirectory(prefix="run-", dir=TEMP_ROOT) as data_dir:
-        verify_browser(base_url, operations, log, Path(data_dir))
+        browser_verified = verify_browser(base_url, operations, log, Path(data_dir), args.require_browser)
+    if not browser_verified:
+        return 0
     after = file_digest(DATABASE)
     assert before == after, "浏览器操作期间示例 SQLite 文件发生变化"
     operations.append({"操作": "比较操作前后的示例 SQLite 文件 SHA-256", "结果": before, "一致": before == after})
