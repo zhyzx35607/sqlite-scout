@@ -280,6 +280,9 @@ textarea { display: block; width: 100%; min-height: 104px; resize: vertical; pad
 .query-plan-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
 .query-plan-heading h3 { margin: 0; font-size: 13px; }
 .query-plan-heading > span { color: var(--muted); font-size: 10px; }
+.query-plan-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+.query-plan-copy { border: 1px solid var(--line); border-radius: 5px; padding: 6px 10px; color: var(--blue); background: #fff; cursor: pointer; font-size: 10px; }
+.query-plan-copy:hover { border-color: #acd1ec; }
 .plan-indicators { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .plan-indicator { display: flex; flex-wrap: wrap; gap: 5px; padding: 5px 8px; border-radius: 4px; font-size: 10px; }
 .plan-indicator span { overflow-wrap: anywhere; }
@@ -288,7 +291,7 @@ textarea { display: block; width: 100%; min-height: 104px; resize: vertical; pad
 .plan-clear { color: #176045; background: #e9f7ef; }
 .plan-temp { color: #755513; background: #fff6db; }
 .plan-neutral { color: #566979; background: #f1f4f6; }
-.query-plan-steps { display: grid; gap: 5px; margin: 10px 0 0; padding: 0; list-style: none; }
+.query-plan-steps { display: grid; gap: 5px; margin: 8px 0 0; padding: 0; list-style: none; }
 .plan-step { display: grid; gap: 3px; padding: 7px 8px; border-left: 3px solid #b9c8d2; background: #f7f9fa; font-size: 10px; }
 .plan-step-scan { border-left-color: #d2784e; background: #fff8f4; }
 .plan-step-index { border-left-color: #45a078; background: #f4fbf7; }

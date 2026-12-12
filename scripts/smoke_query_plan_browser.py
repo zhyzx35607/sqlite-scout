@@ -49,6 +49,32 @@ def verify_plan(page, expected: list[tuple[int, int, int, str]], *, indexed: boo
         assert "idx_orders_customer_id" in rendered and "全表扫描 orders" not in rendered, rendered
     else:
         assert "全表扫描 orders" in rendered and "SCAN orders" in actual, rendered
+    page.locator("#query-plan-view .query-plan-copy").click()
+    copied = page.evaluate("navigator.clipboard.readText()")
+    assert "SQLite 查询计划说明" in copied, copied
+    assert f"SQL：{SQL}" in copied, copied
+    assert "总体：" in copied and "计划步骤：" in copied, copied
+    assert all(detail in copied for detail in expected_details), copied
+    if indexed:
+        assert "idx_orders_customer_id" in copied, copied
+    else:
+        assert "全表扫描：orders" in copied, copied
+    page.locator("#notice").filter(has_text="查询计划说明已复制。").wait_for()
+
+
+def verify_query_result_plan(page, expected: list[tuple[int, int, int, str]]) -> None:
+    page.locator("#sql-editor").fill(SQL)
+    page.locator('#query-parameter-fields [data-query-parameter="customer_id"]').fill("37")
+    page.locator("#run-query").click()
+    page.locator("#query-result-table").wait_for()
+    result = page.locator("#query-result-table").inner_text()
+    assert "customer_name" in result.lower() and "客户037" in result, result
+
+    page.locator("#query-plan-view .query-plan").wait_for()
+    actual = page.locator("#query-plan-view .plan-raw code").all_text_contents()
+    expected_details = [row[3] for row in expected]
+    assert actual == expected_details, f"运行查询后的计划与 SQLite 不一致：{actual!r} != {expected_details!r}"
+    assert "全表扫描 orders" in page.locator("#query-plan-view").inner_text()
 
 
 def main() -> int:
@@ -61,7 +87,9 @@ def main() -> int:
     environment["PYTHONPATH"] = os.pathsep.join(
         part for part in (str(ROOT / "src"), environment.get("PYTHONPATH", "")) if part
     )
-    with tempfile.TemporaryDirectory(prefix=".smoke-query-plan-browser-", dir=ROOT) as scratch_name:
+    with tempfile.TemporaryDirectory(
+        prefix="smoke-query-plan-browser-", dir=os.environ.get("TMPDIR") or None
+    ) as scratch_name:
         scratch = Path(scratch_name)
         database = scratch / "orders.sqlite"
         subprocess.run(
@@ -92,9 +120,24 @@ def main() -> int:
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
                     try:
-                        page = browser.new_page()
+                        context = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
+                        page = context.new_page()
+                        console_errors: list[str] = []
+                        page_errors: list[str] = []
+                        server_errors: list[tuple[int, str]] = []
+                        page.on(
+                            "console",
+                            lambda message: console_errors.append(message.text) if message.type == "error" else None,
+                        )
+                        page.on("pageerror", lambda error: page_errors.append(str(error)))
+                        page.on(
+                            "response",
+                            lambda response: server_errors.append((response.status, response.url))
+                            if response.status >= 500 else None,
+                        )
                         page.goto(base_url, wait_until="networkidle")
                         before = direct_plan(database)
+                        verify_query_result_plan(page, before)
                         verify_plan(page, before, indexed=False)
 
                         subprocess.run(
@@ -107,6 +150,10 @@ def main() -> int:
                         )
                         after = direct_plan(database)
                         verify_plan(page, after, indexed=True)
+                        assert not console_errors, console_errors
+                        assert not page_errors, page_errors
+                        assert not server_errors, server_errors
+                        context.close()
                     finally:
                         browser.close()
             finally:
@@ -118,7 +165,7 @@ def main() -> int:
                         server.kill()
                         server.wait(timeout=5)
 
-    print("通过：Chromium 已用参数值 37 查看无索引与建索引后的查询计划，页面原文与 SQLite 一致。")
+    print("通过：Chromium 已运行真实查询、核对结果页自动计划、显式计划及复制说明；索引前后步骤与 SQLite 一致。")
     return 0
 
 

@@ -169,10 +169,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="启动只读 SQLite 网页并验证可复制的修改 SQL")
     parser.add_argument("--require-browser", action="store_true", help="Playwright 或 Chromium 不可用时返回失败")
     args = parser.parse_args()
-    scratch_root = ROOT / ".tmp"
-    scratch_root.mkdir(exist_ok=True)
+    scratch_root = Path(os.environ.get("TMPDIR") or ROOT / ".tmp")
+    scratch_root.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(scratch_root)
-    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(scratch_root / "ms-playwright")
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(scratch_root / "ms-playwright"))
     with tempfile.TemporaryDirectory(prefix="change-sql-smoke-", dir=scratch_root) as temp_name:
         scratch = Path(temp_name)
         database = scratch / "shop.db"

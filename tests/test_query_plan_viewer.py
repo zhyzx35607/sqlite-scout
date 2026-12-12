@@ -46,3 +46,15 @@ class QueryPlanViewerTests(unittest.TestCase):
             ["LEFT-MOST SUBQUERY", "UNION ALL"],
         )
         self.assertEqual(steps[0]["children"], [child["id"] for child in tree[0]["children"]])
+
+    def test_table_names_containing_plan_keywords_are_not_misclassified(self):
+        connection = sqlite3.connect(":memory:")
+        connection.execute('CREATE TABLE "x USING INDEX" (value INTEGER)')
+        connection.execute('CREATE TABLE "x VIRTUAL TABLE suffix" (value INTEGER)')
+
+        for table in ("x USING INDEX", "x VIRTUAL TABLE suffix"):
+            with self.subTest(table=table):
+                step = explain_query_plan(connection, f'SELECT * FROM "{table}"')[0]
+                self.assertEqual(step["table"], table)
+                self.assertFalse(step["uses_index"])
+                self.assertTrue(step["full_scan"])

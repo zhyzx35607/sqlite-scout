@@ -88,7 +88,9 @@ def main() -> int:
         part for part in (source_path, environment.get("PYTHONPATH", "")) if part
     )
 
-    with tempfile.TemporaryDirectory(prefix=".smoke-query-plan-", dir=ROOT) as scratch_name:
+    with tempfile.TemporaryDirectory(
+        prefix="smoke-query-plan-", dir=os.environ.get("TMPDIR") or None
+    ) as scratch_name:
         scratch = Path(scratch_name)
         database = scratch / "orders.sqlite"
         subprocess.run(
