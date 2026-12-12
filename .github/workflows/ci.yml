@@ -84,6 +84,8 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证外键关联记录浏览
         run: python scripts/smoke_related_rows_browser.py --require-browser --output .tmp/related-rows-browser-operations.jsonl
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 清理临时文件
         if: always()
         run: python -c 'from pathlib import Path; import shutil; path = Path(".tmp"); shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else None'
