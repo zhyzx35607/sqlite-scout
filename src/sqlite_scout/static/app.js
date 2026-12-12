@@ -1890,8 +1890,9 @@
         continue;
       }
       const isNameCharacter = (value) => value === "_" || value === "$"
-        || /[\p{L}\p{N}]/u.test(value);
-      const isIdentifierStart = (value) => value === "_" || /\p{L}/u.test(value);
+        || value.charCodeAt(0) >= 0x80 || /[A-Za-z0-9]/.test(value);
+      const isIdentifierStart = (value) => value === "_"
+        || value.charCodeAt(0) >= 0x80 || /[A-Za-z]/.test(value);
       if (isIdentifierStart(char)) {
         index += 1;
         while (index < sql.length && isNameCharacter(sql[index])) index += 1;
@@ -1975,7 +1976,9 @@
       parameterInput.type = "text";
       parameterInput.autocomplete = "off";
       parameterInput.dataset.queryParameter = name;
-      parameterInput.value = previousValues[name] ?? "";
+      parameterInput.value = Object.prototype.hasOwnProperty.call(previousValues, name)
+        ? previousValues[name]
+        : "";
       parameterInput.placeholder = "填写参数值";
       queryParameterFields.append(parameterLabel, parameterInput);
       descriptionInput.addEventListener("input", () => {
