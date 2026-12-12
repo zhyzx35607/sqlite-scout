@@ -123,8 +123,18 @@ def apply_filter(page, total: int) -> None:
     page.locator("#table-meta").get_by_text(f"符合条件 {total} 行").wait_for()
 
 
+def wait_for_table(page, table: str, field: str) -> None:
+    page.locator(f'.table-item.active[data-table="{table}"]').wait_for()
+    page.locator(f'#filter-columns input[value="{field}"]').wait_for()
+
+
 def header_columns(page) -> list[str]:
-    return page.locator("#data-table thead th").all_inner_texts()[:-1]
+    return page.locator("#data-table thead th").evaluate_all(
+        """headers => headers.slice(0, -1).map(header => {
+            const sortButton = header.querySelector('[data-sort-field]');
+            return sortButton ? sortButton.dataset.sortField : header.textContent.trim();
+        })"""
+    )
 
 
 def verify_orders_view(page, name: str, operations: list[dict]) -> None:
@@ -132,6 +142,7 @@ def verify_orders_view(page, name: str, operations: list[dict]) -> None:
     view.locator(".saved-view-open").click()
     page.locator("#active-view-label").get_by_text(f"正在使用常用视图：{name}").wait_for()
     page.locator("#table-title").get_by_text("orders").wait_for()
+    wait_for_table(page, "orders", "status")
     page.locator("#table-meta").get_by_text("符合条件 1 行").wait_for()
     assert page.locator(".filter-condition .filter-field").input_value() == "status"
     assert page.locator(".filter-condition .filter-operation").input_value() == "eq"
@@ -154,6 +165,7 @@ def verify_customers_view(page, name: str, operations: list[dict]) -> None:
     view.locator(".saved-view-open").click()
     page.locator("#active-view-label").get_by_text(f"正在使用常用视图：{name}").wait_for()
     page.locator("#table-title").get_by_text("customers").wait_for()
+    wait_for_table(page, "customers", "customer_id")
     page.locator("#table-meta").get_by_text("符合条件 3 行").wait_for()
     condition = page.locator(".filter-condition")
     assert condition.locator(".filter-field").input_value() == "customer_id"
@@ -209,6 +221,7 @@ def verify_browser(
             assert page.locator('html[lang="zh-CN"]').count() == 1
             page.locator('.table-item[data-table="orders"]').click()
             page.locator("#table-title").get_by_text("orders").wait_for()
+            wait_for_table(page, "orders", "status")
             add_equal_filter(page, "status", "待付款")
             page.locator("#filter-sort-column").select_option("order_id")
             page.locator("#filter-sort-direction").select_option("desc")
@@ -228,6 +241,7 @@ def verify_browser(
 
             page.locator('.table-item[data-table="customers"]').click()
             page.locator("#table-title").get_by_text("customers").wait_for()
+            wait_for_table(page, "customers", "customer_id")
             page.locator("#add-filter-condition").click()
             condition = page.locator(".filter-condition").last
             condition.locator(".filter-field").select_option("customer_id")
