@@ -447,7 +447,7 @@ sqlite-scout query examples/query_plan/orders.sqlite \
 sqlite-scout open examples/query_plan/orders.sqlite
 ```
 
-示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。CLI 和网页查询计划均不会创建索引，普通 SQL 查询也保持只读。
+示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。网页和 CLI 会将 SQLite 的连接顺序、嵌套循环步骤及左连接标注为易读说明，同时保留逐步原始计划文本；CLI 和网页查询计划均不会创建索引，普通 SQL 查询也保持只读。
 
 ## 把查询结果绘成图表
 
@@ -627,12 +627,12 @@ python3 scripts/smoke_saved_table_views_browser.py --require-browser
 
 字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。结构图测试会创建包含多表、索引和外键的真实 SQLite 文件，检查结构读取、CLI SVG/HTML 导出、网页图、表浏览跳转及源库只读保护；还会创建没有外键的数据库，确认其独立表可正常展示。关系图测试覆盖旧入口；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
-查询计划浏览器脚本需要安装 Playwright 和 Chromium；它会在真实页面中运行带命名参数的查询，核对结果页自动显示的计划，再点击“查看查询计划”和“复制计划说明”，并检查索引创建前后的原始计划文本：
+查询计划浏览器脚本需要安装 Playwright 和 Chromium；它会在真实页面中从查询结果页和 SQL 编辑器查看计划，核对表扫描、索引查找和左连接顺序与 SQLite 原始结果一致，并逐字检查复制文本。`--require-browser` 会在 Playwright 或 Chromium 缺失时失败，不会静默跳过：
 
 ```bash
 python3 -m pip install playwright
 python3 -m playwright install chromium
-python3 scripts/smoke_query_plan_browser.py
+python3 scripts/smoke_query_plan_browser.py --require-browser
 ```
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：

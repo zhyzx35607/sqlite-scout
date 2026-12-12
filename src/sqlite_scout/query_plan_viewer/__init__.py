@@ -25,6 +25,7 @@ _VIRTUAL_TABLE_USAGE = re.compile(
 )
 _SUBQUERY_TARGET = re.compile(r"^(?:SUBQUERY\s+\S+|\(SUBQUERY-\d+\))$", re.IGNORECASE)
 _MATERIALIZED_TARGET = re.compile(r"^MATERIALIZE\s+(.+)$", re.IGNORECASE)
+_LEFT_JOIN_SUFFIX = re.compile(r"\s+LEFT-JOIN$", re.IGNORECASE)
 
 
 def explain_query_plan(
@@ -122,6 +123,7 @@ def explain_query_plan(
             }
         )
     _attach_children(steps)
+    _annotate_join_steps(steps)
     return steps
 
 
@@ -158,12 +160,52 @@ def _attach_children(steps: list[dict[str, Any]]) -> None:
         step["children"] = children.get(int(step["id"]), [])
 
 
+def _annotate_join_steps(steps: list[dict[str, Any]]) -> None:
+    by_id = {int(step["id"]): step for step in steps}
+    accesses_by_parent: dict[int, list[dict[str, Any]]] = {}
+    for step in steps:
+        if step.get("operation") in {"SCAN", "SEARCH"} and step.get("table"):
+            accesses_by_parent.setdefault(int(step["parent"]), []).append(step)
+
+    for parent_id, accesses in accesses_by_parent.items():
+        parent = by_id.get(parent_id)
+        if len(accesses) < 2 or (
+            parent is not None and str(parent["detail"]).upper() == "MULTI-INDEX OR"
+        ):
+            continue
+        total = len(accesses)
+        for position, step in enumerate(accesses, start=1):
+            step["join_order"] = position
+            step["join_total"] = total
+            step["join_algorithm"] = "nested_loop"
+            step["join_type"] = (
+                "LEFT JOIN" if step["detail"].upper().endswith(" LEFT-JOIN") else None
+            )
+            join_label = f"连接步骤 {position}/{total}"
+            if step["join_type"] == "LEFT JOIN":
+                join_label += "（左连接）"
+            step["summary"] = f"{join_label}：{step['summary']}"
+            step["explanation"] = step["summary"]
+
+
 def summarize_query_plan(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """汇总计划是否使用索引、全表扫描表名和使用的索引名。"""
     indexes = list(dict.fromkeys(str(step["index"]) for step in steps if step.get("index")))
     scanned_tables = list(
         dict.fromkeys(str(step["table"]) for step in steps if step.get("full_scan") and step.get("table"))
     )
+    join_groups: dict[int, list[Mapping[str, Any]]] = {}
+    for step in steps:
+        if step.get("join_order"):
+            join_groups.setdefault(int(step["parent"]), []).append(step)
+    joins = [
+        {
+            "algorithm": "nested_loop",
+            "step_ids": [int(step["id"]) for step in group],
+            "tables": [str(step["table"]) for step in group],
+        }
+        for group in join_groups.values()
+    ]
     if scanned_tables and indexes:
         headline = "查询使用了索引，同时包含全表扫描"
     elif scanned_tables:
@@ -177,6 +219,7 @@ def summarize_query_plan(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "full_scan": bool(scanned_tables),
         "indexes": indexes,
         "scanned_tables": scanned_tables,
+        "joins": joins,
         "headline": headline,
     }
 
@@ -201,6 +244,7 @@ def _interpret_detail(detail: str) -> tuple[str | None, str | None, str | None]:
         return None, None, None
     operation, target = match.groups()
     target = target.strip()
+    target = _LEFT_JOIN_SUFFIX.sub("", target).strip()
     if operation.upper() == "SCAN" and (virtual_match := _VIRTUAL_TABLE_USAGE.match(target)):
         return operation.upper(), virtual_match.group(1).strip(), None
     index_match = _INDEX_USAGE.match(target)
