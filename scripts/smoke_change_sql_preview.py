@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -61,6 +62,10 @@ def exercise_browser(browser, base_url: str, database: Path, scratch: Path) -> N
     page.locator("#record-title").get_by_text("customers · 记录详情").wait_for()
     page.locator("#start-record-edit").click()
     page.locator('#record-edit-fields textarea[data-column="name"]').fill(f"TEXT:{changed_name}")
+    sql_tools = page.locator("details.change-sql-box")
+    sql_tools.locator("summary").click()
+    assert sql_tools.evaluate("element => element.open"), "SQL 生成工具没有展开"
+    assert "不会执行或修改当前数据库" in sql_tools.inner_text(), "SQL 工具没有说明仅预览、不执行"
     page.locator("#build-update-sql").click()
     page.locator("#change-sql-diff").wait_for(state="visible")
     differences = page.locator("#change-sql-diff-body tr").all_inner_texts()
@@ -269,6 +274,7 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as error:
-        print(f"SQL 修改预览冒烟失败：{error}", file=sys.stderr)
+    except Exception:
+        print("SQL 修改预览冒烟失败，完整异常堆栈如下：", file=sys.stderr)
+        traceback.print_exc()
         raise SystemExit(1)

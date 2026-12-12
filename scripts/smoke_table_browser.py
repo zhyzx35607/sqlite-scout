@@ -340,7 +340,9 @@ def verify_saved_view_reopen(base_url: str, view_info: dict) -> None:
     assert saved_views(response_object(status, list_bytes, "检查已删除视图")) == [], "删除后的视图仍出现在列表"
 
 def main() -> int:
-    with tempfile.TemporaryDirectory(prefix="table-browser-smoke-", dir=ROOT) as name:
+    scratch_root = ROOT / ".tmp"
+    scratch_root.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="table-browser-smoke-", dir=scratch_root) as name:
         scratch = Path(name)
         database = scratch / "browser.sqlite"
         log_path = scratch / "web.log"
