@@ -150,38 +150,55 @@ def build_parser() -> argparse.ArgumentParser:
     catalog.add_argument("--search", metavar="名称", help="按表名或字段名搜索，只显示匹配的表和字段")
     catalog.add_argument("--markdown", metavar="文件", help="将说明书导出为 Markdown；使用 - 可写入标准输出")
 
-    notebook = subparsers.add_parser("query-notebook", help="管理并运行已保存的参数查询")
+    notebook = subparsers.add_parser(
+        "query-notebook",
+        help="在本机保存、管理并运行只读命名参数查询",
+        description=(
+            "查询名称、只读 SQL 和参数说明保存在 SQLite Scout 的本机应用数据中，关闭终端后仍可使用；"
+            "不会写入 run 指定的数据库。SQL 使用 :名称 表示命名参数，create/edit 用 "
+            "--description 名称=中文说明 保存参数说明，run 用 --param 名称=值 绑定参数并执行。"
+        ),
+    )
     notebook_commands = notebook.add_subparsers(dest="notebook_command", required=True)
-    notebook_commands.add_parser("list", help="列出已保存的查询")
-    notebook_create = notebook_commands.add_parser("create", help="创建具名参数查询")
+    notebook_commands.add_parser("list", help="列出已保存查询的名称、编号和参数说明")
+    notebook_create = notebook_commands.add_parser("create", help="保存具名只读 SQL 查询及参数说明")
     notebook_create.add_argument("--name", required=True, metavar="名称", help="查询名称")
     notebook_create.add_argument(
-        "--sql", required=True, metavar="SQL", help="只读 SQL 查询，命名参数写作 :名称"
+        "--sql", required=True, metavar="SQL",
+        help="只读 SQL 查询，命名参数写作 :名称；可用 --description 为参数补充中文说明",
     )
     notebook_create.add_argument(
         "--description", action="append", default=[], metavar="参数=说明",
-        help="填写 SQL 命名参数的中文说明，可重复使用",
+        help="为 SQL 中的 :名称 填写中文说明，格式为 名称=说明；可重复使用",
     )
-    notebook_edit = notebook_commands.add_parser("edit", help="编辑已保存的查询")
+    notebook_edit = notebook_commands.add_parser("edit", help="修改已保存查询的名称、SQL 和参数说明")
     notebook_edit.add_argument("query", metavar="查询名称或编号", help="要编辑的查询")
     notebook_edit.add_argument("--name", required=True, metavar="名称", help="新的查询名称")
     notebook_edit.add_argument(
-        "--sql", required=True, metavar="SQL", help="新的只读 SQL 查询，命名参数写作 :名称"
+        "--sql", required=True, metavar="SQL",
+        help="新的只读 SQL 查询，命名参数写作 :名称；可用 --description 补充说明",
     )
     notebook_edit.add_argument(
         "--description", action="append", default=[], metavar="参数=说明",
-        help="填写 SQL 命名参数的中文说明，可重复使用",
+        help="为 SQL 中的 :名称 填写中文说明，格式为 名称=说明；可重复使用",
     )
     notebook_copy = notebook_commands.add_parser("copy", help="复制已保存的查询")
     notebook_copy.add_argument("query", metavar="查询名称或编号", help="要复制的查询")
     notebook_delete = notebook_commands.add_parser("delete", help="删除已保存的查询")
     notebook_delete.add_argument("query", metavar="查询名称或编号", help="要删除的查询")
-    notebook_run = notebook_commands.add_parser("run", help="填写参数并运行已保存的查询")
+    notebook_run = notebook_commands.add_parser(
+        "run",
+        help="绑定命名参数并在指定数据库运行已保存查询",
+        description=(
+            "将 --param 名称=值 绑定到已保存 SQL 中的 :名称 后执行只读查询。"
+            "--csv 导出全部结果；查询定义保存在本机，不会写入指定数据库。"
+        ),
+    )
     notebook_run.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     notebook_run.add_argument("query", metavar="查询名称或编号", help="已保存查询的名称或编号")
     notebook_run.add_argument(
         "--param", action="append", default=[], metavar="名称=值",
-        help="填写 SQL 中 :名称 对应的参数值，可重复使用",
+        help="绑定 SQL 中 :名称 对应的值，格式为 名称=值；可重复，数值、true/false 和 null 按 JSON 解析",
     )
     notebook_run.add_argument("--csv", metavar="文件", help="将完整结果写入 CSV 文件（UTF-8）")
     notebook_run.add_argument("--max-rows", metavar="最大行数", type=int, default=1000, help="终端最多显示的结果行数（默认：1000）")

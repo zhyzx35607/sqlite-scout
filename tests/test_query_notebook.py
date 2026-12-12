@@ -107,6 +107,21 @@ class QueryNotebookTests(unittest.TestCase):
         self.assertEqual(store.find("后来新增的旧收藏")["id"], added_later["id"])
         self.assertEqual(len(store.list()), 3)
 
+    def test_deleted_migrated_bookmark_stays_deleted_after_restart(self) -> None:
+        legacy = QueryBookmarkStore(self.notebook_path.with_name("query-bookmarks.sqlite3"))
+        original = legacy.create("应迁入一次的旧查询", ORDER_QUERY)
+        store = QueryNotebookStore(self.notebook_path)
+        migrated = store.find(original["id"])
+        self.assertIsNotNone(migrated)
+        self.assertTrue(store.delete(migrated["id"]))
+
+        reopened = QueryNotebookStore(self.notebook_path)
+        self.assertIsNone(reopened.find(original["id"]))
+        self.assertEqual(legacy.get(original["id"])["name"], "应迁入一次的旧查询")
+
+        added_later = legacy.create("后来新增的旧查询", "SELECT 1")
+        self.assertEqual(reopened.find(added_later["id"])["id"], added_later["id"])
+
     def test_find_prefers_exact_name_and_matches_unique_unicode_casefold(self) -> None:
         store = QueryNotebookStore(self.notebook_path)
         uppercase_sigma = store.create("Σ", "SELECT 1")

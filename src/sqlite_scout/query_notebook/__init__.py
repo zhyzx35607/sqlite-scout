@@ -266,6 +266,15 @@ class QueryNotebookStore:
                     "CREATE UNIQUE INDEX IF NOT EXISTS saved_queries_source_bookmark_id "
                     "ON saved_queries (source_bookmark_id)"
                 )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS migrated_query_bookmarks ("
+                "bookmark_id TEXT PRIMARY KEY)"
+            )
+            connection.execute(
+                "INSERT OR IGNORE INTO migrated_query_bookmarks (bookmark_id) "
+                "SELECT source_bookmark_id FROM saved_queries "
+                "WHERE source_bookmark_id IS NOT NULL"
+            )
             self._migrate_legacy_bookmarks(connection)
             yield connection
             connection.commit()
@@ -332,9 +341,11 @@ class QueryNotebookStore:
 
         for bookmark in bookmarks:
             source_id = str(bookmark["id"])
-            if connection.execute(
-                "SELECT 1 FROM saved_queries WHERE source_bookmark_id = ?", (source_id,)
-            ).fetchone():
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO migrated_query_bookmarks (bookmark_id) VALUES (?)",
+                (source_id,),
+            )
+            if cursor.rowcount == 0:
                 continue
 
             original_name = str(bookmark["name"])
