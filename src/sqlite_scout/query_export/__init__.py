@@ -1,4 +1,4 @@
-"""按列顺序分批读取查询结果，导出供分享的 CSV、JSON 或 Markdown。"""
+"""流式导出完整查询结果，支持 CSV、JSON、Markdown 和离线 HTML 数据页。"""
 from __future__ import annotations
 
 import base64
@@ -6,11 +6,13 @@ import csv
 import html
 import json
 import os
+import sqlite3
 import tempfile
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Sequence, TextIO
 
 from ..db import SQLiteReader, execute_read_only_query
+from ..offline_result_book import write_result_book
 
 
 def preview_query(
@@ -40,11 +42,13 @@ def export_query(
     *,
     format: str,
     parameters: Mapping[str, Any] | None = None,
+    title: str = "查询结果",
+    selected_columns: Sequence[int] | None = None,
 ) -> int:
     """将完整查询结果流式写入文件，成功后替换目标并返回行数。"""
     output_format = format.casefold()
-    if output_format not in {"csv", "json", "markdown"}:
-        raise ValueError("导出格式必须是 csv、json 或 markdown")
+    if output_format not in {"csv", "json", "markdown", "html"}:
+        raise ValueError("导出格式必须是 csv、json、markdown 或 html")
     path = Path(destination).expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
     cursor = execute_read_only_query(reader.connection, sql, parameters)
@@ -63,31 +67,12 @@ def export_query(
             delete=False,
         ) as handle:
             temporary_path = Path(handle.name)
-            if output_format == "csv":
-                writer = csv.writer(handle)
-                writer.writerow(columns)
-            elif output_format == "json":
-                handle.write('{"columns":')
-                json.dump(columns, handle, ensure_ascii=False)
-                handle.write(',"rows":[')
+            if output_format == "html":
+                row_count = write_result_book(
+                    handle, columns, cursor, title=title, selected_columns=selected_columns
+                )
             else:
-                handle.write(_markdown_row(columns))
-                handle.write("| " + " | ".join("---" for _ in columns) + " |\n")
-
-            row_count = 0
-            while rows := cursor.fetchmany(500):
-                for row in rows:
-                    if output_format == "csv":
-                        writer.writerow([value.hex() if isinstance(value, bytes) else value for value in row])
-                    elif output_format == "json":
-                        if row_count:
-                            handle.write(",")
-                        json.dump([_json_value(value) for value in row], handle, ensure_ascii=False)
-                    else:
-                        handle.write(_markdown_row(row))
-                    row_count += 1
-            if output_format == "json":
-                handle.write("]}\n")
+                row_count = _write_table(handle, columns, cursor, output_format)
 
         os.replace(temporary_path, path)
         temporary_path = None
@@ -96,6 +81,35 @@ def export_query(
         cursor.close()
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
+
+
+def _write_table(handle: TextIO, columns: list[str], cursor: sqlite3.Cursor, output_format: str) -> int:
+    if output_format == "csv":
+        writer = csv.writer(handle)
+        writer.writerow(columns)
+    elif output_format == "json":
+        handle.write('{"columns":')
+        json.dump(columns, handle, ensure_ascii=False)
+        handle.write(',"rows":[')
+    else:
+        handle.write(_markdown_row(columns))
+        handle.write("| " + " | ".join("---" for _ in columns) + " |\n")
+
+    row_count = 0
+    while rows := cursor.fetchmany(500):
+        for row in rows:
+            if output_format == "csv":
+                writer.writerow([value.hex() if isinstance(value, bytes) else value for value in row])
+            elif output_format == "json":
+                if row_count:
+                    handle.write(",")
+                json.dump([_json_value(value) for value in row], handle, ensure_ascii=False)
+            else:
+                handle.write(_markdown_row(row))
+            row_count += 1
+    if output_format == "json":
+        handle.write("]}\n")
+    return row_count
 
 
 def _json_value(value: Any) -> Any:

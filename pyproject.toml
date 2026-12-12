@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sqlite-scout"
 version = "1.0.0"
-description = "本地只读 SQLite 浏览、查询及 CSV、JSON、Markdown 导出工具"
+description = "本地 SQLite 浏览、查询及 CSV、JSON、Markdown 和离线 HTML 数据页导出工具"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{name = "SQLite Scout contributors"}]
@@ -24,6 +24,7 @@ where = ["src"]
 sqlite_scout = [
   "templates/*.html",
   "static/*",
+  "offline_result_book/page.html",
   "snapshot_diff_ui/templates/*.html",
   "snapshot_diff_ui/static/*",
   "query_notebook_ui/templates/*.html",

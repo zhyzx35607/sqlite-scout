@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""启动真实 SQLite Scout，用 Chromium 下载并回读三种查询结果文件。"""
+"""用 Chromium 下载四种查询结果文件，停止服务后断网回读 HTML。"""
 
 from __future__ import annotations
 
+from contextlib import closing
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -36,6 +38,16 @@ def wait_for_server(process: subprocess.Popen, url: str, log: Path) -> None:
     raise RuntimeError(f"网页服务未启动：\n{log.read_text(encoding='utf-8', errors='replace')}")
 
 
+def stop_server(server: subprocess.Popen) -> None:
+    if server.poll() is None:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+
+
 def check_download(path: Path, rows: list[list], output_format: str) -> None:
     if output_format == "csv":
         with path.open(encoding="utf-8-sig", newline="") as handle:
@@ -52,25 +64,105 @@ def check_download(path: Path, rows: list[list], output_format: str) -> None:
         assert path.read_text(encoding="utf-8").splitlines() == expected, "Markdown 内容与 SQLite 不一致"
 
 
+def save_download(page, destination: Path) -> None:
+    with page.expect_download() as downloaded:
+        page.locator("#query-export-confirm").click()
+    download = downloaded.value
+    assert download.failure() is None
+    assert download.suggested_filename == f"query{destination.suffix}"
+    download.save_as(destination)
+
+
+def configure_html_export(page, title: str, *, include_notes: bool = True) -> None:
+    from playwright.sync_api import expect
+
+    field = page.locator("#query-export-title")
+    expect(field).to_be_editable()
+    field.fill(title)
+    expect(field).to_have_value(title)
+    columns = page.locator('#query-export-columns input[type="checkbox"]')
+    expect(columns).to_have_count(len(COLUMNS))
+    for index, name in enumerate(COLUMNS):
+        expect(page.locator("#query-export-columns")).to_contain_text(name)
+        column = columns.nth(index)
+        expect(column).to_have_value(str(index))
+        expect(column).to_be_checked()
+        column.uncheck()
+    expect(page.locator("#query-export-confirm")).to_be_disabled()
+    columns.nth(0).check()
+    columns.nth(1).check()
+    columns.nth(2).set_checked(include_notes)
+    expect(page.locator("#query-export-confirm")).to_be_enabled()
+
+
+def check_offline_html(page, path: Path, columns: list[str], rows: list[list], title: str) -> None:
+    from playwright.sync_api import expect
+
+    page.goto(path.as_uri())
+    assert not page.evaluate("navigator.onLine"), "浏览器尚未断网"
+    expect(page.locator("h1")).to_have_text(title)
+    data = json.loads(page.locator("#result-data").text_content())
+    assert data == {"columns": columns, "rows": rows}, "HTML 完整结果与 SQLite 不一致"
+    count = page.locator("#result-count")
+    records = page.locator("tbody tr")
+    headers = page.locator("thead th button")
+    expect(headers).to_have_count(len(columns))
+    expect(headers).to_contain_text(columns)
+    expect(count).to_have_text(f"共 {len(rows)} 条记录")
+    expect(records).to_have_count(min(100, len(rows)))
+    if not rows:
+        return
+
+    if "备注" in columns:
+        assert records.first.locator("td").last.text_content() == rows[0][2]
+        expect(records.nth(1).locator("td").last).to_have_text("NULL")
+    else:
+        document = path.read_text(encoding="utf-8")
+        assert "备注" not in document and "上海" not in document, "HTML 仍包含未选列的内容"
+    expect(page.locator("#page-info")).to_be_visible()
+    page.locator("#next-page").click()
+    expect(records.first).to_contain_text("同事101")
+    page.locator("#prev-page").click()
+    expect(records.first).to_contain_text("林小雨")
+
+    search = page.locator("#search")
+    search.fill("同事60")
+    expect(count).to_have_text("匹配 6 条，共 604 条记录")
+    expect(records).to_have_count(6)
+    search.fill("同事604")
+    expect(count).to_have_text("匹配 1 条，共 604 条记录")
+    expect(records).to_have_count(1)
+    expect(records.first).to_contain_text("同事604")
+    page.locator("#clear-search").click()
+    expect(search).to_have_value("")
+    expect(count).to_have_text("共 604 条记录")
+    expect(records).to_have_count(100)
+    headers.nth(1).click()
+    expect(records.first).to_contain_text("林小雨")
+    headers.nth(1).click()
+    expect(records.first).to_contain_text("同事604")
+    search.fill("不存在的同事")
+    expect(count).to_have_text("匹配 0 条，共 604 条记录")
+    expect(records).to_have_count(0)
+
+
 def main() -> int:
     from playwright.sync_api import expect, sync_playwright
 
-    temporary_root = ROOT / ".tmp" / "query-export-browser"
-    temporary_root.mkdir(parents=True, exist_ok=True)
-    os.environ["TMPDIR"] = str(temporary_root)
     os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / ".tmp" / "ms-playwright"))
     environment = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
 
-    with tempfile.TemporaryDirectory(prefix="run-", dir=temporary_root) as temporary:
+    with tempfile.TemporaryDirectory(prefix="query-export-browser-") as temporary:
         scratch = Path(temporary)
         database = scratch / "同事.sqlite"
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             connection.execute('CREATE TABLE "同事" ("编号" INTEGER, "姓名" TEXT, "备注" TEXT)')
             connection.executemany('INSERT INTO "同事" VALUES (?, ?, ?)', [
                 (1, "林小雨", "上海\n第二行 | <同事>"), (2, "周宁", None),
                 *[(number, f"同事{number}", f"记录 {number}") for number in range(3, 605)],
             ])
             expected_rows = [list(row) for row in connection.execute(SQL, {"上限": 604})]
+        original_hash = hashlib.sha256(database.read_bytes()).digest()
 
         environment["SQLITE_SCOUT_DATA_DIR"] = str(scratch / "app-data")
         environment["TMPDIR"] = str(scratch)
@@ -90,9 +182,18 @@ def main() -> int:
                     browser = playwright.chromium.launch(headless=True)
                     try:
                         page = browser.new_page(accept_downloads=True)
+                        errors = []
+                        page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+                        page.on("pageerror", lambda error: errors.append(str(error)))
+                        page.on("response", lambda res: errors.append(f"HTTP {res.status}: {res.url}")
+                                if res.status >= 500 else None)
                         page.goto(base_url, wait_until="networkidle")
                         expect(page.locator("#download-csv")).to_be_disabled()
-                        for upper_limit, rows in ((604, expected_rows), (0, [])):
+                        expect(page.locator("#download-html")).to_be_disabled()
+                        cases = ((604, expected_rows, "同事名册"), (0, [], "空名册"))
+                        selected_path = scratch / "selected.html"
+                        selected_title = "同事名册（不含附注）"
+                        for upper_limit, rows, title in cases:
                             page.locator("#sql-editor").fill(SQL)
                             parameter = page.locator('[data-query-parameter="上限"]')
                             parameter.fill(str(upper_limit))
@@ -100,6 +201,7 @@ def main() -> int:
                                 page.locator("#run-query").click()
                             assert query_response.value.ok, query_response.value.text()
                             expect(page.locator("#download-csv")).to_be_enabled()
+                            expect(page.locator("#download-html")).to_be_enabled()
                             assert page.locator("#query-result-table thead th").all_text_contents() == COLUMNS
                             if rows:
                                 expect(page.locator("#query-result-table tbody tr")).to_have_count(50)
@@ -110,33 +212,41 @@ def main() -> int:
                             # 草稿和参数变更后，导出仍使用页面中最近一次成功执行的查询。
                             parameter.fill("1")
                             page.locator("#sql-editor").fill("SELECT '尚未执行的草稿' AS 草稿")
-                            for output_format, suffix in (("csv", "csv"), ("json", "json"), ("markdown", "md")):
+                            for output_format, suffix in (("csv", "csv"), ("json", "json"), ("markdown", "md"), ("html", "html")):
                                 page.locator(f"#download-{output_format}").click()
                                 expect(page.locator("#query-export-row-count")).to_have_text(f"{len(rows)} 行")
                                 expect(page.locator("#query-export-filename")).to_have_text(f"query.{suffix}")
                                 expect(page.locator("#query-export-location")).to_contain_text(f"query.{suffix}")
                                 expect(page.locator("#query-export-sql")).to_have_text(SQL)
                                 expect(page.locator("#query-export-parameters")).to_contain_text(str(upper_limit))
-                                with page.expect_download() as downloaded:
-                                    page.locator("#query-export-confirm").click()
-                                download = downloaded.value
-                                assert download.failure() is None
-                                assert download.suggested_filename == f"query.{suffix}"
+                                if output_format == "html":
+                                    configure_html_export(page, title)
                                 destination = scratch / f"{upper_limit}-query.{suffix}"
-                                download.save_as(destination)
-                                check_download(destination, rows, output_format)
+                                save_download(page, destination)
+                                if output_format != "html":
+                                    check_download(destination, rows, output_format)
+                            if rows:
+                                page.locator("#download-html").click()
+                                configure_html_export(page, selected_title, include_notes=False)
+                                save_download(page, selected_path)
+
+                        page.goto("about:blank")
+                        stop_server(server)
+                        page.context.set_offline(True)
+                        page.on("request", lambda req: errors.append(f"离线页请求网络资源：{req.url}")
+                                if req.url.startswith(("http://", "https://")) else None)
+                        for upper_limit, rows, title in cases:
+                            check_offline_html(page, scratch / f"{upper_limit}-query.html", COLUMNS, rows, title)
+                        check_offline_html(page, selected_path, COLUMNS[:2], [row[:2] for row in expected_rows], selected_title)
+                        assert not errors, errors
                     finally:
                         browser.close()
             finally:
-                if server.poll() is None:
-                    server.terminate()
-                    try:
-                        server.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        server.kill()
-                        server.wait(timeout=5)
+                stop_server(server)
+        assert hashlib.sha256(database.read_bytes()).digest() == original_hash, "查询导出修改了源数据库"
 
-    print("通过：真实 Chromium 已下载并回读 604 行及空结果的 CSV、JSON、Markdown，列顺序、中文、NULL、换行与 SQLite 一致；预览显示当前查询、行数、文件名和位置。")
+    print("通过：Chromium 已下载并回读 604 行及空结果的 CSV、JSON、Markdown、HTML；预览、标题和选列正确，"
+          "停服断网后 HTML 分页、筛选、清除及排序正常，源库哈希不变，控制台错误、页面异常和 HTTP 5xx 均为 0。")
     return 0
 
 

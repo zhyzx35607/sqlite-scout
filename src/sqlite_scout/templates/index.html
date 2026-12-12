@@ -319,6 +319,7 @@
             <button id="download-csv" type="button" disabled>下载 CSV</button>
             <button id="download-json" type="button" disabled>下载 JSON</button>
             <button id="download-markdown" type="button" disabled>下载 Markdown</button>
+            <button id="download-html" type="button" disabled>导出离线 HTML</button>
           </div>
         </div>
         <div class="query-source">
@@ -365,10 +366,10 @@
           {% endif %}
         </div>
         <div id="query-result-meta" class="query-result-meta hidden"></div>
-        <section id="query-export-preview" class="query-export-preview hidden" aria-live="polite" aria-labelledby="query-export-title">
+        <section id="query-export-preview" class="query-export-preview hidden" aria-live="polite" aria-labelledby="query-export-heading">
           <div class="query-export-heading">
             <div>
-              <h3 id="query-export-title">导出完整查询结果</h3>
+              <h3 id="query-export-heading">导出完整查询结果</h3>
               <p id="query-export-summary"></p>
             </div>
             <button id="query-export-cancel" type="button">取消</button>
@@ -377,7 +378,14 @@
             <div><dt>行数</dt><dd id="query-export-row-count"></dd></div>
             <div><dt>文件名</dt><dd id="query-export-filename"></dd></div>
             <div><dt>下载位置</dt><dd id="query-export-location"></dd></div>
-            <div><dt>列名</dt><dd id="query-export-columns"></dd></div>
+            <div id="query-export-options" class="hidden">
+              <dt><label for="query-export-title">数据页标题</label></dt>
+              <dd><input id="query-export-title" type="text" name="title" form="query-export-form" placeholder="查询结果" disabled></dd>
+            </div>
+            <div class="query-export-fields">
+              <dt>导出列 <label id="query-export-all" class="hidden"><input id="query-export-select-all" type="checkbox">全选</label></dt>
+              <dd id="query-export-columns"></dd>
+            </div>
           </dl>
           <div class="query-export-sql">
             <p>已执行 SQL</p>
@@ -385,7 +393,7 @@
             <pre id="query-export-parameters" class="hidden"></pre>
           </div>
           <div class="query-export-actions">
-            <button id="query-export-confirm" class="primary" type="button">确认下载</button>
+            <button id="query-export-confirm" class="primary" type="submit" form="query-export-form">确认下载</button>
           </div>
           <p id="query-export-status" class="query-export-status" role="status"></p>
         </section>
@@ -393,6 +401,7 @@
           <input name="sql" type="hidden">
           <input name="parameters" type="hidden">
           <input name="filename" type="hidden">
+          <input name="selected_columns" type="hidden" disabled>
         </form>
         <iframe id="query-export-download" class="hidden" name="query-export-download" title="查询结果文件下载"></iframe>
         <div id="query-result" class="query-result">

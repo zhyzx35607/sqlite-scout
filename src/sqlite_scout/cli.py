@@ -52,7 +52,7 @@ class ChineseArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = ChineseArgumentParser(
         prog="sqlite-scout",
-        description="本地 SQLite 浏览与查询工具，可查看结构、分析字段、对比快照、导出 CSV、JSON 或 Markdown，并在网页中编辑单条记录",
+        description="本地 SQLite 浏览与查询工具，可查看结构、分析字段、对比快照、导出 CSV、JSON、Markdown 或离线 HTML 数据页，并在网页中编辑单条记录",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -87,8 +87,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="将完整查询结果导出到文件；--csv 和 --output 为兼容别名",
     )
     query.add_argument(
-        "--format", choices=("csv", "json", "markdown", "md"), default=None, metavar="格式",
-        help="导出格式：csv、json 或 markdown；未指定时按文件扩展名判断，默认 csv",
+        "--format", choices=("csv", "json", "markdown", "md", "html"), default=None, metavar="格式",
+        help="导出格式：csv、json、markdown 或 html；未指定时按文件扩展名判断，默认 csv",
+    )
+    query.add_argument("--title", metavar="标题", help="离线 HTML 数据页标题（默认：查询结果）")
+    query.add_argument(
+        "--export-columns", metavar="列名列表",
+        help="离线 HTML 数据页要分享的列，按顺序用英文逗号分隔（默认：全部列）",
     )
     query.add_argument("--history", action="store_true", help="列出此数据库的历史查询")
     query.add_argument("--open", metavar="编号", type=int, help="重新执行一条历史查询")
@@ -710,6 +715,8 @@ def _query(args: argparse.Namespace) -> int:
             or args.page_size is not None
             or args.max_rows is not None
             or args.format not in (None, "csv")
+            or args.export_columns is not None
+            or args.title is not None
             or args.explain
             or args.param
         ):
@@ -746,6 +753,9 @@ def _query(args: argparse.Namespace) -> int:
         raise ValueError("导出文件路径不能为空")
     if args.format not in (None, "csv") and args.output is None:
         raise ValueError("--format 只能与 --export 或 --csv 一起使用")
+    output_format = _query_export_format(args.format, args.output)
+    if output_format != "html" and (args.title is not None or args.export_columns is not None):
+        raise ValueError("--title 和 --export-columns 仅用于导出离线 HTML 数据页")
     if args.page_size is not None and args.max_rows is not None:
         raise ValueError("--page-size 不能与兼容选项 --max-rows 同时使用")
 
@@ -789,7 +799,6 @@ def _query(args: argparse.Namespace) -> int:
         page_size = 50
     if args.output is not None:
         _ensure_export_does_not_overwrite_database(args.database, args.output)
-    output_format = _query_export_format(args.format, args.output)
     parameters = _query_parameter_values(args.param)
 
     try:
@@ -814,6 +823,11 @@ def _query(args: argparse.Namespace) -> int:
                 print(statement)
                 if parameters:
                     print(f"查询参数：{json.dumps(parameters, ensure_ascii=False)}")
+                selected_columns = None
+                if output_format == "html":
+                    columns = preview["columns"]
+                    selected_columns = _query_export_columns(args.export_columns, columns)
+                    print("导出列：" + "、".join(columns[index] for index in selected_columns))
                 print(
                     f"导出预览：共 {preview['row_count']} 行；格式：{output_format.upper()}；"
                     f"文件名：{destination.name}；保存位置：{destination}",
@@ -821,7 +835,8 @@ def _query(args: argparse.Namespace) -> int:
                 )
                 started = time.perf_counter()
                 row_count = runner.export(
-                    statement, args.output, format=output_format, parameters=parameters
+                    statement, args.output, format=output_format, parameters=parameters,
+                    title=args.title or "查询结果", selected_columns=selected_columns,
                 )
                 elapsed_ms = (time.perf_counter() - started) * 1000
             else:
@@ -855,7 +870,25 @@ def _query_export_format(requested: str | None, destination: str | None) -> str:
         return "json"
     if suffix in {".md", ".markdown"}:
         return "markdown"
+    if suffix in {".html", ".htm"}:
+        return "html"
     return "csv"
+
+
+def _query_export_columns(requested: str | None, columns: list[str]) -> list[int]:
+    if requested is None:
+        return list(range(len(columns)))
+    names = [name.strip() for name in requested.split(",")]
+    if not all(names):
+        raise ValueError("--export-columns 中的列名不能为空")
+    if len(set(names)) != len(names):
+        raise ValueError("--export-columns 不能重复选择同一列")
+    for name in names:
+        if name not in columns:
+            raise ValueError(f"查询结果中没有列：{name}")
+        if columns.count(name) > 1:
+            raise ValueError(f"查询结果中有多个同名列“{name}”，请先在 SQL 中用 AS 指定不同的别名")
+    return [columns.index(name) for name in names]
 
 
 def _print_query_error(statement: str, error: ValueError) -> None:
