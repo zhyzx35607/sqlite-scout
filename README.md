@@ -1,6 +1,6 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON、Markdown，并在确认字段变更后更新数据库中的单条记录。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON、Markdown 和可离线搜索的 HTML 数据页。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
 
 ## 安装与第一次运行
 
@@ -40,7 +40,7 @@ sqlite-scout open /path/to/your.sqlite
 - 在记录详情中预览字段修改，查看前后差异并生成可复制的 `UPDATE`、`INSERT` 或 `DELETE` SQL；
 - 在“结构图”中缩放、按表名搜索，查看字段、主键、索引与外键关系；没有显式外键的表也完整展示，可直接打开表数据或 SQL 编辑器，并导出 SVG、HTML；
 - 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史；点击“查看查询计划”可按父子关系浏览 SQLite 实际返回的步骤、查看全表扫描和索引使用，并展开原始计划文本；也可收藏带中文名称与备注的常用 SQL，稍后再次执行；
-- 从表名与字段生成基础查询，定位 SQL 错误，并将完整查询结果导出为 CSV、JSON 或 Markdown；
+- 从表名与字段生成基础查询，定位 SQL 错误，将完整查询结果导出为 CSV、JSON、Markdown，或选择要分享的列生成单文件离线 HTML 数据页；
 - 从当前查询结果选择横轴、纵轴和聚合方式，预览柱状图、折线图或散点图，并下载 PNG 图片；
 - 在“查询笔记”中创建、编辑、复制和删除具名 SQL 查询，保存命名参数的中文说明，再次打开时填写参数即可运行并下载结果；
 - 普通浏览、分析和查询使用只读连接；只有确认记录编辑时才会执行写入。
@@ -393,14 +393,27 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
 
 在目标数据库对应的网页中打开“SQL 查询”，可在“已保存查询”区域为当前 SQL 创建具名查询：点击“新建查询”，填写中文名称，为 `:customer_id`、`:start_date` 等命名参数填写中文说明，再点“保存查询”。查询定义保存在 SQLite Scout 本机数据目录，不写入当前数据库；应用重启后仍可从列表打开。要在另一数据库上运行时，先打开该数据库，再从列表选择查询并点“打开查询”；SQL 会载入编辑器，参数输入项也会按命名参数生成。填写参数后点“运行查询”，即可在当前打开的数据库上执行。修改名称或 SQL 并保存可更新或重命名查询，也可删除；参数值通过 SQLite 绑定传入。
 
-运行查询后，可在结果表中翻页查看，并通过“下载 CSV”“下载 JSON”或“下载 Markdown”复用最近一次成功运行的 SQL 和参数导出结果。下载前会显示该 SQL、参数（如有）、完整结果行数、文件名以及浏览器下载位置；检查信息后点击“确认下载”。导出时会重新执行最近一次成功运行的查询，编辑器草稿不会改变导出内容；如果确认下载前数据库内容发生变化，实际文件的行数和内容可能随之变化。分页只影响网页展示，导出会从头读取完整结果。
+### 导出并分享离线数据页
 
-SQL 查询以只读方式执行，导出采用流式写入，不会把全部结果留在内存中。三种格式都保留结果列顺序和中文内容。CSV 使用带 UTF-8 BOM 的文件，便于电子表格识别中文；CSV 中 SQL `NULL` 写为空单元格。JSON 使用 `{"columns": [...], "rows": [...]}` 结构，并将 SQL `NULL` 写为 `null`。Markdown 生成表格，SQL `NULL` 显示为 `NULL`，同时转义单元格中的管道符、换行和 HTML 特殊字符。无论结果有多行，行数都是导出开始前通过只读查询完整统计的。
+1. 在“SQL 查询”中运行查询，点击“导出离线 HTML”。核对最近一次成功运行的 SQL、参数和**完整结果行数**，填写数据页标题，勾选要分享的列，再点击“确认下载”。分页不限制导出行数，SQL 自带的 `WHERE`、`LIMIT` 仍然生效。
+2. 只需分享下载的 `query.html`，不必发送数据库。接收者双击文件即可用浏览器查看标题、查询时间和数据，无需安装 SQLite Scout、启动服务或联网。页面不加载外部脚本或字体。
+3. 输入关键词可在全部导出列中搜索，页面同时显示匹配数和总记录数。点击列名切换升序和降序。每页显示 100 行，搜索和排序作用于全部记录。中文和多行文本原样显示，斜体 `NULL` 表示空值，空字符串显示为空白。
 
-CLI 可使用 `--export 文件` 导出完整结果，支持 `csv`、`json` 和 `markdown`（也接受 `md`）：
+**分享前请检查内容。** 文件只写入选中的列，不会自动附加 SQL、参数、数据库路径或连接凭据。标题和导出的数据均为明文，在离线页搜索不会删除未匹配的记录。请在导出前排除敏感列或用 SQL 筛除不应分享的行。浏览器打开文件时会读取全部数据，大结果建议先缩小查询范围。
+
+也可点击“下载 CSV”“下载 JSON”或“下载 Markdown”。四种格式都在下载前显示完整行数、导出列、文件名和下载位置。预览和下载会分别以只读方式执行最近一次成功运行的查询，未运行的编辑器草稿不会改变导出内容；如果数据库发生变化，下载的行数和内容可能与预览不同。
+
+导出时逐行写入，不会把全部结果留在内存中。CSV 使用带 UTF-8 BOM 的文件，便于电子表格识别中文；CSV 中 SQL `NULL` 写为空单元格。JSON 使用 `{"columns": [...], "rows": [...]}` 结构，并将 SQL `NULL` 写为 `null`。Markdown 生成表格，SQL `NULL` 显示为 `NULL`，同时转义单元格中的管道符、换行和 HTML 特殊字符。
+
+### 从命令行导出查询结果
+
+使用 `--export 文件` 导出完整结果。以下示例先生成订单库，再导出离线数据页和其他三种格式：
 
 ```bash
 python examples/query_notebook/create_demo.py
+sqlite-scout query examples/query_notebook/orders.sqlite \
+  "SELECT order_id AS 订单号, customer_name AS 客户, status AS 状态, total_amount AS 金额 FROM orders JOIN customers USING (customer_id) ORDER BY order_id" \
+  --export 客户订单.html --title "客户订单核对" --export-columns 订单号,状态,金额
 sqlite-scout query examples/query_notebook/orders.sqlite \
   "SELECT order_id, customer_name, status, total_amount FROM orders JOIN customers USING (customer_id) ORDER BY order_id" \
   --export /tmp/客户订单.csv --format csv
@@ -412,7 +425,9 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
   --export /tmp/客户订单.md --format markdown
 ```
 
-导出前，CLI 会显示当前 SQL、参数（如有）、完整结果行数、文件名和输出位置；随后使用该 SQL 和参数重新执行查询，若数据库在这段时间内发生变化，实际文件的行数和内容可能随之变化。完成后报告实际导出的行数与格式。未指定 `--format` 时按扩展名推断 `.json`、`.md` 或 `.markdown`，其他扩展名默认 CSV；显式格式优先。现有 `--csv 文件` 和 `--output 文件` 参数继续可用，也可配合 `--format` 导出其他格式。CLI 和网页都可以查看历史查询并通过编号重新打开。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。更多数据说明见[客户订单参数查询示例](examples/query_notebook/README.md)。
+HTML 专用的 `--title` 设置数据页标题，`--export-columns` 按列名指定导出顺序，用英文逗号分隔，省略时导出全部列。上例的查询返回四列，但文件中没有“客户”列。遇到重名列时，请先用 SQL `AS` 指定不同的别名。
+
+导出前，CLI 会显示当前 SQL、参数（如有）、完整结果行数、文件名和输出位置，导出 HTML 时还会列出要分享的列。随后 CLI 会重新执行查询，完成后报告实际导出的行数与格式。可显式指定 `--format html`、`csv`、`json` 或 `markdown`（也接受 `md`）。未指定时按扩展名推断 `.html`、`.htm`、`.json`、`.md` 或 `.markdown`，其他扩展名默认 CSV。现有 `--csv 文件` 和 `--output 文件` 参数继续可用，也可配合 `--format` 导出其他格式。CLI 和网页都可以查看历史查询并通过编号重新打开。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。更多数据说明见[客户订单参数查询示例](examples/query_notebook/README.md)。
 
 ## 查看 SQL 查询计划
 
@@ -591,6 +606,7 @@ python3 scripts/smoke_query_notebook.py
 python3 scripts/smoke_query_charts.py
 python3 scripts/smoke_query_plan.py
 python3 scripts/smoke_query_plan_browser.py
+python3 scripts/smoke_query_export_browser.py
 python3 scripts/smoke_schema_diagram_browser.py
 python3 scripts/smoke_table_compare.py
 python3 scripts/smoke_database_compare.py

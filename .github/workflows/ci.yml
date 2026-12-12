@@ -54,7 +54,7 @@ jobs:
         run: python scripts/smoke_query_plan_browser.py --require-browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证查询结果三种格式预览与下载
+      - name: 验证查询结果四种格式下载与 HTML 离线浏览
         run: python scripts/smoke_query_export_browser.py
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright

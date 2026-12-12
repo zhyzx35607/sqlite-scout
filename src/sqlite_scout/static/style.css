@@ -265,6 +265,13 @@ textarea { display: block; width: 100%; min-height: 104px; resize: vertical; pad
 .query-export-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 14px 0; font-size: 11px; }
 .query-export-details dt { margin-bottom: 4px; color: var(--muted); }
 .query-export-details dd { margin: 0; overflow-wrap: anywhere; font-weight: 600; }
+.query-export-fields { grid-column: 1 / -1; }
+.query-export-fields label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.query-export-fields input { margin: 0; accent-color: var(--blue); }
+#query-export-title { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; font: inherit; color: var(--ink); }
+#query-export-all { margin-left: 10px; color: var(--blue); }
+#query-export-columns { display: flex; flex-wrap: wrap; gap: 8px 16px; max-height: 160px; overflow: auto; padding: 4px 0; }
+.query-export-actions button:disabled { opacity: .6; cursor: not-allowed; }
 .query-export-sql { margin: 12px 0; font-size: 11px; }
 .query-export-sql p { margin: 0 0 6px; color: var(--muted); }
 .query-export-sql pre { max-height: 160px; margin: 6px 0 0; padding: 9px; border-radius: 5px; overflow: auto; background: #fff; color: #23435a; font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

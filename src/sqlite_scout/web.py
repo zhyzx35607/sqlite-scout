@@ -467,9 +467,9 @@ def _query_export_request(body: Any) -> tuple[str, dict[str, Any]]:
 
 def _export_filename(value: Any, output_format: str) -> str:
     """保留用户指定的文件名，同时剥离路径与不匹配的扩展名。"""
-    extension = {"csv": ".csv", "json": ".json", "markdown": ".md"}.get(output_format)
+    extension = {"csv": ".csv", "json": ".json", "markdown": ".md", "html": ".html"}.get(output_format)
     if extension is None:
-        raise ValueError("导出格式必须是 CSV、JSON 或 Markdown。")
+        raise ValueError("导出格式必须是 CSV、JSON、Markdown 或 HTML。")
     candidate = value if isinstance(value, str) else ""
     candidate = re.sub(r"[\x00-\x1f\x7f]", "_", candidate).replace("\\", "/").split("/")[-1]
     if not candidate:
@@ -484,6 +484,9 @@ def _query_export_response(
     parameters: dict[str, Any],
     output_format: str,
     filename: str,
+    *,
+    title: str = "查询结果",
+    selected_columns: list[int] | None = None,
 ) -> Response:
     """先分块写入临时文件，再由 WSGI 文件响应交给浏览器保存。"""
     statement = _validate_read_only(sql)
@@ -500,11 +503,14 @@ def _query_export_response(
                 temporary_path,
                 format=output_format,
                 parameters=parameters,
+                title=title,
+                selected_columns=selected_columns,
             )
         mimetype = {
             "csv": "text/csv; charset=utf-8",
             "json": "application/json; charset=utf-8",
             "markdown": "text/markdown; charset=utf-8",
+            "html": "text/html; charset=utf-8",
         }[output_format]
         def chunks():
             try:
@@ -1260,6 +1266,7 @@ def create_app(db_path: str | Path) -> Flask:
                 "csv": "/query.csv",
                 "json": "/query.json",
                 "markdown": "/query.md",
+                "html": "/query.html",
             }[output_format]
             return jsonify({
                 "sql": statement,
@@ -1382,11 +1389,11 @@ def create_app(db_path: str | Path) -> Flask:
 
     @app.route("/query.<output_extension>", methods=["GET", "POST"])
     def query_export(output_extension: str) -> Response:
-        output_format = {"csv": "csv", "json": "json", "md": "markdown"}.get(
+        output_format = {"csv": "csv", "json": "json", "md": "markdown", "html": "html"}.get(
             output_extension.casefold()
         )
         if output_format is None:
-            return jsonify({"error": "导出格式必须是 CSV、JSON 或 Markdown。"}), 404
+            return jsonify({"error": "导出格式必须是 CSV、JSON、Markdown 或 HTML。"}), 404
         body = request.get_json(silent=True) if request.is_json else (
             request.args if request.method == "GET" else request.form
         )
@@ -1395,8 +1402,21 @@ def create_app(db_path: str | Path) -> Flask:
             if not sql:
                 raise ValueError("请输入 SQL 查询。")
             filename = _export_filename(body.get("filename"), output_format)
+            selected_columns = None
+            if "selected_columns" in body:
+                if output_format != "html":
+                    raise ValueError("仅离线 HTML 数据页支持选择导出列。")
+                selected_columns = body["selected_columns"]
+                if not request.is_json:
+                    try:
+                        selected_columns = json.loads(selected_columns)
+                    except json.JSONDecodeError as exc:
+                        raise ValueError("导出列格式无效。") from exc
+                if not isinstance(selected_columns, list):
+                    raise ValueError("导出列必须是列序号列表。")
             response = _query_export_response(
-                database, sql, parameters, output_format, filename
+                database, sql, parameters, output_format, filename,
+                title=body.get("title", "查询结果"), selected_columns=selected_columns,
             )
             query_history.record(sql, database)
             return response

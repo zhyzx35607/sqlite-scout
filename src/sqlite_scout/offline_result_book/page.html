@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>{{TITLE}}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f3f6fa; color: #172e44; font: 15px/1.6 system-ui, sans-serif; }
+    main { max-width: 1440px; margin: auto; padding: clamp(16px, 4vw, 56px); }
+    header, .toolbar, nav, .search { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+    header, .toolbar { justify-content: space-between; }
+    header { margin-bottom: 24px; }
+    h1 { margin: 0 0 4px; font-size: clamp(24px, 3vw, 32px); line-height: 1.35; overflow-wrap: anywhere; }
+    p { margin: 0; }
+    header p, nav, .hint { color: #52677b; font-size: 14px; }
+    .badge { padding: 4px 12px; background: #d9eee9; color: #146352; border-radius: 20px; font-weight: 600; }
+    section { background: white; border: 1px solid #d6e0ea; border-radius: 12px; overflow: hidden; }
+    .toolbar, nav { padding: 16px 20px; }
+    .search { flex: 1 1 320px; max-width: 540px; gap: 8px; }
+    input, button { font: inherit; border: 1px solid #c7d4e0; border-radius: 6px; padding: 7px 12px; }
+    input { flex: 1; min-width: 0; color: inherit; }
+    button { background: white; color: #155e9a; cursor: pointer; }
+    button:hover:not(:disabled) { background: #e7f2ff; }
+    button:disabled { color: #778798; background: #f5f7fa; cursor: default; }
+    :focus-visible { outline: 2px solid #1877c3; outline-offset: -2px; }
+    #result-count { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .scroll { overflow: auto; max-height: max(45vh, calc(100vh - 320px)); border-block: 1px solid #dce5ed; }
+    table { width: 100%; border-spacing: 0; text-align: left; }
+    th { padding: 0; position: sticky; top: 0; background: #edf3fa; }
+    th button { display: flex; justify-content: space-between; gap: 16px; width: 100%; border: 0; border-radius: 0; background: transparent; color: inherit; text-align: left; white-space: pre; }
+    th button::after { content: '↕'; color: #5e758c; }
+    th[aria-sort] { background: #dcecff; color: #124e83; }
+    th[aria-sort="ascending"] button::after { content: '↑'; }
+    th[aria-sort="descending"] button::after { content: '↓'; }
+    td, th button { padding: 11px 20px; }
+    td { min-width: 7em; max-width: 42em; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; border-top: 1px solid #e6ecf2; }
+    tr:nth-child(even) { background: #f8fafc; }
+    tbody tr:hover { background: #eff7ff; }
+    .null { color: #647589; font: italic 14px/1.7 monospace; }
+    #empty { padding: 36px 12px; text-align: center; color: #52677b; }
+    nav { justify-content: flex-end; }
+    .hint { margin-right: auto; }
+    @media (max-width: 640px) {
+      .toolbar, nav, td, th button { padding: 10px 12px; }
+      nav { justify-content: center; gap: 8px; }
+      .hint { width: 100%; text-align: center; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>{{TITLE}}</h1>
+        <p>查询时间：<time>{{QUERY_TIME}}</time></p>
+      </div>
+      <span class="badge">离线数据页</span>
+    </header>
+    <section aria-label="查询结果">
+      <div class="toolbar">
+        <div class="search">
+          <input id="search" type="search" placeholder="输入关键词，搜索所有列" aria-label="搜索所有列" autocomplete="off">
+          <button id="clear-search" type="button">清空</button>
+        </div>
+        <p id="result-count" role="status"></p>
+      </div>
+      <div class="scroll" tabindex="0" role="region" aria-label="数据表格">
+        <table>
+          <thead><tr></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="empty" hidden></p>
+        <noscript>请在浏览器中启用 JavaScript 后重新打开此文件，无需联网。</noscript>
+      </div>
+      <nav aria-label="翻页">
+        <span class="hint">点击列名切换升序和降序，斜体 <span class="null">NULL</span> 表示空值。</span>
+        <button id="prev-page" type="button">上一页</button>
+        <span id="page-info" aria-live="polite"></span>
+        <button id="next-page" type="button">下一页</button>
+      </nav>
+    </section>
+  </main>
+  <script id="result-data" type="application/json"><!--RESULT_DATA--></script>
+  <script>
+    const find = (selector) => document.querySelector(selector);
+    const { columns, rows } = JSON.parse(find('#result-data').textContent);
+    const search = find('#search');
+    const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+    const pageSize = 100;
+    let page = 0;
+    let matches = rows;
+
+    function render() {
+      const start = page * pageSize;
+      const body = find('tbody');
+      body.replaceChildren();
+      for (const row of matches.slice(start, start + pageSize)) {
+        const record = body.insertRow();
+        for (const value of row) {
+          const cell = record.insertCell();
+          cell.textContent = value ?? 'NULL';
+          if (value === null) cell.className = 'null';
+        }
+      }
+      find('.scroll').scrollTop = 0;
+      find('#empty').hidden = matches.length > 0;
+      find('#empty').textContent = rows.length ? '没有匹配的记录，请尝试其他关键词。' : '查询没有返回记录。';
+      find('#page-info').textContent = matches.length ? `第 ${page + 1} / ${Math.ceil(matches.length / pageSize)} 页` : '共 0 页';
+      find('#prev-page').disabled = page === 0;
+      find('#next-page').disabled = start + pageSize >= matches.length;
+    }
+
+    function filterRows() {
+      const keyword = search.value.trim().toLowerCase();
+      matches = keyword ? rows.filter(row => row.some(value => String(value ?? 'NULL').toLowerCase().includes(keyword))) : rows;
+      const prefix = keyword ? `匹配 ${matches.length} 条，` : '';
+      find('#result-count').textContent = `${prefix}共 ${rows.length} 条记录`;
+      page = 0;
+      render();
+    }
+
+    columns.forEach((name, index) => {
+      const header = document.createElement('th');
+      header.scope = 'col';
+      const button = document.createElement('button');
+      button.textContent = name || `第 ${index + 1} 列`;
+      button.addEventListener('click', () => {
+        const descending = header.getAttribute('aria-sort') === 'ascending';
+        find('th[aria-sort]')?.removeAttribute('aria-sort');
+        header.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
+        rows.sort((left, right) => {
+          const first = left[index];
+          const second = right[index];
+          if (first === second) return 0;
+          if (first === null) return 1;
+          if (second === null) return -1;
+          const order = typeof first === 'number' && typeof second === 'number'
+            ? first - second : collator.compare(first, second);
+          return descending ? -order : order;
+        });
+        filterRows();
+      });
+      header.append(button);
+      find('thead tr').append(header);
+    });
+    search.addEventListener('input', filterRows);
+    find('#clear-search').addEventListener('click', () => {
+      search.value = '';
+      filterRows();
+      search.focus();
+    });
+    find('#prev-page').addEventListener('click', () => { page -= 1; render(); });
+    find('#next-page').addEventListener('click', () => { page += 1; render(); });
+    filterRows();
+  </script>
+</body>
+</html>

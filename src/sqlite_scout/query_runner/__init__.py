@@ -91,10 +91,15 @@ class QueryRunner:
         *,
         format: str,
         parameters: Mapping[str, Any] | None = None,
+        title: str = "查询结果",
+        selected_columns: Sequence[int] | None = None,
     ) -> int:
-        """将完整查询结果流式写入 CSV、JSON 或 Markdown，返回数据行数。"""
+        """将完整查询结果流式写入文件，返回数据行数。"""
         try:
-            return export_query(self.reader, sql, destination, format=format, parameters=parameters)
+            return export_query(
+                self.reader, sql, destination, format=format, parameters=parameters,
+                title=title, selected_columns=selected_columns,
+            )
         except (ValueError, sqlite3.Error) as exc:
             raise _query_error(sql, exc) from exc
 

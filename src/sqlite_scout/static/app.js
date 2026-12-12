@@ -20,6 +20,10 @@
   const queryResult = $("#query-result");
   const queryExportPreview = $("#query-export-preview");
   const queryExportForm = $("#query-export-form");
+  const queryExportColumns = $("#query-export-columns");
+  const queryExportSelection = queryExportForm.elements.namedItem("selected_columns");
+  const queryExportSelectAll = $("#query-export-select-all");
+  const queryExportTitle = $("#query-export-title");
   const queryPlanView = $("#query-plan-view");
   const queryError = $("#query-error");
   const queryHistorySelect = $("#query-history-select");
@@ -1758,7 +1762,7 @@
       latestSql = payload.sql || sql;
       latestQueryParameters = { ...parameters };
       latestQueryResultRevision += 1;
-      ["#download-csv", "#download-json", "#download-markdown"].forEach((selector) => {
+      ["#download-csv", "#download-json", "#download-markdown", "#download-html"].forEach((selector) => {
         $(selector).disabled = false;
       });
       closeQueryExportPreview();
@@ -1770,7 +1774,19 @@
     }
   };
 
-  const queryExportFormatName = (format) => ({ csv: "CSV", json: "JSON", markdown: "Markdown" })[format] || format;
+  const queryExportFormatName = (format) => ({ csv: "CSV", json: "JSON", markdown: "Markdown", html: "离线 HTML 数据页" })[format] || format;
+
+  const updateQueryExportSelection = () => {
+    const columns = [...queryExportColumns.querySelectorAll("input")];
+    const selected = columns.filter((input) => input.checked).map((input) => Number(input.value));
+    queryExportSelection.value = JSON.stringify(selected);
+    queryExportSelectAll.checked = selected.length === columns.length;
+    queryExportSelectAll.indeterminate = selected.length > 0 && !queryExportSelectAll.checked;
+    $("#query-export-confirm").disabled = !selected.length;
+    $("#query-export-status").textContent = selected.length
+      ? `已选 ${selected.length} / ${columns.length} 列。文件包含明文数据，分享前请取消勾选敏感列。`
+      : "请至少选择一列。";
+  };
 
   const closeQueryExportPreview = () => {
     latestQueryExportRequest += 1;
@@ -1796,7 +1812,11 @@
     $("#query-export-row-count").textContent = "正在统计…";
     $("#query-export-filename").textContent = "";
     $("#query-export-location").textContent = "";
-    $("#query-export-columns").textContent = "";
+    queryExportColumns.replaceChildren();
+    $("#query-export-options").classList.add("hidden");
+    $("#query-export-all").classList.add("hidden");
+    queryExportTitle.disabled = true;
+    queryExportSelection.disabled = true;
     $("#query-export-sql").textContent = sql;
     const parameterDetails = $("#query-export-parameters");
     if (Object.keys(parameters).length) {
@@ -1824,13 +1844,32 @@
         return;
       }
       pendingQueryExport = { ...preview, sql, parameters, format, revision };
-      $("#query-export-summary").textContent = `最近一次成功运行的查询将完整导出为 ${formatName}；当前编辑器内容不会改变本次导出。`;
+      $("#query-export-summary").textContent = `下载时将重新执行最近一次成功运行的查询，导出全部结果为${formatName}，不受当前分页或未运行的修改影响。`;
       $("#query-export-row-count").textContent = `${preview.row_count} 行`;
       $("#query-export-filename").textContent = preview.filename || `query.${format === "markdown" ? "md" : format}`;
       $("#query-export-location").textContent = preview.location || `浏览器下载目录/${preview.filename || `query.${format}`}`;
-      $("#query-export-columns").textContent = Array.isArray(preview.columns) ? preview.columns.join(" · ") : "";
-      $("#query-export-confirm").disabled = false;
-      $("#query-export-status").textContent = "确认后将通过浏览器下载保存完整结果。";
+      if (format === "html") {
+        $("#query-export-options").classList.remove("hidden");
+        $("#query-export-all").classList.remove("hidden");
+        queryExportTitle.disabled = false;
+        queryExportTitle.value = "查询结果";
+        queryExportSelection.disabled = false;
+        preview.columns.forEach((name, index) => {
+          const label = document.createElement("label");
+          const input = document.createElement("input");
+          input.type = "checkbox";
+          input.value = index;
+          input.checked = true;
+          label.append(input, name);
+          queryExportColumns.append(label);
+        });
+        updateQueryExportSelection();
+      } else {
+        queryExportColumns.textContent = preview.columns.join(" · ");
+        $("#query-export-confirm").disabled = false;
+        $("#query-export-status").textContent = "确认后将通过浏览器下载保存完整结果。";
+      }
+      queryExportPreview.scrollIntoView({ block: "nearest" });
       clearQueryError();
     } catch (error) {
       if (request === latestQueryExportRequest) {
@@ -1841,9 +1880,10 @@
     }
   };
 
-  const confirmQueryExport = () => {
+  const confirmQueryExport = (event) => {
     const pending = pendingQueryExport;
     if (!pending || pending.revision !== latestQueryResultRevision) {
+      event.preventDefault();
       closeQueryExportPreview();
       return;
     }
@@ -1853,7 +1893,6 @@
     queryExportForm.elements.namedItem("sql").value = pending.sql;
     queryExportForm.elements.namedItem("parameters").value = JSON.stringify(pending.parameters);
     queryExportForm.elements.namedItem("filename").value = pending.filename || `query.${suffix}`;
-    queryExportForm.submit();
     $("#query-export-confirm").disabled = true;
     $("#query-export-status").textContent = `已提交下载：${pending.filename || `query.${suffix}`}。`;
     showNotice(`${queryExportFormatName(pending.format)} 文件已提交浏览器下载。`, "success");
@@ -2523,7 +2562,14 @@
   $("#download-csv").addEventListener("click", () => downloadQuery("csv"));
   $("#download-json").addEventListener("click", () => downloadQuery("json"));
   $("#download-markdown").addEventListener("click", () => downloadQuery("markdown"));
-  $("#query-export-confirm").addEventListener("click", confirmQueryExport);
+  $("#download-html").addEventListener("click", () => downloadQuery("html"));
+  queryExportColumns.addEventListener("change", updateQueryExportSelection);
+  queryExportTitle.addEventListener("input", updateQueryExportSelection);
+  queryExportSelectAll.addEventListener("change", () => {
+    queryExportColumns.querySelectorAll("input").forEach((input) => { input.checked = queryExportSelectAll.checked; });
+    updateQueryExportSelection();
+  });
+  queryExportForm.addEventListener("submit", confirmQueryExport);
   $("#query-export-cancel").addEventListener("click", closeQueryExportPreview);
   $("#query-prev-page").addEventListener("click", () => queryPage > 1 && runQuery(queryPage - 1, latestSql, latestQueryParameters));
   $("#query-next-page").addEventListener("click", () => queryHasMore && runQuery(queryPage + 1, latestSql, latestQueryParameters));
