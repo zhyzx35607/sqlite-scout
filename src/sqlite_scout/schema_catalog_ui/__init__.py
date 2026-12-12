@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from flask import Blueprint, Response, render_template, request
 
-from ..schema_catalog import SchemaCatalogError, describe_database, render_markdown, search_catalog
+from ..data_dictionary import DataDictionaryError, describe_database, render_markdown, search_catalog
 
 
 def create_blueprint(database: str | Path) -> Blueprint:
@@ -27,7 +27,7 @@ def create_blueprint(database: str | Path) -> Blueprint:
             if query:
                 catalog = search_catalog(catalog, query)
             error = ""
-        except SchemaCatalogError as exc:
+        except DataDictionaryError as exc:
             catalog = {"tables": [], "relationships": []}
             error = str(exc)
         return render_template(
@@ -42,7 +42,7 @@ def create_blueprint(database: str | Path) -> Blueprint:
     def markdown() -> Response:
         try:
             content = render_markdown(describe_database(database))
-        except SchemaCatalogError as exc:
+        except DataDictionaryError as exc:
             return Response(str(exc), status=400, content_type="text/plain; charset=utf-8")
         return Response(
             content,

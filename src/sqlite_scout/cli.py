@@ -141,10 +141,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     catalog = subparsers.add_parser(
-        "catalog",
-        aliases=["schema-catalog"],
-        help="查看并搜索 SQLite 结构说明书，或导出为 Markdown",
-        description="列出表、字段类型、索引和外键关系；可按表名或字段名搜索。数据库以只读方式打开。",
+        "data-dictionary",
+        aliases=["catalog", "schema-catalog", "dictionary"],
+        help="生成并搜索 SQLite 数据字典，或导出为 Markdown",
+        description="列出表、字段类型、主键、默认值、索引和外键；可按表名或字段名搜索。数据库以只读方式打开。",
     )
     catalog.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     catalog.add_argument("--search", metavar="名称", help="按表名或字段名搜索，只显示匹配的表和字段")
@@ -329,7 +329,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _chart(args)
         if args.command == "profile":
             return _profile(args)
-        if args.command in {"catalog", "schema-catalog"}:
+        if args.command in {"catalog", "schema-catalog", "data-dictionary", "dictionary"}:
             return _schema_catalog(args)
         if args.command == "query-notebook":
             return _query_notebook(args)
@@ -648,14 +648,19 @@ def _relationship_diagram(args: argparse.Namespace) -> int:
 
 
 def _schema_catalog(args: argparse.Namespace) -> int:
-    from .schema_catalog import describe_database, render_markdown, search_catalog, write_markdown
+    from .data_dictionary import (
+        describe_data_dictionary,
+        render_data_dictionary_markdown,
+        search_data_dictionary,
+        write_data_dictionary_markdown,
+    )
 
     database_path = Path(args.database).expanduser().resolve()
-    catalog = describe_database(database_path)
+    catalog = describe_data_dictionary(database_path)
     if args.search:
-        catalog = search_catalog(catalog, args.search)
+        catalog = search_data_dictionary(catalog, args.search)
 
-    markdown = render_markdown(catalog)
+    markdown = render_data_dictionary_markdown(catalog)
     if not args.markdown or args.markdown == "-":
         print(markdown, end="" if markdown.endswith("\n") else "\n")
         return 0
@@ -665,8 +670,8 @@ def _schema_catalog(args: argparse.Namespace) -> int:
         destination.exists() and os.path.samefile(destination, database_path)
     ):
         raise ValueError("Markdown 导出路径不能覆盖源数据库文件")
-    path = write_markdown(catalog, destination)
-    print(f"已导出 SQLite 结构说明书：{path}")
+    path = write_data_dictionary_markdown(catalog, destination)
+    print(f"已导出 SQLite 数据字典：{path}")
     return 0
 
 

@@ -22,6 +22,8 @@
     .catalog-table th, .catalog-table td { padding: 8px 7px; border-bottom: 1px solid #edf1f4; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
     .catalog-table th { color: var(--muted); font-weight: 600; }
     .catalog-table code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .copy-field { padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--blue); font: inherit; cursor: pointer; white-space: nowrap; }
+    .copy-status { min-height: 1.5em; color: var(--muted); font-size: 12px; }
     .catalog-list { margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
     .catalog-relations { margin-top: 24px; }
     @media (max-width: 640px) { .catalog-page { padding: 14px; } .catalog-table { padding: 12px; overflow-x: auto; } }
@@ -45,6 +47,7 @@
         <div>
           <p class="eyebrow">数据库结构</p>
           <h1>结构说明书</h1>
+          <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
         </div>
         <span class="catalog-summary">{{ catalog.tables|length }} 张表 · {{ db_path }}</span>
       </div>
@@ -65,7 +68,7 @@
         <h2>{{ table.name }}</h2>
         <h3>字段</h3>
         <table>
-          <thead><tr><th>名称</th><th>类型</th><th>约束</th><th>默认值</th></tr></thead>
+          <thead><tr><th>名称</th><th>类型</th><th>约束</th><th>默认值</th><th>操作</th></tr></thead>
           <tbody>
             {% for column in table.columns %}
             <tr>
@@ -73,8 +76,9 @@
               <td>{{ column.type or '无类型' }}</td>
               <td>{% if column.pk %}主键（第 {{ column.pk }} 列）{% endif %}{% if column.notnull %}{{ '、' if column.pk else '' }}非空{% endif %}{% if column.hidden %}{{ '、' if column.pk or column.notnull else '' }}生成/隐藏字段{% endif %}{% if not column.pk and not column.notnull and not column.hidden %}—{% endif %}</td>
               <td>{{ column.default if column.default is not none else '—' }}</td>
+              <td><button type="button" class="copy-field" data-copy="字段：{{ table.name }}.{{ column.name }} | 类型：{{ column.type or '无类型' }} | {{ '主键：第 ' ~ column.pk ~ ' 列' if column.pk else '主键：否' }} | 非空约束：{{ '有' if column.notnull else '无' }} | 默认值：{{ column.default if column.default is not none else '—' }}{% if column.hidden %} | 生成/隐藏字段：是{% endif %}">复制字段信息</button></td>
             </tr>
-            {% else %}<tr><td colspan="4">没有匹配字段。</td></tr>{% endfor %}
+            {% else %}<tr><td colspan="5">没有匹配字段。</td></tr>{% endfor %}
           </tbody>
         </table>
         <h3>索引</h3>
@@ -106,5 +110,27 @@
       {% endif %}
     </section>
   </main>
+  <script>
+    document.querySelectorAll(".copy-field").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const status = document.getElementById("copy-status");
+        try {
+          await navigator.clipboard.writeText(button.dataset.copy);
+        } catch {
+          const field = document.createElement("textarea");
+          field.value = button.dataset.copy;
+          field.setAttribute("readonly", "");
+          field.style.position = "fixed";
+          field.style.opacity = "0";
+          document.body.appendChild(field);
+          field.select();
+          const copied = document.execCommand("copy");
+          field.remove();
+          if (!copied) throw new Error("复制失败");
+        }
+        status.textContent = "已复制字段信息";
+      });
+    });
+  </script>
 </body>
 </html>

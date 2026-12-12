@@ -243,28 +243,35 @@ HTML 文件直接用浏览器打开即可离线搜索、缩放、查看字段和
 
 本轮结构图的真实数据库和浏览器核对记录见[结构图浏览验收记录](docs/schema-diagram-acceptance.md)。早期关系图记录见[关系图浏览验收记录](docs/relationship-diagram-acceptance.md)。
 
-## 生成 SQLite 结构说明书
+## 生成可搜索的 SQLite 数据字典
 
-结构说明书适合随项目文档共享，集中列出数据库中的表、字段声明类型、索引与外键关系。它也可从本地网页导航打开，按表名或字段名搜索；CLI 可以在终端查看说明、按名称筛选，或导出 Markdown 文件。所有入口都以只读模式打开数据库。
+`data-dictionary` 从现有 SQLite 文件读取数据结构，集中列出表、字段声明类型、主键、非空约束、默认值、索引和外键关系。命令行可以搜索表名或字段名并导出 Markdown；本地网页提供相同的搜索和 Markdown 下载功能，每个字段旁也可复制字段信息。数据库以只读方式打开。
 
-使用已有的多表示例生成结构说明书并导出 Markdown：
+用仓库中的多表示例生成字典：
 
 ```bash
 python examples/related_rows/create_demo.py
-sqlite-scout catalog examples/related_rows/shop.db
-sqlite-scout catalog examples/related_rows/shop.db --search customer
-sqlite-scout catalog examples/related_rows/shop.db --markdown docs/database-schema.md
+
+# 在终端查看完整数据字典，或按表名、字段名筛选
+sqlite-scout data-dictionary examples/related_rows/shop.db
+sqlite-scout data-dictionary examples/related_rows/shop.db --search customer
+
+# 导出完整 Markdown 字典；也可把 --markdown 的值设为 - 写入标准输出
+sqlite-scout data-dictionary examples/related_rows/shop.db --markdown docs/database-schema.md
 ```
 
-`--search` 按表名或字段名过滤，只显示匹配的表和字段；`--markdown 文件` 将说明书写入指定路径，`--markdown -` 可将 Markdown 输出到标准输出。网页入口在打开数据库后，从顶部导航选择“结构说明”（`/schema-catalog/`），即可搜索表名或字段名并浏览结构；搜索词也可通过 `?q=表名或字段名` 传入，Markdown 下载路径为 `/schema-catalog/markdown`。示例库包含主键、普通索引、复合外键和单列外键，可用于检查生成的表、字段与关联内容。
+Markdown 按表分节，字段表包含名称、声明类型、主键/非空约束和默认值；其后列出索引名称、唯一性及字段，并在文末汇总表间外键关系。`--search` 可按表名或字段名过滤输出，和 `--markdown` 一起使用时会导出筛选后的字典。旧命令 `catalog` 和 `schema-catalog` 仍可使用，例如：
 
-也可以直接在网页中浏览同一个数据库：
+```bash
+sqlite-scout catalog examples/related_rows/shop.db --search customer
+sqlite-scout schema-catalog examples/related_rows/shop.db --markdown docs/database-schema.md
+```
+
+需要在网页中搜索或复制字段信息时，打开数据库后从顶部导航选择“结构说明”（`/schema-catalog/`）。搜索框会按表名或字段名过滤；点击字段旁的复制按钮可复制该字段的名称、类型、主键、非空约束和默认值。点击“下载 Markdown”可保存完整字典，下载地址为 `/schema-catalog/markdown`。也可以启动本地网页浏览同一个示例：
 
 ```bash
 sqlite-scout open examples/related_rows/shop.db
 ```
-
-服务启动后，从顶部导航进入“结构说明”，即可按表名或字段名搜索并下载完整 Markdown 说明书。
 
 ## 比较两个 SQLite 数据库的表结构
 
