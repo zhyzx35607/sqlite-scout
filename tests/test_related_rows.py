@@ -229,6 +229,133 @@ class RelatedRowsTests(unittest.TestCase):
                 )
                 self.assertEqual(related_child["rows"][0]["parent_ID"], 1)
 
+    def test_foreign_key_column_matching_only_folds_ascii_letters(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "unicode-column.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.executescript(
+                    '''
+                    CREATE TABLE parent (ss TEXT UNIQUE, "ß" TEXT UNIQUE);
+                    CREATE TABLE child (
+                        child_id INTEGER PRIMARY KEY,
+                        parent_value TEXT REFERENCES parent(ss)
+                    );
+                    INSERT INTO parent VALUES ('target', 'different');
+                    INSERT INTO child VALUES (1, 'target');
+                    '''
+                )
+
+            with SQLiteReader(database) as reader:
+                child = record_payload(reader.connection, "child", {"child_id": 1})
+                relation = next(
+                    item for item in child["relationships"] if item["direction"] == "outgoing"
+                )
+                related = related_payload(
+                    reader.connection, "child", child["record_key"], relation["id"]
+                )
+
+            self.assertEqual(relation["columns"][0]["related_column"], "ss")
+            self.assertEqual(relation["count"], 1)
+            self.assertEqual(related["rows"], [{"ss": "target", "ß": "different"}])
+
+    def test_foreign_key_table_matching_only_folds_ascii_letters(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "unicode-table.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.executescript(
+                    '''
+                    CREATE TABLE ss (id INTEGER PRIMARY KEY, name TEXT);
+                    CREATE TABLE "ß" (id INTEGER PRIMARY KEY, name TEXT);
+                    CREATE TABLE child (
+                        child_id INTEGER PRIMARY KEY,
+                        target_id INTEGER REFERENCES "ß"(id)
+                    );
+                    INSERT INTO ss VALUES (2, 'ASCII table');
+                    INSERT INTO "ß" VALUES (1, 'Unicode table');
+                    INSERT INTO child VALUES (1, 1);
+                    '''
+                )
+
+            with SQLiteReader(database) as reader:
+                child = record_payload(reader.connection, "child", {"child_id": 1})
+                relation = next(
+                    item for item in child["relationships"] if item["direction"] == "outgoing"
+                )
+                related = related_payload(
+                    reader.connection, "child", child["record_key"], relation["id"]
+                )
+
+            self.assertEqual(relation["table"], "ß")
+            self.assertEqual(relation["count"], 1)
+            self.assertEqual(related["rows"], [{"id": 1, "name": "Unicode table"}])
+
+    def test_incoming_foreign_key_pagination_is_stable_and_reports_totals(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "orders.sqlite3"
+            create_database(database)
+            with sqlite3.connect(database) as connection:
+                connection.executemany(
+                    "INSERT INTO order_items VALUES ('A', 101, ?, ?)",
+                    [(line_no, f"商品-{line_no}") for line_no in range(2, 6)],
+                )
+
+            with SQLiteReader(database) as reader:
+                order = record_payload(
+                    reader.connection, "orders", {"store_id": "A", "order_id": 101}
+                )
+                relation = next(
+                    item
+                    for item in order["relationships"]
+                    if item["direction"] == "incoming" and item["table"] == "order_items"
+                )
+                first_page = related_payload(
+                    reader.connection,
+                    "orders",
+                    order["record_key"],
+                    relation["id"],
+                    page=1,
+                    page_size=2,
+                )
+                middle_page = related_payload(
+                    reader.connection,
+                    "orders",
+                    order["record_key"],
+                    relation["id"],
+                    page=2,
+                    page_size=2,
+                )
+                last_page = related_payload(
+                    reader.connection,
+                    "orders",
+                    order["record_key"],
+                    relation["id"],
+                    page=3,
+                    page_size=2,
+                )
+                out_of_range_page = related_payload(
+                    reader.connection,
+                    "orders",
+                    order["record_key"],
+                    relation["id"],
+                    page=4,
+                    page_size=2,
+                )
+
+            self.assertEqual(
+                [
+                    row["line_no"]
+                    for page in (first_page, middle_page, last_page)
+                    for row in page["rows"]
+                ],
+                [1, 2, 3, 4, 5],
+            )
+            self.assertEqual(middle_page["total"], 5)
+            self.assertEqual(middle_page["pages"], 3)
+            self.assertEqual([row["line_no"] for row in last_page["rows"]], [5])
+            self.assertEqual(out_of_range_page["total"], 5)
+            self.assertEqual(out_of_range_page["pages"], 3)
+            self.assertEqual(out_of_range_page["rows"], [])
+
     def test_composite_foreign_keys_work_in_both_directions_on_readonly_database(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "orders.sqlite3"

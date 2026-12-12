@@ -43,6 +43,7 @@
   let activeForeignKeys = [];
   let filterFields = [];
   let currentView = { kind: "table", table: null, page: 1 };
+  let latestRelatedPageRequest = 0;
   let latestSql = "";
   let latestQueryParameters = {};
   let latestQueryResultRevision = 0;
@@ -1092,12 +1093,21 @@
 
   const loadRelatedPage = async (page) => {
     const view = currentView;
+    const requestId = ++latestRelatedPageRequest;
     showNotice("正在读取关联记录…");
     try {
-      await fetchRelated(view.record, view.relationship, page);
+      const payload = await requestRelated(view.record, view.relationship, page);
+      if (requestId !== latestRelatedPageRequest || currentView !== view) return;
+      const nextView = { ...view, page, payload };
+      currentView = nextView;
+      renderRelated(nextView);
+      showPanel("related");
+      showNotice("已加载关联记录。", "success");
       window.scrollTo(0, 0);
     } catch (error) {
-      showNotice(error.message, "error");
+      if (requestId === latestRelatedPageRequest && currentView === view) {
+        showNotice(error.message, "error");
+      }
     }
   };
 
