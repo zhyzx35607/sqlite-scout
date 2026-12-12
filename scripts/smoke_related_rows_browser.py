@@ -131,7 +131,7 @@ def verify_browser(base_url: str, operations: list[dict[str, str]]) -> None:
         page.locator("#table-search-keyword").fill("待核对")
         page.locator("#table-search-keyword").press("Enter")
         dangling = page.locator("#data-table tbody tr").filter(has_text="5999")
-        dangling.locator(".foreign-key-link").click()
+        dangling.locator('.foreign-key-link[aria-label^="通过 customer_id 查看 customers 记录"]').click()
         page.locator("#related-title").get_by_text("customers").wait_for()
         page.locator("#related-count").get_by_text("0 条记录").wait_for()
         page.locator("#related-table").get_by_text("没有匹配的关联记录").wait_for()

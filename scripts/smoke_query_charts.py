@@ -50,10 +50,27 @@ def check_browser_chart_flow(
         )
         page.locator("#query-chart .query-chart-bar").first.wait_for()
 
-        table_rows = page.locator("#query-result-table tbody tr").all_text_contents()
-        assert table_rows == ["".join(str(value) for value in row) for row in expected_rows], (
-            f"浏览器结果表与 SQLite 查询结果不一致：{table_rows}"
+        table_rows = page.locator("#query-result-table tbody tr").all()
+        assert len(table_rows) == len(expected_rows), (
+            f"浏览器结果表行数与 SQLite 查询结果不一致：{len(table_rows)} != {len(expected_rows)}"
         )
+        for row_index, (table_row, expected_row) in enumerate(zip(table_rows, expected_rows)):
+            displayed_values = table_row.locator("td").all_text_contents()
+            assert len(displayed_values) == len(expected_row), (
+                f"浏览器结果表第 {row_index + 1} 行列数不一致：{displayed_values} != {expected_row}"
+            )
+            for column_index, (displayed_value, expected_value) in enumerate(zip(displayed_values, expected_row)):
+                if isinstance(expected_value, (int, float)):
+                    try:
+                        matches = float(displayed_value) == expected_value
+                    except ValueError:
+                        matches = False
+                else:
+                    matches = displayed_value == str(expected_value)
+                assert matches, (
+                    f"浏览器结果表第 {row_index + 1} 行第 {column_index + 1} 列"
+                    f"与 SQLite 查询结果不一致：{displayed_value!r} != {expected_value!r}"
+                )
 
         def assert_chart_values(selector: str, expected: dict[str, float]) -> None:
             titles = page.locator(f"#query-chart {selector} title").all_text_contents()
@@ -68,6 +85,9 @@ def check_browser_chart_flow(
                 )
 
         assert page.locator("#chart-type").input_value() == "bar", "查询结果默认图表不是柱状图"
+        assert page.locator("#chart-aggregation").input_value() == "count", "查询结果默认聚合方式不是计数"
+        assert_chart_values(".query-chart-bar", expected_counts)
+        page.locator("#chart-aggregation").select_option("sum")
         assert_chart_values(".query-chart-bar", expected_sums)
 
         with page.expect_download(timeout=10000) as download_event:

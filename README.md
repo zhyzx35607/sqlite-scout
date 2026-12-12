@@ -649,6 +649,13 @@ python scripts/smoke_query_notebook_browser.py
 
 表数据比较的 CLI、网页与真实浏览器筛选及 CSV 验收结果见 [表数据比较验收记录](docs/table-compare-acceptance.md)。
 
+## 常见问题排查
+
+- **找不到 `sqlite-scout` 命令：** 确认已激活安装项目时使用的虚拟环境；需要时在仓库目录重新运行 `python -m pip install .`。
+- **网页无法打开或端口已占用：** 确认终端中的服务仍在运行，并检查启动时显示的本机地址；查看 `sqlite-scout open --help` 获取主机和端口选项，换用空闲端口后重试。
+- **数据库无法读取或提示锁定：** 确认文件路径存在且当前用户有读取权限；关闭其他正在写入该文件的程序。需要编辑数据时，先备份数据库并使用网页中的明确编辑流程。
+- **真实浏览器冒烟无法启动：** 安装 Playwright 和 Chromium 后，运行对应脚本；例如 `python -m pip install playwright`、`python -m playwright install chromium`，再执行 `python scripts/smoke_change_sql_preview.py --require-browser`。`--require-browser` 会在浏览器缺失时使测试失败，不会静默跳过。
+
 ## 开发约定
 
 运行时只需要 Python 标准库和项目声明的轻量网页依赖。示例数据库与临时文件均可删除后重新生成；源码仓库不提交虚拟环境、构建产物或用户数据库。
