@@ -9,15 +9,23 @@ from typing import Any, Mapping, Sequence
 from ..query_notebook import validate_parameters
 
 
-_SCAN_TARGET = re.compile(r"^(SCAN|SEARCH)\s+(.+?)(?:\s+USING\b.*)?$", re.IGNORECASE)
+_SCAN_TARGET = re.compile(r"^(SCAN|SEARCH)\s+(.+)$", re.IGNORECASE)
 _INDEX_USAGE = re.compile(
-    r"\bUSING\s+(?:(AUTOMATIC)\s+)?(?:(PARTIAL)\s+)?(?:(COVERING)\s+)?INDEX"
+    r"^(.+?)\s+USING\s+(?:(AUTOMATIC)\s+)?(?:(PARTIAL)\s+)?(?:(COVERING)\s+)?INDEX"
     r"(?:\s+(.+?))?(?:\s+\([^()]*\))?$",
     re.IGNORECASE,
 )
-_PRIMARY_KEY_USAGE = re.compile(r"\bUSING\s+PRIMARY\s+KEY\b", re.IGNORECASE)
+_PRIMARY_KEY_USAGE = re.compile(r"^(.+?)\s+USING\s+PRIMARY\s+KEY(?:\s+\([^()]*\))?$", re.IGNORECASE)
+_INTEGER_PRIMARY_KEY_USAGE = re.compile(
+    r"^(.+?)\s+USING\s+INTEGER\s+PRIMARY\s+KEY(?:\s+\([^()]*\))?$",
+    re.IGNORECASE,
+)
+_VIRTUAL_TABLE_USAGE = re.compile(
+    r"^(.+?)\s+VIRTUAL\s+TABLE\s+INDEX\s+\d+:\S*$", re.IGNORECASE
+)
 _SUBQUERY_TARGET = re.compile(r"^(?:SUBQUERY\s+\S+|\(SUBQUERY-\d+\))$", re.IGNORECASE)
 _MATERIALIZED_TARGET = re.compile(r"^MATERIALIZE\s+(.+)$", re.IGNORECASE)
+_LEFT_JOIN_SUFFIX = re.compile(r"\s+LEFT-JOIN$", re.IGNORECASE)
 
 
 def explain_query_plan(
@@ -52,7 +60,7 @@ def explain_query_plan(
         is_materialized_scan = (
             operation == "SCAN" and bool(table) and table.upper() in materialized_targets
         )
-        is_virtual_table_scan = operation == "SCAN" and "VIRTUAL TABLE" in detail.upper()
+        is_virtual_table_scan = operation == "SCAN" and _VIRTUAL_TABLE_USAGE.search(detail) is not None
         full_scan = (
             operation == "SCAN"
             and not uses_index
@@ -115,6 +123,7 @@ def explain_query_plan(
             }
         )
     _attach_children(steps)
+    _annotate_join_steps(steps)
     return steps
 
 
@@ -151,12 +160,52 @@ def _attach_children(steps: list[dict[str, Any]]) -> None:
         step["children"] = children.get(int(step["id"]), [])
 
 
+def _annotate_join_steps(steps: list[dict[str, Any]]) -> None:
+    by_id = {int(step["id"]): step for step in steps}
+    accesses_by_parent: dict[int, list[dict[str, Any]]] = {}
+    for step in steps:
+        if step.get("operation") in {"SCAN", "SEARCH"} and step.get("table"):
+            accesses_by_parent.setdefault(int(step["parent"]), []).append(step)
+
+    for parent_id, accesses in accesses_by_parent.items():
+        parent = by_id.get(parent_id)
+        if len(accesses) < 2 or (
+            parent is not None and str(parent["detail"]).upper() == "MULTI-INDEX OR"
+        ):
+            continue
+        total = len(accesses)
+        for position, step in enumerate(accesses, start=1):
+            step["join_order"] = position
+            step["join_total"] = total
+            step["join_algorithm"] = "nested_loop"
+            step["join_type"] = (
+                "LEFT JOIN" if step["detail"].upper().endswith(" LEFT-JOIN") else None
+            )
+            join_label = f"连接步骤 {position}/{total}"
+            if step["join_type"] == "LEFT JOIN":
+                join_label += "（左连接）"
+            step["summary"] = f"{join_label}：{step['summary']}"
+            step["explanation"] = step["summary"]
+
+
 def summarize_query_plan(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """汇总计划是否使用索引、全表扫描表名和使用的索引名。"""
     indexes = list(dict.fromkeys(str(step["index"]) for step in steps if step.get("index")))
     scanned_tables = list(
         dict.fromkeys(str(step["table"]) for step in steps if step.get("full_scan") and step.get("table"))
     )
+    join_groups: dict[int, list[Mapping[str, Any]]] = {}
+    for step in steps:
+        if step.get("join_order"):
+            join_groups.setdefault(int(step["parent"]), []).append(step)
+    joins = [
+        {
+            "algorithm": "nested_loop",
+            "step_ids": [int(step["id"]) for step in group],
+            "tables": [str(step["table"]) for step in group],
+        }
+        for group in join_groups.values()
+    ]
     if scanned_tables and indexes:
         headline = "查询使用了索引，同时包含全表扫描"
     elif scanned_tables:
@@ -170,6 +219,7 @@ def summarize_query_plan(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "full_scan": bool(scanned_tables),
         "indexes": indexes,
         "scanned_tables": scanned_tables,
+        "joins": joins,
         "headline": headline,
     }
 
@@ -194,27 +244,28 @@ def _interpret_detail(detail: str) -> tuple[str | None, str | None, str | None]:
         return None, None, None
     operation, target = match.groups()
     target = target.strip()
-    index_match = _INDEX_USAGE.search(detail)
+    target = _LEFT_JOIN_SUFFIX.sub("", target).strip()
+    if operation.upper() == "SCAN" and (virtual_match := _VIRTUAL_TABLE_USAGE.match(target)):
+        return operation.upper(), virtual_match.group(1).strip(), None
+    index_match = _INDEX_USAGE.match(target)
     if index_match is not None:
-        automatic, partial, _, name = index_match.groups()
+        table, automatic, partial, _, name = index_match.groups()
         name = name.strip() if name and not name.strip().startswith("(") else None
+        if name is None and not automatic:
+            return operation.upper(), target, None
         index = (name or "自动索引").strip().strip('"`[]')
         if automatic and partial:
             index = f"自动部分索引（{index}）" if name else "自动部分索引"
         elif automatic and name:
             index = f"自动索引（{index}）"
-        return operation.upper(), _target_without_alias_suffix(target), index
-    if _PRIMARY_KEY_USAGE.search(detail):
-        return operation.upper(), _target_without_alias_suffix(target), "PRIMARY KEY"
-    if re.search(r"\bUSING\s+INTEGER\s+PRIMARY\s+KEY\b", detail, re.IGNORECASE):
-        return operation.upper(), _target_without_alias_suffix(target), "INTEGER PRIMARY KEY"
-    return operation.upper(), _target_without_alias_suffix(target), None
-
-
-def _target_without_alias_suffix(target: str) -> str:
-    """从 SQLite 的表目标部分移除虚拟表访问说明等尾部文本。"""
-    target = re.split(r"\s+VIRTUAL\s+TABLE\b", target, maxsplit=1, flags=re.IGNORECASE)[0]
-    return target.strip()
+        return operation.upper(), table.strip(), index
+    primary_key_match = _PRIMARY_KEY_USAGE.match(target)
+    if primary_key_match is not None:
+        return operation.upper(), primary_key_match.group(1).strip(), "PRIMARY KEY"
+    integer_primary_key_match = _INTEGER_PRIMARY_KEY_USAGE.match(target)
+    if integer_primary_key_match is not None:
+        return operation.upper(), integer_primary_key_match.group(1).strip(), "INTEGER PRIMARY KEY"
+    return operation.upper(), target, None
 
 
 def _explain_other_detail(detail: str) -> str:

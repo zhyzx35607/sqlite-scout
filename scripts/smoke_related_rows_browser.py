@@ -146,14 +146,15 @@ def main() -> int:
     args = parser.parse_args()
     if not DATABASE.is_file():
         raise FileNotFoundError(f"演示数据库不存在：{DATABASE}")
-    TEMP_ROOT.mkdir(parents=True, exist_ok=True)
-    os.environ["TMPDIR"] = str(TEMP_ROOT)
-    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(TEMP_ROOT / "ms-playwright")
+    temp_root = Path(os.environ.get("TMPDIR") or TEMP_ROOT)
+    temp_root.mkdir(parents=True, exist_ok=True)
+    os.environ["TMPDIR"] = str(temp_root)
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(temp_root / "ms-playwright"))
     verify_fixture()
     before = digest(DATABASE)
     port = free_port()
     base_url = f"http://127.0.0.1:{port}/"
-    log = TEMP_ROOT / "related-rows-server.log"
+    log = temp_root / "related-rows-server.log"
     operations: list[dict[str, str]] = []
     with log.open("w", encoding="utf-8") as output:
         process = subprocess.Popen(
@@ -177,7 +178,7 @@ def main() -> int:
     after = digest(DATABASE)
     assert before == after, "浏览器操作后演示数据库文件哈希发生变化"
     operations.append({"操作": "比较演示库浏览前后的 SHA-256", "结果": before, "一致": str(before == after)})
-    output_path = args.output or TEMP_ROOT / "related-rows-browser-operations.jsonl"
+    output_path = args.output or temp_root / "related-rows-browser-operations.jsonl"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in operations), encoding="utf-8")
     print(f"真实浏览器冒烟通过，共记录 {len(operations)} 项操作；数据库 SHA-256：{before}")

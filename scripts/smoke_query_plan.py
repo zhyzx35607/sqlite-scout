@@ -24,6 +24,12 @@ SQL = (
     "WHERE customer_id = :customer_id"
 )
 PARAMETERS = {"customer_id": 37}
+JOIN_SQL = (
+    "SELECT orders.order_id, customers.customer_name, orders.total_amount "
+    "FROM orders LEFT JOIN customers ON customers.customer_id = orders.customer_id "
+    "WHERE orders.customer_id >= :minimum_customer_id"
+)
+JOIN_PARAMETERS = {"minimum_customer_id": 37}
 
 
 def free_port() -> int:
@@ -56,20 +62,30 @@ def wait_for_server(process: subprocess.Popen[bytes], url: str, log_path: Path) 
     raise RuntimeError(f"等待网页启动超时：\n{log_path.read_text(encoding='utf-8', errors='replace')}")
 
 
-def direct_plan(database: Path) -> list[tuple[int, int, int, str]]:
+def direct_plan(
+    database: Path,
+    sql: str = SQL,
+    parameters: dict | None = None,
+) -> list[tuple[int, int, int, str]]:
     with sqlite3.connect(database) as connection:
         return [
             (int(row[0]), int(row[1]), int(row[2]), str(row[3]))
             for row in connection.execute(
-                f"EXPLAIN QUERY PLAN {SQL}", PARAMETERS
+                f"EXPLAIN QUERY PLAN {sql}", PARAMETERS if parameters is None else parameters
             ).fetchall()
         ]
 
 
-def assert_web_plan(base_url: str, expected: list[tuple[int, int, int, str]]) -> dict:
+def assert_web_plan(
+    base_url: str,
+    expected: list[tuple[int, int, int, str]],
+    sql: str = SQL,
+    parameters: dict | None = None,
+) -> dict:
+    bound_parameters = PARAMETERS if parameters is None else parameters
     status, response = request(
         base_url + "/api/query-plan",
-        payload={"sql": SQL, "parameters": PARAMETERS},
+        payload={"sql": sql, "parameters": bound_parameters},
     )
     assert status == 200, f"网页计划分析失败：{response.decode('utf-8', errors='replace')}"
     payload = json.loads(response.decode("utf-8"))
@@ -88,7 +104,9 @@ def main() -> int:
         part for part in (source_path, environment.get("PYTHONPATH", "")) if part
     )
 
-    with tempfile.TemporaryDirectory(prefix=".smoke-query-plan-", dir=ROOT) as scratch_name:
+    with tempfile.TemporaryDirectory(
+        prefix="smoke-query-plan-", dir=os.environ.get("TMPDIR") or None
+    ) as scratch_name:
         scratch = Path(scratch_name)
         database = scratch / "orders.sqlite"
         subprocess.run(
@@ -99,6 +117,11 @@ def main() -> int:
             capture_output=True,
             text=True,
         )
+        with sqlite3.connect(database) as connection:
+            connection.executescript(
+                "CREATE TABLE customers (customer_id INTEGER PRIMARY KEY, customer_name TEXT NOT NULL);"
+                "INSERT INTO customers SELECT DISTINCT customer_id, customer_name FROM orders;"
+            )
 
         app_data = scratch / "app-data"
         environment["SQLITE_SCOUT_DATA_DIR"] = str(app_data)
@@ -126,6 +149,22 @@ def main() -> int:
                 before = assert_web_plan(base_url, before_rows)
                 assert before["summary"]["full_scan"] is True
                 assert "orders" in before["summary"]["scanned_tables"]
+
+                join_rows = direct_plan(database, JOIN_SQL, JOIN_PARAMETERS)
+                assert any(detail == "SCAN orders" for _, _, _, detail in join_rows), join_rows
+                assert any(
+                    detail == "SEARCH customers USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+                    for _, _, _, detail in join_rows
+                ), join_rows
+                join_payload = assert_web_plan(
+                    base_url, join_rows, JOIN_SQL, JOIN_PARAMETERS
+                )
+                order_step = next(step for step in join_payload["steps"] if step.get("table") == "orders")
+                customer_step = next(step for step in join_payload["steps"] if step.get("table") == "customers")
+                assert order_step["full_scan"] is True and order_step["join_order"] == 1
+                assert customer_step["index"] == "INTEGER PRIMARY KEY"
+                assert customer_step["join_type"] == "LEFT JOIN" and customer_step["join_order"] == 2
+                assert join_payload["summary"]["joins"][0]["tables"] == ["orders", "customers"]
 
                 # 计划分析只读；索引由用户明确运行示例脚本创建。
                 after_analysis = direct_plan(database)

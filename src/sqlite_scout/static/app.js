@@ -1526,7 +1526,7 @@
     for (const [rowIndex, columnIndex, value] of payload.integer_cells || []) {
       rows[rowIndex][columnIndex] = BigInt(value);
     }
-    if (payload.query_plan) renderQueryPlan(payload.query_plan);
+    if (payload.query_plan) renderQueryPlan(payload.query_plan, payload.sql || latestSql);
     else if (Number(payload.page || 1) === 1) clearQueryPlan();
     queryResult.innerHTML = `
       <div class="data-wrap"><table id="query-result-table" class="data-table query-table">
@@ -1552,7 +1552,7 @@
     $("#query-next-page").disabled = !queryHasMore;
   };
 
-  const renderQueryPlan = (queryPlan) => {
+  const renderQueryPlan = (queryPlan, sql = "") => {
     const summary = queryPlan.summary || {};
     const steps = queryPlan.steps || [];
     const indicators = [];
@@ -1584,13 +1584,61 @@
         : "";
       return `<li class="plan-step ${kind}"><div>${escapeHtml(step.summary || step.detail)}</div><details class="plan-raw"><summary>查看原始计划文本</summary><code>${escapeHtml(step.detail)}</code></details>${children}</li>`;
     }).join("");
+    const explanationLines = [
+      "SQLite 查询计划说明",
+      `SQL：${sql}`,
+      `总体：${summary.headline || "执行计划"}`,
+    ];
+    if (summary.scanned_tables?.length) explanationLines.push(`全表扫描：${summary.scanned_tables.join("、")}`);
+    if (summary.indexes?.length) explanationLines.push(`使用索引：${summary.indexes.join("、")}`);
+    explanationLines.push("计划步骤：");
+    const describeNodes = (nodes, depth = 0) => {
+      for (const step of nodes) {
+        explanationLines.push(`${"  ".repeat(depth)}- ${step.summary || step.detail}（${step.detail}）`);
+        describeNodes(step.children, depth + 1);
+      }
+    };
+    describeNodes(roots);
 
     queryPlanView.innerHTML = `<section class="query-plan" aria-label="SQLite 查询计划">
       <div class="query-plan-heading"><h3>SQLite 查询计划</h3><span>${escapeHtml(summary.headline || "执行计划")}</span></div>
       ${indicators.length ? `<div class="plan-indicators">${indicators.join("")}</div>` : ""}
+      <div class="query-plan-actions"><button class="query-plan-copy" type="button">复制计划说明</button></div>
       <ol class="query-plan-steps">${renderNodes(roots) || '<li class="plan-step">SQLite 未返回计划步骤。</li>'}</ol>
     </section>`;
+    queryPlanView.querySelector(".query-plan-copy").addEventListener("click", async () => {
+      const text = explanationLines.join("\n");
+      try {
+        if (navigator.clipboard?.writeText) {
+          try {
+            await navigator.clipboard.writeText(text);
+          } catch {
+            copyPlanTextFallback(text);
+          }
+        } else {
+          copyPlanTextFallback(text);
+        }
+        showNotice("查询计划说明已复制。", "success");
+      } catch (error) {
+        showNotice(error.message || "复制计划说明失败。", "error");
+      }
+    });
     queryPlanView.classList.remove("hidden");
+  };
+
+  const copyPlanTextFallback = (text) => {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.append(textarea);
+    try {
+      textarea.select();
+      if (!document.execCommand("copy")) throw new Error("浏览器未能复制计划说明。");
+    } finally {
+      textarea.remove();
+    }
   };
 
   const clearQueryPlan = () => {
@@ -1631,10 +1679,13 @@
         showQueryError(payload);
         throw new Error(payload.error || "读取查询计划失败");
       }
-      renderQueryPlan(payload);
+      renderQueryPlan(payload, sql);
       showNotice("查询计划已读取。", "success");
     } catch (error) {
-      if (request === latestQueryPlanRequest) showNotice(error.message, "error");
+      if (request === latestQueryPlanRequest) {
+        clearQueryPlan();
+        showNotice(error.message, "error");
+      }
     } finally {
       if (request === latestQueryPlanRequest) button.disabled = false;
     }

@@ -51,7 +51,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证查询计划页面带参数操作
-        run: python scripts/smoke_query_plan_browser.py
+        run: python scripts/smoke_query_plan_browser.py --require-browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证查询结果三种格式预览与下载

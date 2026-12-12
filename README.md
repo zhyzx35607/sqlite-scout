@@ -416,9 +416,9 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
 
 ## 查看 SQL 查询计划
 
-查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。网页在“SQL 查询”中使用当前打开的连接和参数值分析，不会执行建索引，也不会自动修改数据库。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重）。计划描述的是 SQLite 为当前 SQL 选择的执行方式；它不会自动改写查询。
+查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。在“SQL 查询”中运行只读查询后，结果页会自动显示该 SQL 在当前连接和参数下的计划；也可以只填写 SQL 与参数，点击“查看查询计划”单独分析。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重），并汇总扫描表与索引名称。点击“复制计划说明”可复制包含 SQL、概要和步骤原文的文本，便于保存或分享。
 
-在网页 SQL 编辑器中输入带命名参数的只读查询，填写参数，再点“查看查询计划”。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
+在网页 SQL 编辑器中输入带命名参数的只读查询并填写参数。点击“运行查询”后，结果和计划会一同显示；若只想分析计划而不查看结果，可改点“查看查询计划”。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
 
 ```sql
 SELECT order_id, customer_name, total_amount
@@ -426,7 +426,7 @@ FROM orders
 WHERE customer_id = :customer_id;
 ```
 
-结果树中可以展开步骤查看 SQLite 原始文本；`SCAN` 会标出扫描目标，`SEARCH` 会显示 SQLite 实际使用的索引名称。修改参数后再次查看计划，会按新参数重新分析。SQLite 的计划选择会受版本、表结构和统计信息影响，因此应以页面展示的原始计划为准。
+结果树中可以展开步骤查看 SQLite 原始文本；`SCAN` 会标出扫描目标，`SEARCH` 会显示 SQLite 实际使用的索引名称。修改参数后再次运行查询或查看计划，会按新参数重新分析。CLI 的 `--explain` 会先显示计划，再照常执行只读查询并输出结果，并非只显示计划。计划反映 SQLite 为当前 SQL 选择的步骤，不是实际耗时或性能测量，也不会自动改写查询。SQLite 的计划选择会受版本、表结构和统计信息影响，因此应以页面展示的原始计划为准。
 
 也可以在 CLI 查询后添加 `--explain` 查看计划，并用重复的 `--param 名称=JSON值` 绑定命名参数。下面使用同一张订单表和同一条参数查询，对比创建 `customer_id` 索引前后的结果。先生成数据库并分析无索引计划：
 
@@ -447,7 +447,7 @@ sqlite-scout query examples/query_plan/orders.sqlite \
 sqlite-scout open examples/query_plan/orders.sqlite
 ```
 
-示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。CLI 和网页查询计划均不会创建索引，普通 SQL 查询也保持只读。
+示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。网页和 CLI 会将 SQLite 的连接顺序、嵌套循环步骤及左连接标注为易读说明，同时保留逐步原始计划文本；CLI 和网页查询计划均不会创建索引，普通 SQL 查询也保持只读。
 
 ## 把查询结果绘成图表
 
@@ -627,12 +627,12 @@ python3 scripts/smoke_saved_table_views_browser.py --require-browser
 
 字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。结构图测试会创建包含多表、索引和外键的真实 SQLite 文件，检查结构读取、CLI SVG/HTML 导出、网页图、表浏览跳转及源库只读保护；还会创建没有外键的数据库，确认其独立表可正常展示。关系图测试覆盖旧入口；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
-查询计划浏览器脚本需要安装 Playwright 和 Chromium；它会在真实页面中输入命名参数、点击“查看查询计划”，并逐步核对索引创建前后的原始计划文本：
+查询计划浏览器脚本需要安装 Playwright 和 Chromium；它会在真实页面中从查询结果页和 SQL 编辑器查看计划，核对表扫描、索引查找和左连接顺序与 SQLite 原始结果一致，并逐字检查复制文本。`--require-browser` 会在 Playwright 或 Chromium 缺失时失败，不会静默跳过：
 
 ```bash
 python3 -m pip install playwright
 python3 -m playwright install chromium
-python3 scripts/smoke_query_plan_browser.py
+python3 scripts/smoke_query_plan_browser.py --require-browser
 ```
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：

@@ -699,10 +699,9 @@ def verify_snapshot_diff_web(base_url: str, scratch: Path) -> None:
 
 
 def main() -> int:
-    # 临时目录留在仓库工作区内，虚拟环境使用 TMPDIR/venv。
     temporary_root = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
-    scratch = Path(tempfile.mkdtemp(prefix=".sqlite-scout-smoke-", dir=ROOT))
-    temp_root = Path(os.environ.get("TMPDIR", tempfile.gettempdir()))
+    temporary_root.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="sqlite-scout-smoke-", dir=temporary_root))
     environment = os.environ.copy()
     environment["TMPDIR"] = str(scratch)
     environment["PIP_CACHE_DIR"] = str(scratch / "pip-cache")
