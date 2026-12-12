@@ -59,6 +59,7 @@ def exercise_browser(browser, base_url: str, database: Path, scratch: Path) -> N
     row = page.locator("#data-table tbody tr").filter(has_text="林晓")
     row.locator(".record-link").click()
     page.locator("#record-title").get_by_text("customers · 记录详情").wait_for()
+    page.locator("#start-record-edit").click()
     page.locator('#record-edit-fields textarea[data-column="name"]').fill(f"TEXT:{changed_name}")
     page.locator("#build-update-sql").click()
     page.locator("#change-sql-diff").wait_for(state="visible")
