@@ -21,6 +21,10 @@ __all__ = [
     "save_manual_relation",
 ]
 
+_ASCII_LOWER_TRANSLATION = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+)
+
 
 @dataclass(frozen=True)
 class ForeignKey:
@@ -32,6 +36,10 @@ class ForeignKey:
 
 def _identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
+
+
+def _identifier_key(value: str) -> str:
+    return value.translate(_ASCII_LOWER_TRANSLATION)
 
 
 def _table_names(connection: sqlite3.Connection) -> list[str]:
@@ -57,15 +65,18 @@ def _primary_key(connection: sqlite3.Connection, table: str) -> list[str]:
 
 def _canonical_column_names(connection: sqlite3.Connection, table: str) -> dict[str, str]:
     rows = connection.execute(f"PRAGMA table_info({_identifier(table)})").fetchall()
-    return {str(row[1]).casefold(): str(row[1]) for row in rows}
+    return {_identifier_key(str(row[1])): str(row[1]) for row in rows}
 
 
 def _rowid_alias(connection: sqlite3.Connection, table: str) -> str | None:
     columns = {
-        str(row[1]).casefold()
+        _identifier_key(str(row[1]))
         for row in connection.execute(f"PRAGMA table_info({_identifier(table)})").fetchall()
     }
-    return next((name for name in ("rowid", "_rowid_", "oid") if name not in columns), None)
+    return next(
+        (name for name in ("rowid", "_rowid_", "oid") if _identifier_key(name) not in columns),
+        None,
+    )
 
 
 def record_key_fields(connection: sqlite3.Connection, table: str) -> tuple[list[str], str | None]:
@@ -88,7 +99,7 @@ def _foreign_keys(connection: sqlite3.Connection, table: str) -> list[ForeignKey
         group.sort(key=lambda row: int(row[1]))
         declared_target_table = str(group[0][2])
         target_table = next(
-            (name for name in table_names if name.casefold() == declared_target_table.casefold()),
+            (name for name in table_names if _identifier_key(name) == _identifier_key(declared_target_table)),
             declared_target_table,
         )
         target_columns = _canonical_column_names(connection, target_table)
@@ -104,8 +115,8 @@ def _foreign_keys(connection: sqlite3.Connection, table: str) -> list[ForeignKey
                 target_column = target_primary_key[sequence]
             columns.append(
                 (
-                    source_columns.get(source_column.casefold(), source_column),
-                    target_columns.get(str(target_column).casefold(), str(target_column)),
+                    source_columns.get(_identifier_key(source_column), source_column),
+                    target_columns.get(_identifier_key(str(target_column)), str(target_column)),
                 )
             )
         foreign_keys.append(ForeignKey(identifier, table, target_table, tuple(columns)))
@@ -243,19 +254,19 @@ def _relationships(
     ]
     for referencing_table in _table_names(connection):
         for foreign_key in _foreign_keys(connection, referencing_table):
-            if foreign_key.table.casefold() == table.casefold():
+            if _identifier_key(foreign_key.table) == _identifier_key(table):
                 relationships.append(
                     _relationship(connection, table, record, foreign_key, outgoing=False)
                 )
     database = Path(db_path) if db_path is not None else _connection_database_path(connection)
     if database is not None:
         for manual in list_manual_relations(database):
-            if manual["source_table"].casefold() == table.casefold():
+            if _identifier_key(manual["source_table"]) == _identifier_key(table):
                 current_columns = [pair["source_column"] for pair in manual["columns"]]
                 related_columns = [pair["target_column"] for pair in manual["columns"]]
                 related_table = manual["target_table"]
                 direction = "outgoing"
-            elif manual["target_table"].casefold() == table.casefold():
+            elif _identifier_key(manual["target_table"]) == _identifier_key(table):
                 current_columns = [pair["target_column"] for pair in manual["columns"]]
                 related_columns = [pair["source_column"] for pair in manual["columns"]]
                 related_table = manual["source_table"]
@@ -448,10 +459,10 @@ def list_manual_relations(
             relation
             for relation in relations
             if isinstance(relation, dict)
-            and table.casefold()
+            and _identifier_key(table)
             in {
-                str(relation.get("source_table", "")).casefold(),
-                str(relation.get("target_table", "")).casefold(),
+                _identifier_key(str(relation.get("source_table", ""))),
+                _identifier_key(str(relation.get("target_table", ""))),
             }
         ]
     return [relation for relation in relations if isinstance(relation, dict)]

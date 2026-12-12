@@ -1,29 +1,34 @@
-# 外键关联浏览真实浏览器验收记录
+# 外键关联浏览真实浏览器验收
 
-日期 2026-12-06
+验收日期：2026-12-12
 
-## 执行环境与入口
+## 执行命令与产物
 
-- 项目安装到独立克隆的虚拟环境后，通过 CLI 命令 `./venv/bin/sqlite-scout open <临时演示库> --host 127.0.0.1 --port 48261 --no-browser` 启动服务。
-- 演示库由 `examples/related_rows/create_demo.py` 生成，网页入口为 `http://127.0.0.1:48261/`。
-- 使用 Playwright 驱动 Chromium 138.0.7204.0 打开页面，并通过页面按钮完成交互。为验收返回第二页位置，在临时测试库中额外插入了 30 个客户记录，仓库文件未改动。
+使用独立虚拟环境启动 SQLite Scout CLI，并通过缓存的 Chromium 运行真实网页流程；未下载浏览器。实际执行命令：
 
-## 页面验收结果
+```bash
+"$TMPDIR/venv/bin/python" scripts/smoke_related_rows_browser.py \
+  --require-browser \
+  --browser-executable /root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome \
+  --output "$TMPDIR/related-rows-browser-operations.jsonl" \
+  --screenshot "$TMPDIR/related-rows-browser.png"
+```
 
-- 从客户林晓（101，上海）打开反向关联订单，页面显示 2 条记录，订单号为 5001、5002，复合外键映射显示 `customer_id → customer_id` 与 `region → customer_region`。
-- 从订单 5001 打开正向关联客户，页面返回林晓（上海），映射显示 `customer_id → customer_id` 与 `customer_region → region`。
-- 从订单 5001 查看反向引用明细，页面显示 2 条记录，包括轻量帆布包和木纹保温杯。
-- 客户 104 没有订单，关联页面显示 0 条记录和空结果提示。
-- 订单 5998 的 NULL 外键与订单 5999 指向不存在客户的外键均显示 0 条记录和空结果提示。
-- 从客户记录经订单、客户和明细的多层浏览后返回，原 customers 列表恢复为第 1 / 2 页，`window.scrollY` 从 45 恢复为 45。单独在第 2 / 2 页打开回位客户 225 再返回后，仍为第 2 / 2 页且 `window.scrollY` 从 45 恢复为 45。
+脚本实际启动的 CLI 命令：
+
+```bash
+/data/factory-tmp/auto-20280204-sqlite-related-records/venv/bin/python -m sqlite_scout open /data/factory-tmp/auto-20280204-sqlite-related-records/related-rows-browser.sqlite3 --host 127.0.0.1 --port 48925 --no-browser
+```
+
+实际输出为“真实浏览器冒烟通过，共记录 6 项操作”；页面未产生 `console.error`、`pageerror` 或 HTTP 5xx。浏览截图保存在 `$TMPDIR/related-rows-browser.png`，逐项操作记录保存在 `$TMPDIR/related-rows-browser-operations.jsonl`。本次环境中 `$TMPDIR` 为 `/data/factory-tmp/auto-20280204-sqlite-related-records`。
+
+## 浏览流程
+
+- 从订单 5001 的复合外键打开客户林晓（客户编号 C101、上海），再查看其 27 条订单；第 2 页仍显示 2 条记录。
+- 从订单列表打开第 2 页中的订单 5027，再沿返回路径回到关联列表第 2 页、客户详情和订单列表。
+- 从订单 5001 打开中文表名“订单明细”，确认看到帆布包和保温杯两条明细，并可沿返回路径回到订单列表。
+- 空外键订单 5998 显示 `NULL` 且不提供关联入口；悬空外键订单 5999 可打开客户关联列表，并明确显示 0 条记录和空结果提示。
 
 ## 只读检查
 
-网页显示只读状态。`src/sqlite_scout/web.py` 中的 `_connect()` 使用 SQLite `mode=ro` 并设置 `PRAGMA query_only=ON`，记录详情和关联记录路由均通过该连接查询。完整页面操作前后数据库 SHA-256 相同，均为 `bbc7b551303c2439fd555e971e3c2afcebe78c5d220a8589e953058c06762f5a`。
-
-## 协作与集成
-
-- 以 `b6105b4` 为基线创建两个独立完整克隆，均为非浅克隆。
-- 克隆 A 执行实际 Chromium 页面验收并提交本记录。克隆 B 独立运行既有冒烟脚本，复核关联路由复用只读连接，并扫描凭据特征与非示例邮箱。
-- 甲在主工作树统一集成验收记录和独立复核结果，并完成最终检查。未新增单元测试或防御性封装。
-- 协作共两轮。第一轮并行分派浏览器验收和独立复核，第二轮回传结果后由甲复核并集成。
+冒烟库在 `$TMPDIR/related-rows-browser.sqlite3` 中创建，包含客户复合主键、订单复合外键、中文表名订单明细、空外键及目标缺失的外键。整个浏览操作前后的 SHA-256 均为 `da353e216a11a051d01d084f09490db82672c51ed1f583769bae290cb202f5bf`；脚本同时核对 SQLite 完整性及记录数，确认源数据库未被写入。
