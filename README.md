@@ -1,10 +1,18 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON、Markdown，并在确认字段变更后更新数据库中的单条记录。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一款本地运行的 SQLite 浏览、查询与数据检查工具。无需账号或云服务：打开数据库后即可在中文网页中浏览表结构和记录，也可以从终端查询、筛选、比较快照并导出结果。
 
-## 安装与第一次运行
+## 功能亮点
 
-建议在虚拟环境中安装：
+- **快速了解数据库：** 搜索表与字段，查看索引、主键及已声明的外键关系；用结构图查看表之间的关系。
+- **浏览与分析数据：** 分页浏览记录，按字段筛选和排序，查看字段分布与数据质量。
+- **运行与复用查询：** 执行只读 SQL，查看查询计划，保存查询和参数化笔记，并导出 CSV、JSON 或 Markdown。
+- **检查变化：** 比较数据库结构、表数据或两份数据库快照，查看新增、删除和修改内容。
+- **按需修改记录：** 网页编辑具备唯一定位条件的单条记录；确认后才写入，并显示变更前后值。
+
+## 安装与体验
+
+需要 Python 3.10 或更高版本。建议在虚拟环境中安装：
 
 ```bash
 python3 -m venv "${TMPDIR:-/tmp}/venv"
@@ -12,13 +20,17 @@ source "${TMPDIR:-/tmp}/venv/bin/activate"
 python -m pip install .
 ```
 
-安装完成后打开订单示例：
+一键创建订单示例并打开网页：
 
 ```bash
 sqlite-scout demo
 ```
 
-`demo` 会在 `examples/shop.sqlite` 创建（或复用）示例数据库并打开本地网页。浏览器地址通常是 `http://127.0.0.1:8765`。示例包含客户、商品、订单和订单明细，可以直接点击页面中的查询样例。按终端提示使用 `Ctrl+C` 退出服务。
+默认监听 `http://127.0.0.1:8765`，并尝试打开浏览器。终端按 `Ctrl+C` 可停止服务。也可以指定示例数据库位置或关闭自动打开浏览器：
+
+```bash
+sqlite-scout demo --database /tmp/shop.sqlite --no-browser
+```
 
 ## 打开自己的数据库
 
@@ -26,629 +38,39 @@ sqlite-scout demo
 sqlite-scout open /path/to/your.sqlite
 ```
 
-网页提供以下功能：
+网页默认只监听本机地址。打开后可在表列表中选择表，查看和筛选记录；需要执行查询时，切换到 SQL 编辑器。
 
-- 按名称搜索表和视图，查看字段名、类型、是否为空及主键；
-- 直接选择表分页浏览真实数据，按字段排序并搜索关键词；
-- 从“表数据差异”选择两份数据库中的表，以单列或组合键比较新增、删除及字段修改，筛选差异类型并导出 CSV；
-- 按字段筛选空值或指定值，并将当前筛选结果导出为 CSV；
-- 在表详情中按等于、包含、数值范围、日期文本范围及空值筛选记录，多个条件取交集；
-- 在表详情页查看字段分布，按字段名搜索，并下载空值比例、唯一值、数值范围和文本常见值统计 CSV；
-- 选择结果列、排序和分页，查看带参数的实际 SQL，并将全部匹配记录导出为 CSV；
-- 在记录详情中打开外键指向的记录，也可查看引用当前记录的记录；
-- 对具有唯一定位键的记录进入编辑模式，修改文本、数字、空值或布尔值，先查看字段级前后值，再确认写入并查看更新后的记录与受影响行数；
-- 在记录详情中预览字段修改，查看前后差异并生成可复制的 `UPDATE`、`INSERT` 或 `DELETE` SQL；
-- 在“结构图”中缩放、按表名搜索，查看字段、主键、索引与外键关系；没有显式外键的表也完整展示，可直接打开表数据或 SQL 编辑器，并导出 SVG、HTML；
-- 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史；点击“查看查询计划”可按父子关系浏览 SQLite 实际返回的步骤、查看全表扫描和索引使用，并展开原始计划文本；也可收藏带中文名称与备注的常用 SQL，稍后再次执行；
-- 从表名与字段生成基础查询，定位 SQL 错误，并将完整查询结果导出为 CSV、JSON 或 Markdown；
-- 从当前查询结果选择横轴、纵轴和聚合方式，预览柱状图、折线图或散点图，并下载 PNG 图片；
-- 在“查询笔记”中创建、编辑、复制和删除具名 SQL 查询，保存命名参数的中文说明，再次打开时填写参数即可运行并下载结果；
-- 普通浏览、分析和查询使用只读连接；只有确认记录编辑时才会执行写入。
-
-无需编写 SQL：打开数据库后，在左侧选择表即可逐页查看数据。在排序字段下拉框选择字段和顺序，在关键词框输入内容搜索整张表；需要缩小结果时，选择字段并设置空值或指定值条件，再下载当前筛选结果的 CSV。
-
-服务只监听本机。终端显示地址和退出方式；关闭终端中的进程即可停止网页。
-
-## 直接浏览与筛选订单
-
-生成订单筛选示例数据库并打开：
-
-```bash
-python examples/row_filter/create_demo.py
-sqlite-scout open examples/row_filter/orders.db
-```
-
-如果只是临时查看数据，在表列表中选择 `orders` 即可直接浏览记录，无需编写 SQL。表格支持分页、按字段排序和关键词搜索；选择字段后可筛选空值或指定值，并下载当前筛选结果的 CSV。
-
-在表详情中也可以组合条件：选择 `customer_name`，比较方式选“包含”并输入 `林`；再为 `amount` 添加 `200` 到 `600` 的范围条件，为 `remark` 添加“为空”条件。多个条件取交集。结果可以选择展示列、按字段升序或降序，并逐页浏览。面板会显示查询 SQL 和绑定参数，下载 CSV 时会导出所有匹配记录，不受当前页限制。
-
-也可以用同一组条件执行命令行筛选，或直接导出完整结果：
-
-```bash
-sqlite-scout filter examples/row_filter/orders.db orders \
-  --contains customer_name=林 --range amount=200,600 --null remark \
-  --columns order_id,customer_name,amount,remark --sort amount --page 2 --page-size 25
-
-sqlite-scout filter examples/row_filter/orders.db orders \
-  --contains customer_name=林 --range amount=200,600 --null remark \
-  --columns order_id,customer_name,amount,remark --sort amount \
-  --csv 筛选订单.csv
-```
-
-数值范围按 SQLite 数值比较规则执行。日期范围把字段值当作文本比较，不会自动解析或规范化日期；只有采用统一且可按字典序排序的格式（例如 `YYYY-MM-DD`）时，文本范围才等同于日期先后顺序。空值条件匹配 SQL `NULL`，不匹配空字符串。
-
-## 保存与恢复常用表格视图
-
-在数据表页面设置筛选条件和关键词，在“排序字段”“顺序”中选择排序方式，并在“展示列”中勾选字段、使用字段旁的上移和下移按钮调整列顺序。点击“保存当前视图”并输入名称，即可把当前表格浏览方式加入左侧“常用视图”列表。列表会显示视图名称、所属数据表及筛选摘要。
-
-用订单示例创建两个不同的常用视图：
-
-```bash
-python examples/row_filter/create_demo.py
-sqlite-scout open examples/row_filter/orders.db
-```
-
-在网页中选择 `orders` 表，添加“客户名称包含 `林`”“金额范围 `200` 到 `600`”和“备注为空”三个条件，按 `amount` 降序排序，选择需要显示的列并调整列顺序。点击“保存当前视图”，输入名称“林姓高金额订单”。然后将筛选条件改为 `status` 等于“待付款”，调整排序和展示列后再次保存，名称可用“待付款订单”。
-
-重新打开数据库后，左侧“常用视图”会列出该数据库的视图及其表名和筛选摘要。点击视图名称即可切换到对应数据表并恢复筛选条件、关键词、排序、可见列及其顺序；页面会标明当前使用的视图。使用“重命名”可修改名称，使用“删除”可移除视图。视图按数据库文件分别保存在 SQLite Scout 的本地应用数据中，不会写入源数据库。重启服务后再次打开同一个 `orders.db`，两个视图仍可一键恢复；打开其他数据库时，列表会显示该数据库自己的视图。
-
-真实 SQLite 与本地网页服务的保存视图验收结果见[保存视图验收记录](docs/saved-views-acceptance.md)。
-
-## 字段分布与数据质量
-
-`profile` 可查看表行数及各字段的声明类型、SQLite 亲和类型、实际存储类型、空值数量与比例、唯一值数量、数值最小值和最大值，以及出现频率最高的 10 个文本值。空值比例按表总行数计算，唯一值数量不计 `NULL`，数值范围仅统计实际存储为整数或实数的值，文本常见值包含空字符串。命令行支持导出 CSV；本地网页的表详情页也提供“字段分析”入口，可按字段名搜索并下载 CSV。整个分析以只读方式访问数据库。
-
-仓库已附带 `examples/data_profile/orders.sqlite` 示例数据库，包含整数、实数、文本、重复值和空值。查看 `orders` 表并导出 CSV：
-
-```bash
-sqlite-scout profile examples/data_profile/orders.sqlite --table orders
-sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv /tmp/orders-profile.csv
-```
-
-运行 `python examples/data_profile/create_demo.py` 可重新生成该示例数据库。
-
-也可以在网页中查看字段概览：
-
-```bash
-sqlite-scout open examples/data_profile/orders.sqlite
-```
-
-打开 `orders` 表详情后选择“字段分析”，可搜索字段、查看统计并下载 CSV。安装项目后，仓库提供的真实命令冒烟脚本会运行 CLI、启动本地网页，并核对字段统计、CSV 导出和源数据库未被修改：
-
-```bash
-python examples/data_profile/smoke.py
-```
-
-## 分组汇总
-
-在表详情中打开“分组汇总”，选择一个或两个分组字段，再选择记录数、指定字段的非空计数、合计或平均值。结果可按列排序、复制生成的只读 SQL，并下载完整汇总 CSV。分组字段的 `NULL` 会作为独立分组显示；记录数统计全部行，非空计数、合计和平均值按 SQLite 规则忽略聚合字段中的 `NULL`。
-
-仓库提供可重复生成的原创订单数据库，包含多个地区、多种商品，以及缺失的地区、商品和金额：
-
-```bash
-python3 examples/group_summary/create_demo.py
-sqlite-scout open examples/group_summary/orders.db
-```
-
-在网页中打开 `orders` 表的详情，选择 `region` 和 `product` 分组，再统计订单数、金额合计和金额平均值。空地区与空商品也会出现在汇总结果中。
-
-同一汇总也可以从命令行生成，并将完整结果导出为 CSV：
-
-```bash
-sqlite-scout summarize examples/group_summary/orders.db orders \
-  --group-by region --group-by product \
-  --count --sum amount --avg amount \
-  --csv /tmp/orders-summary.csv --show-sql
-```
-
-使用 `--count-non-null amount` 可统计金额非空的订单数。网页与 CLI 展示的 SQL 都可以直接执行并用于核对汇总结果。
-
-## 浏览外键关联
-
-SQLite Scout 使用数据库中声明的外键展示关联入口。浏览表格时，点击外键单元格即可打开对应记录；单列和复合外键都受支持。记录详情会分别列出本记录引用的目标记录，以及引用本记录的表和匹配记录数。点击任一关系入口可打开按外键映射筛选的关联记录表，再打开其中一行即可继续浏览。返回后，原表格的筛选条件、排序、页码和位置会恢复。
-
-外键中任一字段为空时，不会匹配到目标记录。数据库中存在但未匹配目标的外键值会显示为空关联，反向引用数量为 0。关联列表可以分页，并可展开查看实际查询条件。整个浏览过程使用只读数据库连接。
-
-数据库没有声明外键时，记录详情会明确提示没有已发现的关联关系；不会根据相同或相似的字段名自动推测。需要浏览未声明的关系时，可在“手动配置关联”中选择另一张表，再逐组指定当前记录字段与关联表字段的对应关系；复合字段映射也可以保存。页面会标记关系来自“数据库外键”还是“用户指定”。手动配置保存在数据库旁的独立 `<数据库文件名>.sqlite-scout.json` 文件中，源数据库仍以只读方式打开。
-
-生成客户、订单和订单明细示例数据库并立即打开网页：
-
-```bash
-python3 examples/related_rows/create_demo.py && sqlite-scout open examples/related_rows/shop.db
-```
-
-示例库包含客户、订单、订单明细和未声明外键的旧系统订单。`orders` 使用指向 `customers` 复合主键的复合外键。订单 5001 关联客户林晓（上海）和 2 条明细，该客户还有 2 条订单。完整往返流程如下：
-
-1. 在 `orders` 表找到订单 5001，点击该行的“查看”打开订单详情。
-2. 在“关联记录”中打开“当前记录引用”的 `customers` 关系，关联列表中会定位到客户 101、林晓（上海）。点击该行“查看”进入客户详情；映射会显示 `customer_id → customer_id` 和 `customer_region → region`。
-3. 点击“返回关联记录列表”，再点击“返回记录详情”回到订单 5001。随后打开“引用当前记录”的 `order_items` 关系，即可查看该订单的两条明细：轻量帆布包和木纹保温杯。
-
-订单 5998 用于检查空外键，订单 5999 用于检查外键值没有对应客户时的空关联。成都客户用于检查没有引用记录时数量为 0。
-
-演示库可随时重新生成，生成器帮助使用简体中文：
-
-```bash
-python3 examples/related_rows/create_demo.py --help
-python3 examples/related_rows/create_demo.py
-```
-
-手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留。完整页面操作步骤与本轮浏览器实测记录见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。
-
-## 在记录详情中直接编辑单条记录
-
-打开数据库后，在表格中选择一条记录并进入“记录详情”。具备唯一定位字段的记录会提供编辑入口。进入编辑模式后，可修改文本、整数、小数、空值及布尔值；提交前页面会按字段列出原值和新值，便于逐项核对。确认后，SQLite Scout 会对当前数据库执行 `UPDATE`，提示实际受影响的记录数，并重新读取和显示已更新的真实记录。没有可唯一定位字段的记录不会显示此编辑入口。
-
-可用内置订单示例试用：
-
-```bash
-sqlite-scout demo
-```
-
-在网页中打开 `customers` 表并进入一条客户记录的详情，选择编辑，将 `city` 改为“南京”，检查变更预览后确认。详情页会显示更新后的城市，并提示受影响记录数。修改会直接写入 `examples/shop.sqlite`，再次打开数据库仍可查到该值。
-
-## 生成可复制的数据修改 SQL
-
-记录详情提供字段修改预览。编辑字段后，页面会并排显示原值和预览值，并根据记录的真实主键生成 `UPDATE`；没有主键的表会使用 SQLite `rowid` 定位当前记录。预览新增记录时，可以从表结构生成 `INSERT` 模板；查看现有记录时，也可以生成对应的 `DELETE`。每种语句都可一键复制。
-
-这些操作只在网页中生成 SQL，不会执行写入，也不会改变当前打开的数据库文件。复制语句后，请自行检查内容，再粘贴到你选择的 SQLite 工具中执行。下面用订单示例查看一条客户记录并预览城市字段修改：
-
-```bash
-sqlite-scout demo
-```
-
-在网页左侧打开 `customers` 表，点击一条记录进入“记录详情”，将 `city` 字段改为 `TEXT:南京` 并检查前后值与生成的 `UPDATE`。文本值使用 `TEXT:` 前缀；整数、小数可直接输入，或分别写成 `INTEGER:12`、`REAL:1.25`；输入 `NULL` 表示空值，二进制值可写成 `BLOB:` 加 Base64 内容。新增记录模板会以 `NULL` 填充可写字段，若字段有 `NOT NULL` 约束或其他必填要求，请先在模板中补上合适的值。
-
-如果要手动执行，可在另一个终端中打开示例数据库：
-
-```bash
-sqlite3 examples/shop.sqlite
-```
-
-将复制的语句粘贴到 `sqlite3` 提示符中执行。新增记录时，在表详情中生成并复制 `INSERT` 模板；删除语句则从相应的记录详情生成。生成的语句以当前表结构和记录定位值为依据，执行前仍应核对目标数据库、主键条件和字段值。
-
-## 一键查看数据库结构图
-
-打开数据库后，点击网页导航中的“结构图”，即可浏览全部用户表、字段、主键、索引和数据库声明的外键关系。结构图保留没有显式外键的表，并标明独立表；不会根据字段名称猜测关系。即使整个数据库没有外键，也能通过结构图了解各表的字段和索引。
-
-用内置的多表订单示例试用：
-
-```bash
-python examples/related_rows/create_demo.py
-sqlite-scout open examples/related_rows/shop.db
-```
-
-在浏览器中打开 `http://127.0.0.1:8765/schema-diagram/`。搜索框按表名查找，缩放按钮可调整图的大小；点击表节点可查看字段详情和索引。选择 `orders` 后，点击“打开表数据”浏览订单，或点击 SQL 编辑器入口打开预填查询。示例中的 `legacy_orders` 没有声明外键，因此显示为独立表。网址追加 `?table=orders` 可在打开时直接选中订单表。
-
-也可以用专用命令启动网页并直接打开结构图：
-
-```bash
-sqlite-scout schema-diagram examples/related_rows/shop.db --table orders
-```
-
-终端提示服务地址和退出方式；添加 `--no-browser` 可只启动服务，添加 `--port 8766` 可更换端口。
-
-页面支持下载 SVG 和 HTML。也可以从 CLI 导出：
-
-```bash
-# 导出可缩放、搜索和查看字段的离线网页，并预先选中 orders。
-sqlite-scout schema-diagram examples/related_rows/shop.db --html /tmp/shop-结构图.html --table orders
-
-# 导出可嵌入文档的 SVG 矢量图。
-sqlite-scout schema-diagram examples/related_rows/shop.db --svg /tmp/shop-结构图.svg
-
-sqlite-scout schema-diagram --help
-```
-
-HTML 文件直接用浏览器打开即可离线搜索、缩放、查看字段和索引，并再次下载 SVG。导出的 HTML、SVG 中，表数据和 SQL 编辑器链接指向 `http://127.0.0.1:8765`，需要该端口正在运行同一数据库的网页服务；服务使用其他端口时，在 CLI 导出命令中添加相同的 `--port`，例如 `--port 8766`。导出使用只读连接，不会更改源数据库。原有 `diagram`、`关系图` 命令以及 `/relationship-diagram/` 地址继续可用。
-
-本轮结构图的真实数据库和浏览器核对记录见[结构图浏览验收记录](docs/schema-diagram-acceptance.md)。早期关系图记录见[关系图浏览验收记录](docs/relationship-diagram-acceptance.md)。
-
-## 生成可搜索的 SQLite 数据字典
-
-`data-dictionary` 从现有 SQLite 文件读取数据结构，集中列出表、字段声明类型、主键、非空约束、默认值、索引和外键关系。命令行可以搜索表名或字段名并导出 Markdown；本地网页提供相同的搜索和 Markdown 下载功能，每个字段旁也可复制字段信息。数据库以只读方式打开。
-
-用仓库中的多表示例生成字典：
-
-```bash
-python examples/related_rows/create_demo.py
-
-# 在终端查看完整数据字典，或按表名、字段名筛选
-sqlite-scout data-dictionary examples/related_rows/shop.db
-sqlite-scout data-dictionary examples/related_rows/shop.db --search customer
-
-# 导出完整 Markdown 字典；也可把 --markdown 的值设为 - 写入标准输出
-sqlite-scout data-dictionary examples/related_rows/shop.db --markdown docs/database-schema.md
-```
-
-Markdown 按表分节，字段表包含名称、声明类型、主键/非空约束和默认值；其后列出索引名称、唯一性及字段，并在文末汇总表间外键关系。`--search` 可按表名或字段名过滤输出，和 `--markdown` 一起使用时会导出筛选后的字典。旧命令 `catalog` 和 `schema-catalog` 仍可使用，例如：
-
-```bash
-sqlite-scout catalog examples/related_rows/shop.db --search customer
-sqlite-scout schema-catalog examples/related_rows/shop.db --markdown docs/database-schema.md
-```
-
-需要在网页中搜索或复制字段信息时，打开数据库后从顶部导航选择“结构说明”（`/schema-catalog/`）。搜索框会按表名或字段名过滤；点击字段旁的复制按钮可复制该字段的名称、类型、主键、非空约束和默认值。点击“下载 Markdown”可保存完整字典，下载地址为 `/schema-catalog/markdown`。也可以启动本地网页浏览同一个示例：
-
-```bash
-sqlite-scout open examples/related_rows/shop.db
-```
-
-## 比较两个 SQLite 数据库的表结构
-
-`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示报告，也可以导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
-
-先生成两份可重复使用的迁移前后示例文件。`orders` 表在迁移前含有 `legacy_note` 字段，在迁移后改为 `channel` 字段：
-
-```bash
-python examples/snapshot_diff/create_demo.py
-```
-
-CLI 可直接查看差异并导出报告：
-
-```bash
-sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db
-sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
-  --csv /tmp/schema-diff.csv --html /tmp/schema-diff.html
-```
-
-网页比较可使用任意两份本地 SQLite 文件。启动本地服务后，从顶部导航进入“结构比较”，分别选择迁移前和迁移后的文件，再点击“比较结构”。页面按表展示差异，可通过“变化类型”筛选有变化的表、字段变化、索引变化、新增表、删除表、无变化表或全部表。展开表后可逐项查看字段和索引定义的前后值，表字段顺序变化也会单独列出。字段和索引差异行的前后值分别链接到对应上传文件的只读结构说明目录，表级也提供前后两份结构入口；目录定位到相应的表、字段或索引，供核对具体定义。页面始终使用本次选择的两份文件作为比较和详情来源，不依赖启动服务时打开的数据库。结果还可以下载 CSV 或 HTML 报告。
-
-```bash
-sqlite-scout open examples/snapshot_diff/before.db
-```
-
-打开网页顶部的“结构比较”后，以上传文件选择框分别载入 `before.db` 和 `after.db`。本机服务只在比较期间临时保存上传文件，完成后立即清理；结构说明使用独立的内存结构快照，不保存表内数据。每个服务进程最多保留最近 16 次比较、30 分钟内的快照，服务重启或快照过期后请重新比较。比较以只读方式访问原文件。
-
-可以运行结构比较的 CLI/HTTP 冒烟和真实浏览器冒烟：
-
-```bash
-python scripts/smoke_schema_compare.py
-PYTHONPATH=src python -m unittest discover -s tests -p 'test_schema_compare.py'
-python -m pip install playwright
-python -m playwright install chromium
-python scripts/smoke_schema_compare_browser.py
-```
-
-CLI/HTTP 脚本会创建真实 SQLite 文件并检查结构差异、CSV/HTML 报告和源文件哈希。单元测试覆盖网页上传比较及报告导出。Chromium 脚本会操作上传控件、切换变化类型筛选、核对字段前后值，并验证差异详情跳转和源文件只读保护。
-
-## 比较数据库结构和表数据
-
-`schema-compare` 只比较数据库结构。`database-compare` 同时汇总结构和可匹配表的数据差异，适合核对备份、迁移结果和应用升级。它会列出新增、删除及字段定义或顺序变化的表，并比较同名表中的新增行、删除行和字段值变化。省略 `--table` 时会检查所有表。同名表具有共同主键时会自动比较记录，没有可用主键的表仍会显示结构和行数，也可以用 `--key` 指定唯一匹配字段。输入数据库以只读模式打开。
-
-仓库提供可重复生成的真实 SQLite 示例。以下命令查看全部结构和数据差异，再导出 `orders` 表的 CSV 或离线 HTML 报告：
-
-```bash
-python examples/snapshot_diff/create_demo.py
-sqlite-scout database-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db
-sqlite-scout database-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
-  --table orders --csv /tmp/orders-diff.csv
-sqlite-scout database-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
-  --table orders --key orders=order_id --html /tmp/orders-diff.html
-```
-
-`--table` 可重复使用来限制比较范围。`--key 表=字段` 可为没有可用主键的表指定唯一匹配字段，复合键用逗号分隔。若匹配键包含重复值，命令会报告问题并跳过该表的行匹配。CSV 使用 UTF-8 编码，每个变化字段各占一行，包含变化类型、匹配键、字段名和前后值。
-
-`diff` 是 `database-compare` 的兼容命令，参数和结果相同，已有脚本可以继续使用：
-
-```bash
-sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.db --table orders --csv /tmp/orders-diff.csv
-```
-
-运行 `sqlite-scout open` 后，可从顶部导航进入“数据库比较”（`/database-compare/`）。选择两份 SQLite 文件后，页面会显示新增、删除及字段变化的表；选择同名表后，可按共同主键或手动指定两侧共有的字段查看行差异，并下载当前筛选结果的 CSV。页面在本机临时读取上传文件，比较完成后清理临时文件，原数据库保持不变。
-
-## 按键比较两份快照中的表数据
-
-`compare` 按唯一键比较两份 SQLite 文件中的同一张表，也支持两侧表名不同。选择两侧都存在、非空且唯一的字段作为行键后，可查看新增、删除和修改记录；展开差异可逐字段核对前后值。若字段只在一侧存在或字段定义变化，命令和页面会单独提示表结构差异；只有同名共有字段参与修改判断。比较过程以只读方式打开输入文件，不会生成或执行修改数据库的 SQL。CSV 使用 UTF-8 编码；SQL `NULL` 显示并导出为 `（SQL NULL）`，与文本值 `NULL`、空字符串及不存在的整行区分。
-
-`table-data-diff` 提供选择两侧表名和参与比较公共列的独立工作流。键可由一列或多列组成，必须在两张表中都非空且唯一；普通比较列中的 `NULL` 与 `NULL` 相同，`NULL` 与非空值则算作修改。网页可从导航中的“表数据差异”打开，也可直接访问 `/table-data-diff/`。以下样例包含中文、空值、各一条新增和删除记录，以及两条修改记录；`门店` 和 `单号` 单独都不能唯一定位记录，因此需要用组合键比较：
-
-```bash
-python3 examples/table_data_diff/create_demo.py
-sqlite-scout table-data-diff examples/table_data_diff/before.db examples/table_data_diff/after.db \
-  --before-table 订单 --after-table 订单 --key 门店,单号 --csv /tmp/订单差异.csv
-```
-
-也可只比较或导出特定字段，并按差异类型筛选：
-
-```bash
-sqlite-scout table-data-diff examples/table_data_diff/before.db examples/table_data_diff/after.db \
-  --before-table 订单 --after-table 订单 --key 门店,单号 \
-  --column 状态 --column 备注 --type 修改 --csv /tmp/订单修改.csv
-```
-
-匹配键重复或包含空值时，程序会拒绝比较并提示重新选择键，避免把不同记录错误地配对。普通字段中的 SQL `NULL` 会按 SQLite 空值处理，不会与文本 `NULL` 或空字符串混淆。原有 `compare`/`table-compare` 命令继续可用。
-
-仓库附带联系人前后快照：`examples/before.db` 中 `id=2` 会被删除，`id=4` 会被新增，`id=1` 的 `status` 和 `note` 会修改。可运行以下命令重新生成样例并逐项查看差异：
-
-```bash
-python3 examples/create_contacts_demo.py
-PYTHONPATH=src python3 -m sqlite_scout compare examples/before.db examples/after.db \
-  --table contacts --key id --csv /tmp/contacts-diff.csv
-```
-
-`--type 新增`、`--type 删除` 或 `--type 修改` 可只查看一种差异；键值必须在两侧表中都存在、非空且唯一。若键为空或重复，命令和页面会说明无法可靠对应记录的原因。`--table` 指定变化前的表，变化后的表默认同名；名称不同则额外指定 `--after-table`。
-
-要在网页中比较这两份样例，先运行 `sqlite-scout open examples/before.db`，再打开“表数据比较”页面（`/table-compare/`），分别选择 `examples/before.db` 和 `examples/after.db`、两边的 `contacts` 表及 `id` 匹配字段。页面按新增、删除和修改分类展示差异，高亮字段前后值，并可下载 CSV。旧命令 `table-compare` 仍可用，与 `compare` 参数相同。
-
-也可用含独有字段的订单快照查看结构差异提示：
-
-```bash
-python3 examples/table_compare/create_demo.py
-PYTHONPATH=src python3 -m sqlite_scout compare examples/table_compare/before.db \
-  examples/table_compare/after.db --table orders --key id --type 修改
-```
-
-## 命令行查询与导出
-
-不启动网页也可以在终端执行查询。可直接输入 SQL，也可以根据表和字段生成基础查询：
-
-```bash
-sqlite-scout query examples/shop.sqlite "SELECT name FROM customers ORDER BY id"
-sqlite-scout query examples/query_notebook/orders.sqlite \
-  --table orders --columns order_id,customer_id,order_date,total_amount \
-  --page 2 --page-size 2
-```
-
-结果以分页表格显示，并报告执行耗时。网页的 SQL 编辑器提供相同的只读查询能力，支持翻页、查看历史记录、重新打开历史 SQL，以及从当前表或字段生成查询；SQL 语法错误会显示错误位置，便于返回编辑器修正。
-
-在 SQL 编辑器的“已保存查询”区域可为当前 SQL 创建具名查询，并为 `:customer_id`、`:start_date` 等 SQLite 命名参数填写中文说明。以后从列表打开查询，填写生成的参数输入项后即可运行；修改名称并保存可完成重命名，也可删除查询。参数值通过 SQLite 绑定传入，已保存查询存放在 SQLite Scout 本机数据目录，应用重启后仍可打开。
-
-运行查询后，结果表提供“下载 CSV”“下载 JSON”和“下载 Markdown”按钮。下载前会显示最近一次成功运行的 SQL、查询参数（如有）、完整结果行数、文件名以及浏览器下载位置；检查信息后点击“确认下载”。导出时会使用最近一次运行的 SQL 和参数重新执行查询，编辑器草稿不会改变导出内容；如果确认下载前数据库内容发生变化，实际文件的行数和内容可能随之变化。分页只影响网页展示，导出会从头读取完整结果。
-
-SQL 查询以只读方式执行，导出采用流式写入，不会把全部结果留在内存中。三种格式都保留结果列顺序和中文内容。CSV 使用带 UTF-8 BOM 的文件，便于电子表格识别中文；CSV 中 SQL `NULL` 写为空单元格。JSON 使用 `{"columns": [...], "rows": [...]}` 结构，并将 SQL `NULL` 写为 `null`。Markdown 生成表格，SQL `NULL` 显示为 `NULL`，同时转义单元格中的管道符、换行和 HTML 特殊字符。无论结果有多行，行数都是导出开始前通过只读查询完整统计的。
-
-CLI 可使用 `--export 文件` 导出完整结果，支持 `csv`、`json` 和 `markdown`（也接受 `md`）：
-
-```bash
-python examples/query_notebook/create_demo.py
-sqlite-scout query examples/query_notebook/orders.sqlite \
-  "SELECT order_id, customer_name, status, total_amount FROM orders JOIN customers USING (customer_id) ORDER BY order_id" \
-  --export /tmp/客户订单.csv --format csv
-sqlite-scout query examples/query_notebook/orders.sqlite \
-  "SELECT order_id, customer_name, status, total_amount FROM orders JOIN customers USING (customer_id) ORDER BY order_id" \
-  --export /tmp/客户订单.json --format json
-sqlite-scout query examples/query_notebook/orders.sqlite \
-  "SELECT order_id, customer_name, status, total_amount FROM orders JOIN customers USING (customer_id) ORDER BY order_id" \
-  --export /tmp/客户订单.md --format markdown
-```
-
-导出前，CLI 会显示当前 SQL、参数（如有）、完整结果行数、文件名和输出位置；随后使用该 SQL 和参数重新执行查询，若数据库在这段时间内发生变化，实际文件的行数和内容可能随之变化。完成后报告实际导出的行数与格式。未指定 `--format` 时按扩展名推断 `.json`、`.md` 或 `.markdown`，其他扩展名默认 CSV；显式格式优先。现有 `--csv 文件` 和 `--output 文件` 参数继续可用，也可配合 `--format` 导出其他格式。CLI 和网页都可以查看历史查询并通过编号重新打开。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。更多数据说明见[客户订单参数查询示例](examples/query_notebook/README.md)。
-
-## 查看 SQL 查询计划
-
-查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。网页在“SQL 查询”中使用当前打开的连接和参数值分析，不会执行建索引，也不会自动修改数据库。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重）。计划描述的是 SQLite 为当前 SQL 选择的执行方式；它不会自动改写查询。
-
-在网页 SQL 编辑器中输入带命名参数的只读查询，填写参数，再点“查看查询计划”。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
-
-```sql
-SELECT order_id, customer_name, total_amount
-FROM orders
-WHERE customer_id = :customer_id;
-```
-
-结果树中可以展开步骤查看 SQLite 原始文本；`SCAN` 会标出扫描目标，`SEARCH` 会显示 SQLite 实际使用的索引名称。修改参数后再次查看计划，会按新参数重新分析。SQLite 的计划选择会受版本、表结构和统计信息影响，因此应以页面展示的原始计划为准。
-
-也可以在 CLI 查询后添加 `--explain` 查看计划，并用重复的 `--param 名称=JSON值` 绑定命名参数。下面使用同一张订单表和同一条参数查询，对比创建 `customer_id` 索引前后的结果。先生成数据库并分析无索引计划：
-
-```bash
-python examples/query_plan/create_demo.py
-sqlite-scout query examples/query_plan/orders.sqlite \
-  "SELECT order_id, customer_name, total_amount FROM orders WHERE customer_id = :customer_id" \
-  --param customer_id=37 --explain
-```
-
-此时计划会显示扫描 `orders`。保持数据库不变，执行示例脚本显式创建 `idx_orders_customer_id`，然后用同一 SQL 和参数再次分析；计划会显示通过该索引检索。创建索引需要由用户明确执行，SQLite Scout 不会替用户建索引。可在网页中打开同一数据库并用“查看查询计划”对照：
-
-```bash
-python examples/query_plan/create_index.py
-sqlite-scout query examples/query_plan/orders.sqlite \
-  "SELECT order_id, customer_name, total_amount FROM orders WHERE customer_id = :customer_id" \
-  --param customer_id=37 --explain
-sqlite-scout open examples/query_plan/orders.sqlite
-```
-
-示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。CLI 和网页查询计划均不会创建索引，普通 SQL 查询也保持只读。
-
-## 把查询结果绘成图表
-
-查询结果表上方提供图表预览。运行 SQL 后选择横轴字段、纵轴字段和图表类型，可在柱状图、折线图和散点图之间切换；柱状图和折线图还可选择计数、求和或平均值聚合。图表直接使用当前 SQL 查询结果，切换字段或统计方式会立即更新预览。选择“返回结果表”可继续查看原始查询行，选择“下载 PNG”可保存图片用于报告或分享。
-
-例如，使用订单示例数据库运行每日订单金额查询：
-
-```sql
-SELECT order_date, total_amount
-FROM orders
-ORDER BY order_date
-```
-
-将 `order_date` 设为横轴、`total_amount` 设为纵轴，选择折线图和求和，即可查看每日金额趋势。将横轴改为 `status` 并选择柱状图，可按订单状态汇总；计数统计每个类别的行数，平均值计算每组数值的平均值。散点图按查询结果中的数值字段逐行绘制，可用于查看两个数值列之间的分布关系。
-
-图表预览使用当前页中的查询结果行，翻页后会按新的一页重新绘制；如果 SQL 已经进行了聚合，图表会继续以查询返回的行绘制。生成订单查询示例库并打开网页：
-
-```bash
-python examples/query_notebook/create_demo.py
-sqlite-scout open examples/query_notebook/orders.sqlite
-```
-
-网页顶部导航选择“SQL 查询”，粘贴查询并运行。图表区域提供字段、图表类型和聚合方式选择，下载的 PNG 与当前预览相同。
-
-CLI 也可以用只读查询导出独立 SVG 文件。先运行 `sqlite-scout demo` 创建并打开订单示例数据库；服务启动后，在另一个终端运行下面的命令：
-
-```bash
-sqlite-scout chart examples/shop.sqlite \
-  "SELECT order_date, total_amount FROM orders ORDER BY order_date" \
-  --category order_date --value total_amount --type line \
-  --output orders-trend.svg
-```
-
-`--category` 和 `--value` 指定查询结果中的列名。`--type` 可设为 `bar`（柱状图）、`line`（折线图）或 `scatter`（散点图）；`--aggregation` 可设为 `count`（计数）、`sum`（求和）或 `average`（平均值），计数时可以省略 `--value`。CLI 默认读取前 1000 行，可通过 `--max-rows` 调整；结果超过上限时会提示截断。CLI 导出 SVG，网页可下载 PNG。
-
-## 收藏并再次运行常用 SQL
-
-在网页顶部导航打开“SQL 查询”，运行只读 SQL 后，在编辑器下方点“新建收藏”，填写中文名称和备注，再点“保存收藏”。已有收藏可从列表选择，随后编辑 SQL、名称或备注并点“保存更新”；点“选择并运行”会在当前数据库重新执行所选 SQL，结果仍显示在 SQL 查询结果表中，可继续分页查看或导出。收藏支持删除。CLI 也能列出和维护收藏，并在指定数据库上运行收藏中的 SQL。
-
-启动示例数据库并打开网页：
-
-```bash
-sqlite-scout demo
-```
-
-在“SQL 查询”中运行下面的查询，将其保存为“客户名单”，备注填写“查看客户名称及编号”。关闭并重新打开 SQLite Scout 后，收藏仍保留；打开同一个或另一个数据库，再从收藏列表重新运行查询。收藏不绑定数据库，执行收藏时会使用当前打开数据库的只读连接。
-
-```sql
-SELECT id, name
-FROM customers
-ORDER BY id
-```
-
-CLI 可在查询成功后同时保存收藏，也可单独列出、编辑、删除和重新运行。重新运行时指定要查询的数据库；收藏不绑定数据库，执行仍通过只读查询入口，结果支持分页和 CSV、JSON 导出。
+也可以直接在终端查询。以下示例可用于 `sqlite-scout demo` 创建的数据库：
 
 ```bash
 sqlite-scout query examples/shop.sqlite \
-  "SELECT id, name FROM customers ORDER BY id" \
-  --save-as "客户名单" --note "查看客户名称及编号"
-
-sqlite-scout query-bookmark list
-sqlite-scout query examples/shop.sqlite --bookmark "客户名单"
-sqlite-scout query examples/shop.sqlite --bookmark "客户名单" --csv /tmp/customers.csv
-sqlite-scout query examples/shop.sqlite --bookmark "客户名单" --csv /tmp/customers.json --format json
-sqlite-scout query-bookmark edit "客户名单" --name "客户列表" --note "客户编号和名称"
-sqlite-scout query-bookmark delete "客户列表"
+  'SELECT id, name, city FROM customers ORDER BY id LIMIT 5'
 ```
 
-收藏保存在 SQLite Scout 的本机应用数据目录，不会写入正在查看的数据库。默认目录为 `$XDG_DATA_HOME/sqlite-scout`，未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/sqlite-scout`；设置 `SQLITE_SCOUT_DATA_DIR` 可指定其他存储目录。
-
-## 保存常用参数查询
-
-查询笔记适合重复运行的只读 SQL。在网页导航的“查询笔记”中可以创建、编辑、复制和删除查询，并保存名称、SQL 与命名参数的中文说明。参数使用 SQLite 的 `:参数名` 写法，网页会为每个参数生成输入项，并将输入值作为绑定参数传给 SQLite。参数值不会拼接进 SQL 文本。
-
-生成并打开客户订单示例数据库：
+其他常用入口：
 
 ```bash
-python examples/query_notebook/create_demo.py
-sqlite-scout open examples/query_notebook/orders.sqlite
-```
+# 搜索表名或字段名并生成 Markdown 数据字典
+sqlite-scout data-dictionary /path/to/your.sqlite --search customer
 
-打开网页导航中的“查询笔记”（`/query-notebook/`），新建“客户日期范围内的订单”，粘贴 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql)，并为 `customer_id`、`start_date`、`end_date` 分别填写客户编号、起始日期和截止日期的中文说明。将日期设为 `2025-03-01` 至 `2025-04-30`，客户编号 `101` 会返回林晓的 3 笔订单（5001、5002、5003）；改为 `102` 会返回周宁的 2 笔订单（5004、5005）。日期使用统一的 `YYYY-MM-DD` 格式，按 SQLite 文本顺序比较。关闭网页服务并重新运行 `sqlite-scout open` 后，这条查询仍会保留；网页结果支持分页、复制 SQL 和下载完整 CSV。
+# 查看指定表的字段分布
+sqlite-scout profile /path/to/your.sqlite --table customers
 
-查询笔记保存在 SQLite Scout 自己的本地数据中，不会写入示例数据库或正在查看的数据库。默认位置为用户数据目录；也可通过 `SQLITE_SCOUT_DATA_DIR` 指定存储目录。CLI 与网页共享查询定义和只读参数化执行实现。CLI 支持创建、编辑、复制、删除、列出和运行已保存查询；创建和编辑时可以重复使用 `--description 参数名=中文说明` 保存参数说明：
+# 比较两份数据库的结构和数据
+sqlite-scout diff before.sqlite after.sqlite
 
-```bash
-sqlite-scout query-notebook create --name "客户订单" \
-  --sql 'SELECT order_id, customer_id, customer_name, order_date, status, total_amount
-FROM orders JOIN customers USING (customer_id)
-WHERE orders.customer_id = :customer_id
-  AND order_date >= :start_date
-  AND order_date <= :end_date
-ORDER BY order_date, order_id' \
-  --description customer_id=客户编号 \
-  --description start_date=起始日期 \
-  --description end_date=截止日期
-sqlite-scout query-notebook list
-sqlite-scout query-notebook run examples/query_notebook/orders.sqlite "客户订单" \
-  --param customer_id=102 \
-  --param start_date=2025-03-01 \
-  --param end_date=2025-03-31 \
-  --csv /tmp/zhou-orders.csv
-
-# 查询名称或编号均可用于后续管理操作。
-sqlite-scout query-notebook edit "客户订单" --name "客户订单（已调整）" \
-  --sql "SELECT order_id FROM orders WHERE customer_id = :customer_id ORDER BY order_id" \
-  --description customer_id=客户编号
-sqlite-scout query-notebook copy QUERY_ID
-sqlite-scout query-notebook delete QUERY_ID
-```
-
-将 `QUERY_ID` 替换为列表中显示的查询 ID。查询笔记保存在本机应用数据目录，可通过 `SQLITE_SCOUT_DATA_DIR` 指定该目录。参数绑定与网页使用同一只读查询实现；不指定 `--csv` 时终端最多显示 1000 行，指定后会导出全部结果。
-
-查看所有参数：
-
-```bash
+# 查看所有命令及参数
 sqlite-scout --help
-sqlite-scout open --help
 sqlite-scout query --help
-sqlite-scout query-notebook --help
-sqlite-scout profile --help
-sqlite-scout diff --help
-sqlite-scout table-compare --help
-sqlite-scout table-data-diff --help
-sqlite-scout schema-compare --help
-sqlite-scout schema-diagram --help
-sqlite-scout chart --help
-sqlite-scout catalog --help
 ```
 
-## 从源码验证
+## 数据安全
 
-仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能、CLI、字段分析和查询笔记的重启持久化：
+普通浏览、分析和查询以 SQLite 只读连接打开数据库；SQL 查询也只接受只读语句。网页中的记录编辑是明确的例外：只有用户确认提交后才会写入数据库。建议在修改前备份重要数据。
 
-```bash
-python3 scripts/smoke_row_editor.py
-python3 scripts/smoke_change_sql_preview.py
-python3 scripts/smoke_sqlite_scout.py
-python3 examples/data_profile/smoke.py
-python3 scripts/smoke_query_notebook.py
-python3 scripts/smoke_query_charts.py
-python3 scripts/smoke_query_plan.py
-python3 scripts/smoke_query_plan_browser.py
-python3 scripts/smoke_schema_diagram_browser.py
-python3 scripts/smoke_table_compare.py
-python3 scripts/smoke_database_compare.py
-PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_diagram.py'
-PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_relationship_diagram.py'
-PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_catalog.py'
-```
+## 更多资料
 
-结构图浏览器冒烟会创建真实 SQLite 文件，实际操作结构图、搜索、缩放、字段详情、表数据与 SQL 编辑器跳转及文件导出，并检查没有外键的独立表。安装 Playwright 和 Chromium 后运行：
-
-```bash
-python3 -m pip install playwright
-python3 -m playwright install chromium
-python3 scripts/smoke_schema_diagram_browser.py
-```
-
-记录编辑冒烟脚本会复制真实 SQLite 示例库，在独立副本上启动网页服务，通过 HTTP 读取记录、预览字段变更并确认 `UPDATE`，随后使用 Python `sqlite3` 模块重新查询，核对修改值、详情响应和受影响行数。该脚本不会写入仓库中的示例库。
-
-数据修改 SQL 冒烟脚本会创建真实 SQLite 示例库、启动本地只读网页服务，通过网页接口读取记录并生成 `UPDATE`、`INSERT`、`DELETE`，再把语句应用到数据库副本中核对结果，同时确认源库哈希未变化。安装 Playwright 和 Chromium 后，添加 `--require-browser` 可进一步真实操作网页、检查字段差异与复制按钮：
-
-```bash
-python3 -m pip install playwright
-python3 -m playwright install chromium
-python3 scripts/smoke_change_sql_preview.py --require-browser
-```
-
-保存表格视图的浏览器脚本会用真实 SQLite 示例库创建筛选和列布局视图、切换到其他表，再重启网页服务并确认视图可恢复。运行前需安装 Playwright 和 Chromium；该流程也会在 CI 中执行：
-
-```bash
-python3 -m pip install playwright
-python3 -m playwright install chromium
-python3 scripts/smoke_saved_table_views_browser.py --require-browser
-```
-
-字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。结构图测试会创建包含多表、索引和外键的真实 SQLite 文件，检查结构读取、CLI SVG/HTML 导出、网页图、表浏览跳转及源库只读保护；还会创建没有外键的数据库，确认其独立表可正常展示。关系图测试覆盖旧入口；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
-
-查询计划浏览器脚本需要安装 Playwright 和 Chromium；它会在真实页面中输入命名参数、点击“查看查询计划”，并逐步核对索引创建前后的原始计划文本：
-
-```bash
-python3 -m pip install playwright
-python3 -m playwright install chromium
-python3 scripts/smoke_query_plan_browser.py
-```
-
-查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
-
-```bash
-python -m pip install playwright
-python -m playwright install chromium
-python scripts/smoke_query_notebook_browser.py
-```
-
-本轮查询笔记的 CLI、网页与浏览器实测结果见 [查询笔记验收记录](docs/query-notebook-acceptance.md)。
-
-真实浏览器展开修改记录、切换差异筛选并下载 CSV 的验收记录见 [快照差异浏览器验收记录](docs/snapshot-diff-browser-acceptance.md)。
-
-表数据比较的 CLI、网页与真实浏览器筛选及 CSV 验收结果见 [表数据比较验收记录](docs/table-compare-acceptance.md)。
-
-## 开发约定
-
-运行时只需要 Python 标准库和项目声明的轻量网页依赖。示例数据库与临时文件均可删除后重新生成；源码仓库不提交虚拟环境、构建产物或用户数据库。
+- [参数化查询笔记](docs/query-notebook-acceptance.md)
+- [查询结果导出](docs/query-export-acceptance.md)
+- [关系图与结构图](docs/relationship-diagram-acceptance.md) · [结构图浏览](docs/schema-diagram-acceptance.md)
+- [表数据比较](docs/table-compare-acceptance.md) · [关联记录浏览](docs/related-rows-browser-acceptance.md)
