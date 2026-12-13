@@ -54,6 +54,10 @@ jobs:
         run: python scripts/smoke_query_plan_browser.py --require-browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+      - name: 验证主编辑器保存参数查询、重开与导出
+        run: python scripts/smoke_saved_parameter_query.py
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证查询结果四种格式下载与 HTML 离线浏览
         run: python scripts/smoke_query_export_browser.py
         env:
