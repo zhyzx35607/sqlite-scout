@@ -35,6 +35,36 @@ def make_database(path: Path) -> None:
 
 
 class QueryExportTests(unittest.TestCase):
+    def test_csv_and_json_exports_encode_blob_values_consistently(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "binary.sqlite"
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE payloads (payload BLOB, empty_payload BLOB)")
+                connection.execute("INSERT INTO payloads VALUES (X'00FF', X'')")
+
+            with SQLiteReader(database) as reader:
+                runner = QueryRunner(reader)
+                csv_path = root / "payloads.csv"
+                json_path = root / "payloads.json"
+                sql = "SELECT payload, empty_payload FROM payloads"
+
+                self.assertEqual(runner.export(sql, csv_path, format="csv"), 1)
+                self.assertEqual(runner.export(sql, json_path, format="json"), 1)
+
+            with csv_path.open(encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(list(csv.reader(handle)), [["payload", "empty_payload"], ["00ff", ""]])
+            self.assertEqual(
+                json.loads(json_path.read_text(encoding="utf-8")),
+                {
+                    "columns": ["payload", "empty_payload"],
+                    "rows": [[
+                        {"$type": "blob", "base64": "AP8="},
+                        {"$type": "blob", "base64": ""},
+                    ]],
+                },
+            )
+
     def test_streams_all_formats_and_preserves_empty_chinese_and_markdown_values(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
