@@ -28,6 +28,7 @@ class QueryNotebookTests(unittest.TestCase):
         self.root = Path(self.temporary_directory.name)
         self.database_path = self.root / "orders.sqlite3"
         self.notebook_path = self.root / "data" / "query-notebook.sqlite3"
+        self.notebook_path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(self.database_path) as connection:
             connection.execute(
                 "CREATE TABLE orders "
