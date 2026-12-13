@@ -251,6 +251,12 @@ textarea { display: block; width: 100%; min-height: 104px; resize: vertical; pad
 .query-bookmark-controls .primary, .query-bookmark-fields .primary { border-color: var(--blue); background: var(--blue); color: #fff; }
 .query-bookmark-controls .danger { color: var(--red); }
 .query-bookmark-controls button:disabled { opacity: .5; cursor: default; }
+.query-bookmark-source-warning { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 9px; padding: 9px 10px; border: 1px solid #e4bc68; border-radius: 5px; background: #fff9e9; }
+.query-bookmark-source-warning p { margin: 0; color: #70520d; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.query-bookmark-source-warning.is-info { border-color: var(--line); background: #fff; }
+.query-bookmark-source-warning.is-info p { color: var(--muted); }
+.query-bookmark-source-warning button { border: 1px solid var(--blue); border-radius: 5px; padding: 7px 10px; background: var(--blue); color: #fff; font-size: 10px; font-weight: 650; cursor: pointer; }
+.query-bookmark-source-warning button:disabled { opacity: .5; cursor: default; }
 .query-bookmark-fields { margin-top: 8px; }
 .query-bookmark-fields input { min-width: 140px; flex: 1 1 190px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--ink); font: inherit; font-size: 11px; }
 .query-bookmark-fields input:focus, .query-bookmark-controls select:focus { outline: 2px solid #b8d8ef; outline-offset: 1px; }
@@ -373,6 +379,7 @@ footer { height: 36px; color: var(--muted); text-align: center; font-size: 10px;
   .query-history label { flex-basis: 100%; }
   .query-history select { flex: 1; min-width: 0; }
   .query-bookmark-controls, .query-bookmark-fields { align-items: stretch; }
+  .query-bookmark-source-warning { align-items: stretch; }
   .query-bookmark-controls > label, .query-bookmark-fields > label { flex-basis: 100%; }
   .query-bookmark-controls select, .query-bookmark-fields input { flex-basis: 100%; }
   .query-chart { padding: 10px; }

@@ -82,14 +82,88 @@ class QueryNotebookTests(unittest.TestCase):
         self.assertIsNone(reopened.get(original["id"]))
         self.assertEqual([query["name"] for query in reopened.list()], ["重点客户订单"])
 
+    def test_database_sources_scope_names_and_persist_across_reopen(self) -> None:
+        first_source = str((self.root / "first.sqlite3").resolve())
+        second_source = str((self.root / "second.sqlite3").resolve())
+        store = QueryNotebookStore(self.notebook_path)
+        first = store.create("客户查询", "SELECT 1", database_source=first_source)
+        second = store.create("客户查询", "SELECT 2", database_source=second_source)
+
+        self.assertEqual(first["database_source"], first_source)
+        self.assertEqual(second["database_source"], second_source)
+        self.assertIsNone(store.find("客户查询"))
+        self.assertEqual(store.find(first["id"])["id"], first["id"])
+        with self.assertRaisesRegex(ValueError, "查询名称已存在"):
+            store.create("客户查询", "SELECT 3", database_source=first_source)
+
+        copied = store.copy(first["id"])
+        self.assertEqual(copied["database_source"], first_source)
+        updated = store.update(copied["id"], "客户查询副本", "SELECT 4")
+        self.assertEqual(updated["database_source"], first_source)
+
+        reopened = QueryNotebookStore(self.notebook_path)
+        self.assertEqual(reopened.get(first["id"])["database_source"], first_source)
+        self.assertEqual(reopened.get(second["id"])["database_source"], second_source)
+        self.assertEqual(reopened.get(copied["id"])["database_source"], first_source)
+
+    def test_legacy_schema_migrates_to_source_scoped_names(self) -> None:
+        legacy_id = "legacy-query-id"
+        with sqlite3.connect(self.notebook_path) as connection:
+            connection.execute(
+                "CREATE TABLE saved_queries ("
+                "id TEXT PRIMARY KEY, "
+                "name TEXT NOT NULL COLLATE NOCASE UNIQUE, "
+                "sql TEXT NOT NULL, "
+                "parameter_descriptions TEXT NOT NULL, "
+                "note TEXT NOT NULL DEFAULT '', "
+                "source_bookmark_id TEXT UNIQUE, "
+                "created_at TEXT NOT NULL, "
+                "updated_at TEXT NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO saved_queries VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    legacy_id,
+                    "旧版客户查询",
+                    "SELECT 1",
+                    "{}",
+                    "保留备注",
+                    "legacy-bookmark-id",
+                    "2025-01-01T00:00:00+00:00",
+                    "2025-01-02T00:00:00+00:00",
+                ),
+            )
+
+        store = QueryNotebookStore(self.notebook_path)
+        migrated = store.get(legacy_id)
+        self.assertEqual(migrated["database_source"], "")
+        self.assertEqual(migrated["note"], "保留备注")
+        self.assertEqual(migrated["sql"], "SELECT 1")
+        self.assertEqual(migrated["created_at"], "2025-01-01T00:00:00+00:00")
+
+        source = str(self.database_path.resolve())
+        same_name_other_source = store.create("旧版客户查询", "SELECT 2", database_source=source)
+        self.assertEqual(same_name_other_source["database_source"], source)
+        with self.assertRaisesRegex(ValueError, "查询名称已存在"):
+            store.create("旧版客户查询", "SELECT 3")
+
+        reopened = QueryNotebookStore(self.notebook_path)
+        self.assertEqual(reopened.get(legacy_id)["database_source"], "")
+        self.assertEqual(reopened.get(same_name_other_source["id"])["sql"], "SELECT 2")
+
     def test_legacy_bookmarks_migrate_with_notes_and_remain_available(self) -> None:
         legacy = QueryBookmarkStore(self.notebook_path.with_name("query-bookmarks.sqlite3"))
-        original = legacy.create("旧订单查询", ORDER_QUERY, "按客户和日期筛选")
+        source = str(self.database_path.resolve())
+        original = legacy.create(
+            "旧订单查询", ORDER_QUERY, "按客户和日期筛选", database_source=source
+        )
         store = QueryNotebookStore(self.notebook_path)
 
         migrated = store.find("旧订单查询")
         self.assertEqual(migrated["sql"], ORDER_QUERY)
         self.assertEqual(migrated["note"], "按客户和日期筛选")
+        self.assertEqual(migrated["database_source"], source)
+        self.assertEqual(migrated["updated_at"], original["updated_at"])
         self.assertEqual(migrated["parameter_descriptions"], {
             "customer_id": "",
             "start_date": "",
@@ -156,6 +230,7 @@ class QueryNotebookTests(unittest.TestCase):
             )
             self.assertEqual(created.status_code, 201)
             query_id = created.get_json()["query"]["id"]
+            self.assertEqual(created.get_json()["query"]["database_source"], str(self.database_path.resolve()))
 
             # 构造新的应用实例，模拟程序关闭后再次启动。
             client = create_app(self.database_path).test_client()

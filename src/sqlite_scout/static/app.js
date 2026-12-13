@@ -9,6 +9,7 @@
   const recordPanel = $("#record-panel");
   const relatedPanel = $("#related-panel");
   const queryPanel = $("#query-panel");
+  const currentDatabaseSource = queryPanel.dataset.databaseSource || "";
   const groupSummaryPanel = $("#group-summary-panel");
   const profilePanel = $("#profile-panel");
   const summaryGroup1 = $("#summary-group-1");
@@ -50,6 +51,7 @@
   let latestRelatedPageRequest = 0;
   let latestSql = "";
   let latestQueryParameters = {};
+  let latestNotebookQueryId = null;
   let latestQueryResultRevision = 0;
   let latestQueryExportRequest = 0;
   let pendingQueryExport = null;
@@ -1737,7 +1739,7 @@
     queryError.classList.remove("hidden");
   };
 
-  const runQuery = async (requestedPage = 1, requestedSql = null, requestedParameters = null) => {
+  const runQuery = async (requestedPage = 1, requestedSql = null, requestedParameters = null, notebookQueryId = null) => {
     const request = ++latestQueryRequest;
     const sql = (requestedSql == null ? editor.value : requestedSql).trim();
     const parameters = requestedParameters == null ? collectQueryParameters() : requestedParameters;
@@ -1748,10 +1750,16 @@
     clearQueryError();
     showNotice("正在执行只读查询…");
     try {
-      const response = await fetch("/api/query", {
+      const route = notebookQueryId
+        ? `/query-notebook/api/query-notebook/${encodeURIComponent(notebookQueryId)}/run`
+        : "/api/query";
+      const body = notebookQueryId
+        ? { parameters, page: requestedPage, page_size: queryPageSize }
+        : { sql, parameters, page: requestedPage, page_size: queryPageSize };
+      const response = await fetch(route, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sql, parameters, page: requestedPage, page_size: queryPageSize }),
+        body: JSON.stringify(body),
       });
       const payload = await response.json();
       if (request !== latestQueryRequest) return;
@@ -1761,6 +1769,7 @@
       }
       latestSql = payload.sql || sql;
       latestQueryParameters = { ...parameters };
+      latestNotebookQueryId = notebookQueryId ? String(notebookQueryId) : null;
       latestQueryResultRevision += 1;
       ["#download-csv", "#download-json", "#download-markdown", "#download-html"].forEach((selector) => {
         $(selector).disabled = false;
@@ -1940,10 +1949,32 @@
 
   const updateQueryBookmarkControls = () => {
     const selected = Boolean(queryBookmarkSelect.value);
+    const query = queryBookmarksById.get(queryBookmarkSelect.value);
     $("#run-query-bookmark").disabled = !selected;
     $("#delete-query-bookmark").disabled = !selected;
     const updating = activeSavedQueryId && queryBookmarkSelect.value === activeSavedQueryId;
     $("#save-query-bookmark").textContent = updating ? "保存更改" : "保存查询";
+
+    const sourceNotice = $("#query-bookmark-source-warning");
+    const sourceMessage = $("#query-bookmark-source-message");
+    const runButton = $("#run-query-bookmark-current");
+    runButton.disabled = !selected;
+    sourceNotice.classList.toggle("hidden", !selected);
+    if (!selected || !query) {
+      sourceMessage.textContent = "";
+      return;
+    }
+
+    const savedSource = typeof query.database_source === "string" ? query.database_source : "";
+    const sameSource = Boolean(savedSource && currentDatabaseSource && savedSource === currentDatabaseSource);
+    sourceNotice.classList.toggle("is-info", sameSource);
+    if (sameSource) {
+      sourceMessage.textContent = `此查询保存自当前数据库：${currentDatabaseSource}。`;
+    } else if (savedSource) {
+      sourceMessage.textContent = `此查询保存自「${savedSource}」，当前数据库为「${currentDatabaseSource || "未知"}」。点击后将在当前数据库运行，不会切换数据库。`;
+    } else {
+      sourceMessage.textContent = `此查询没有记录来源数据库（可能是旧查询）。请确认它适用于当前数据库「${currentDatabaseSource || "未知"}」；运行时不会切换数据库。`;
+    }
   };
 
   const queryParametersInSql = (sql) => {
@@ -2119,20 +2150,49 @@
     }
   };
 
+  const loadQueryBookmark = async (bookmarkId) => {
+    const result = await queryBookmarkRequest("GET", bookmarkId);
+    const query = result.query;
+    activeSavedQueryId = String(query.id);
+    queryBookmarksById.set(activeSavedQueryId, query);
+    $("#query-bookmark-name").value = query.name;
+    editor.value = query.sql;
+    invalidateQueryPlan();
+    renderQueryParameterFields(query.parameter_descriptions, false);
+    updateQueryBookmarkControls();
+    return query;
+  };
+
   const openQueryBookmark = async () => {
     const bookmarkId = queryBookmarkSelect.value;
     if (!bookmarkId) return;
     try {
-      const result = await queryBookmarkRequest("GET", bookmarkId);
-      const query = result.query;
-      activeSavedQueryId = String(query.id);
-      queryBookmarksById.set(activeSavedQueryId, query);
-      $("#query-bookmark-name").value = query.name;
-      editor.value = query.sql;
-      invalidateQueryPlan();
-      renderQueryParameterFields(query.parameter_descriptions, false);
-      updateQueryBookmarkControls();
+      const query = await loadQueryBookmark(bookmarkId);
       showNotice(`已打开查询“${query.name}”。`, "success");
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  };
+
+  const runQueryBookmarkInCurrentDatabase = async () => {
+    const bookmarkId = queryBookmarkSelect.value;
+    if (!bookmarkId) return;
+    try {
+      let query = queryBookmarksById.get(bookmarkId);
+      if (activeSavedQueryId !== bookmarkId || !query?.sql) {
+        query = await loadQueryBookmark(bookmarkId);
+        const parameterNames = Array.isArray(query.parameter_names)
+          ? query.parameter_names
+          : queryParametersInSql(query.sql).names;
+        if (parameterNames.length) {
+          showNotice(`已打开查询“${query.name}”，请填写参数后再次点击“在当前数据库运行”。`, "success");
+          return;
+        }
+      } else if (editor.value.trim() !== query.sql) {
+        showNotice("编辑器内容已不同于已保存查询。请点击“打开查询”恢复保存版本，或使用上方“运行查询”执行编辑器内容。", "error");
+        return;
+      }
+      await runQuery(1, query.sql, collectQueryParameters(), bookmarkId);
     } catch (error) {
       showNotice(error.message, "error");
     }
@@ -2149,6 +2209,7 @@
         name,
         sql,
         parameter_descriptions: collectQueryParameterDescriptions(),
+        database_source: currentDatabaseSource,
       };
       const result = await queryBookmarkRequest(bookmarkId ? "PUT" : "POST", bookmarkId, payload);
       const query = result.query;
@@ -2549,6 +2610,7 @@
   $("#show-query-plan").addEventListener("click", showQueryPlan);
   queryBookmarkSelect.addEventListener("change", updateQueryBookmarkControls);
   $("#run-query-bookmark").addEventListener("click", openQueryBookmark);
+  $("#run-query-bookmark-current").addEventListener("click", runQueryBookmarkInCurrentDatabase);
   $("#new-query-bookmark").addEventListener("click", () => {
     activeSavedQueryId = null;
     queryBookmarkSelect.value = "";
@@ -2571,8 +2633,8 @@
   });
   queryExportForm.addEventListener("submit", confirmQueryExport);
   $("#query-export-cancel").addEventListener("click", closeQueryExportPreview);
-  $("#query-prev-page").addEventListener("click", () => queryPage > 1 && runQuery(queryPage - 1, latestSql, latestQueryParameters));
-  $("#query-next-page").addEventListener("click", () => queryHasMore && runQuery(queryPage + 1, latestSql, latestQueryParameters));
+  $("#query-prev-page").addEventListener("click", () => queryPage > 1 && runQuery(queryPage - 1, latestSql, latestQueryParameters, latestNotebookQueryId));
+  $("#query-next-page").addEventListener("click", () => queryHasMore && runQuery(queryPage + 1, latestSql, latestQueryParameters, latestNotebookQueryId));
   $("#query-source-table").addEventListener("change", (event) => loadQuerySourceFields(event.target.value));
   $("#generate-query").addEventListener("click", generateQueryFromTable);
   queryHistorySelect.addEventListener("change", () => {

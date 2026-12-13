@@ -12,6 +12,7 @@ def create_blueprint(
     store: Any,
     query_runner: Callable[[dict[str, Any], dict[str, Any], int, int], dict[str, Any]],
     csv_runner: Callable[[dict[str, Any], dict[str, Any]], Response],
+    database_source: str | None = None,
 ) -> Blueprint:
     """创建查询笔记页面及 API。执行器由主应用提供，以复用其只读连接。"""
 
@@ -35,7 +36,9 @@ def create_blueprint(
     def create_query() -> tuple[Response, int] | Response:
         try:
             name, sql, descriptions = _query_fields(request.get_json(silent=True))
-            return jsonify({"query": store.create(name, sql, descriptions)}), 201
+            return jsonify(
+                {"query": store.create(name, sql, descriptions, database_source=database_source)}
+            ), 201
         except (TypeError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
 

@@ -26,6 +26,12 @@ class QueryBookmarkCliSmokeTests(unittest.TestCase):
                     "INSERT INTO customers VALUES (?, ?)",
                     [(101, "林晓"), (102, "周宁")],
                 )
+            other_database = root / "other-customers.sqlite3"
+            with sqlite3.connect(other_database) as connection:
+                connection.execute(
+                    "CREATE TABLE customers (customer_id INTEGER, customer_name TEXT)"
+                )
+                connection.execute("INSERT INTO customers VALUES (?, ?)", (103, "陈安"))
 
             original_database = hashlib.sha256(database.read_bytes()).digest()
             environment = os.environ.copy()
@@ -58,6 +64,13 @@ class QueryBookmarkCliSmokeTests(unittest.TestCase):
             )
             self.assertIn("已收藏查询：常看客户", first_run)
             self.assertIn("林晓", first_run)
+            bookmark_database = root / "sqlite-scout-data" / "query-bookmarks.sqlite3"
+            with sqlite3.connect(bookmark_database) as connection:
+                saved_source = connection.execute(
+                    "SELECT database_source FROM query_bookmarks WHERE name = ?",
+                    ("常看客户",),
+                ).fetchone()[0]
+            self.assertEqual(saved_source, str(database.resolve()))
 
             reopened_list = run_cli("query-bookmark", "list")
             self.assertIn("常看客户", reopened_list)
@@ -81,10 +94,25 @@ class QueryBookmarkCliSmokeTests(unittest.TestCase):
             self.assertIn("客户列表", edited_list)
             self.assertIn("仅查看编号较大的客户", edited_list)
             self.assertNotIn("常看客户", edited_list)
+            with sqlite3.connect(bookmark_database) as connection:
+                edited_source = connection.execute(
+                    "SELECT database_source FROM query_bookmarks WHERE id = ?",
+                    (bookmark_id,),
+                ).fetchone()[0]
+            self.assertEqual(edited_source, saved_source)
 
             rerun = run_cli("query", str(database), "--bookmark", bookmark_id)
             self.assertIn("周宁", rerun)
             self.assertNotIn("林晓", rerun)
+            self.assertNotIn("来源数据库", rerun)
+
+            switched_database_rerun = run_cli(
+                "query", str(other_database), "--bookmark", bookmark_id
+            )
+            self.assertIn("来源数据库", switched_database_rerun)
+            self.assertIn(str(database.resolve()), switched_database_rerun)
+            self.assertIn(str(other_database.resolve()), switched_database_rerun)
+            self.assertIn("陈安", switched_database_rerun)
 
             deleted = run_cli("query-bookmark", "delete", "客户列表")
             self.assertIn("已删除收藏查询：客户列表", deleted)

@@ -763,6 +763,14 @@ def _query(args: argparse.Namespace) -> int:
         bookmark = QueryBookmarkStore().find(args.bookmark)
         if bookmark is None:
             raise ValueError(f"找不到收藏查询：{args.bookmark}")
+        if bookmark.get("database_source") and not _same_database_source(
+            bookmark["database_source"], args.database
+        ):
+            current_database = Path(args.database).expanduser().resolve()
+            print(
+                f"提示：此收藏查询来源数据库为 {bookmark['database_source']}，"
+                f"当前指定数据库为 {current_database}；仍将在当前数据库执行。"
+            )
         statement = bookmark["sql"]
     elif args.open is not None:
         record = next(
@@ -849,7 +857,12 @@ def _query(args: argparse.Namespace) -> int:
 
     history.record(statement, args.database)
     if args.save_as is not None:
-        bookmark = QueryBookmarkStore().create(args.save_as, statement, args.note or "")
+        bookmark = QueryBookmarkStore().create(
+            args.save_as,
+            statement,
+            args.note or "",
+            database_source=str(Path(args.database).expanduser().resolve()),
+        )
         print(f"已收藏查询：{bookmark['name']}\t{bookmark['id']}")
     if args.output is not None:
         print(f"已导出完整结果 {row_count} 行到：{Path(args.output).expanduser().resolve()}")
@@ -859,6 +872,17 @@ def _query(args: argparse.Namespace) -> int:
         more = "有下一页" if result.has_more else "没有更多结果"
         print(f"第 {result.page} 页，每页 {result.page_size} 行，{more}，耗时 {result.elapsed_ms:.3f} 毫秒")
     return 0
+
+
+def _same_database_source(source: str, database: str | Path) -> bool:
+    source_path = Path(source).expanduser().resolve()
+    database_path = Path(database).expanduser().resolve()
+    if source_path == database_path:
+        return True
+    try:
+        return os.path.samefile(source_path, database_path)
+    except OSError:
+        return False
 
 
 def _query_export_format(requested: str | None, destination: str | None) -> str:
@@ -1114,6 +1138,7 @@ def _query_bookmark(args: argparse.Namespace) -> int:
         args.name if args.name is not None else bookmark["name"],
         args.sql if args.sql is not None else bookmark["sql"],
         args.note if args.note is not None else bookmark["note"],
+        database_source=bookmark.get("database_source"),
     )
     if updated is None:
         raise ValueError(f"找不到收藏查询：{args.query}")

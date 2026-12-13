@@ -630,7 +630,9 @@ def create_app(db_path: str | Path) -> Flask:
         )
 
     app.register_blueprint(
-        create_query_notebook_blueprint(QueryNotebookStore(), run_notebook_query, export_notebook_query),
+        create_query_notebook_blueprint(
+            QueryNotebookStore(), run_notebook_query, export_notebook_query, str(database)
+        ),
         url_prefix="/query-notebook",
     )
 
@@ -1322,13 +1324,24 @@ def create_app(db_path: str | Path) -> Flask:
     def query_bookmarks_api() -> Response:
         return jsonify({"queries": query_bookmarks.list()})
 
+    def query_bookmark_database_source(body: dict[str, Any]) -> str:
+        source = body.get("database_source", str(database))
+        if not isinstance(source, str):
+            raise ValueError("数据库来源必须是文本。")
+        if source != str(database):
+            raise ValueError("数据库来源与当前打开的数据库不一致。")
+        return source
+
     @app.post("/api/query-bookmarks")
     def create_query_bookmark_api() -> tuple[Response, int] | Response:
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             return jsonify({"error": "收藏查询格式无效。"}), 400
         try:
-            query = query_bookmarks.create(body.get("name"), body.get("sql"), body.get("note", ""))
+            source = query_bookmark_database_source(body)
+            query = query_bookmarks.create(
+                body.get("name"), body.get("sql"), body.get("note", ""), database_source=source
+            )
             return jsonify({"query": query}), 201
         except (TypeError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
@@ -1346,8 +1359,13 @@ def create_app(db_path: str | Path) -> Flask:
         if not isinstance(body, dict):
             return jsonify({"error": "收藏查询格式无效。"}), 400
         try:
+            source = query_bookmark_database_source(body)
             query = query_bookmarks.update(
-                query_id, body.get("name"), body.get("sql"), body.get("note", "")
+                query_id,
+                body.get("name"),
+                body.get("sql"),
+                body.get("note", ""),
+                database_source=source,
             )
         except (TypeError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
