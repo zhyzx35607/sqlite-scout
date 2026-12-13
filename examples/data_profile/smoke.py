@@ -110,7 +110,7 @@ def main() -> int:
         parser.error("PATH 中未找到 sqlite-scout，请先安装本项目")
 
     original_digest = hashlib.sha256(DATABASE.read_bytes()).digest()
-    with tempfile.TemporaryDirectory(prefix="sqlite-scout-profile-", dir=ROOT) as directory:
+    with tempfile.TemporaryDirectory(prefix="sqlite-scout-profile-") as directory:
         scratch = Path(directory)
         cli_csv = scratch / "profile.csv"
         subprocess.run(

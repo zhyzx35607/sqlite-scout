@@ -6,7 +6,7 @@
 
 ```bash
 sqlite-scout profile examples/data_profile/orders.sqlite --table orders
-sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv /tmp/orders-profile.csv
+sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv "${TMPDIR:-/tmp}/orders-profile.csv"
 ```
 
 示例表有 8 行。`amount` 有 2 个空值（25%）、5 个非空唯一值，数值范围为 88 到 310；`region` 有 1 个空值，最常见的值是“华东”（4 次）和“华南”（2 次）。`note` 中的空字符串会作为文本常见值统计，与 SQL `NULL` 区分。

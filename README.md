@@ -96,13 +96,13 @@ sqlite-scout open examples/row_filter/orders.db
 
 ## 字段分布与数据质量
 
-`profile` 可查看表行数及各字段的声明类型、SQLite 亲和类型、实际存储类型、空值数量与比例、唯一值数量、数值最小值和最大值，以及出现频率最高的 10 个文本值。空值比例按表总行数计算，唯一值数量不计 `NULL`，数值范围仅统计实际存储为整数或实数的值，文本常见值包含空字符串。命令行支持导出 CSV；本地网页的表详情页也提供“字段分析”入口，可按字段名搜索并下载 CSV。整个分析以只读方式访问数据库。
+`profile` 可查看表行数及各字段的声明类型、SQLite 亲和类型、实际存储类型、空值数量与比例、唯一值数量、数值最小值和最大值，以及出现频率最高的 10 个文本值。空值比例按表总行数计算，唯一值数量不计 `NULL`；数值范围只统计实际存储为整数或实数的值，文本常见值只统计实际存储为文本的值（包括空字符串）。命令行支持导出 CSV；本地网页的表详情页也提供“字段分析”入口，可按字段名搜索并下载 CSV。整个分析以只读方式访问数据库。
 
 仓库已附带 `examples/data_profile/orders.sqlite` 示例数据库，包含整数、实数、文本、重复值和空值。查看 `orders` 表并导出 CSV：
 
 ```bash
 sqlite-scout profile examples/data_profile/orders.sqlite --table orders
-sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv /tmp/orders-profile.csv
+sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv "${TMPDIR:-/tmp}/orders-profile.csv"
 ```
 
 运行 `python examples/data_profile/create_demo.py` 可重新生成该示例数据库。
