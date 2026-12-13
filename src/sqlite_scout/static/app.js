@@ -2033,12 +2033,12 @@
       .map((input) => [input.dataset.parameterDescription, input.value.trim()]),
   );
 
-  const renderQueryParameterFields = (descriptions = null, preserveValues = true) => {
+  const renderQueryParameterFields = (descriptions = null, preserveValues = true, values = null) => {
     const previousDescriptions = new Map(
       [...queryParameterDescriptions.querySelectorAll("[data-parameter-description]")]
         .map((input) => [input.dataset.parameterDescription, input.value]),
     );
-    const previousValues = preserveValues ? collectQueryParameters() : {};
+    const previousValues = values ?? (preserveValues ? collectQueryParameters() : {});
     const { names, positional } = queryParametersInSql(editor.value);
     queryParameterDescriptions.replaceChildren();
     queryParameterFields.replaceChildren();
@@ -2076,8 +2076,9 @@
       parameterInput.type = "text";
       parameterInput.autocomplete = "off";
       parameterInput.dataset.queryParameter = name;
+      const previousValue = previousValues[name];
       parameterInput.value = Object.prototype.hasOwnProperty.call(previousValues, name)
-        ? previousValues[name]
+        ? previousValue == null ? "" : String(previousValue)
         : "";
       parameterInput.placeholder = "填写参数值";
       queryParameterFields.append(parameterLabel, parameterInput);
@@ -2583,8 +2584,10 @@
     if (!query) return;
     editor.value = query.sql;
     invalidateQueryPlan();
+    const parameters = query.parameters || {};
+    renderQueryParameterFields({}, false, parameters);
     editor.focus();
-    runQuery();
+    runQuery(1, query.sql, parameters);
   });
   document.querySelectorAll("[data-sql]").forEach((button) => button.addEventListener("click", () => {
     editor.value = button.dataset.sql;

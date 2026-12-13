@@ -1230,7 +1230,7 @@ def create_app(db_path: str | Path) -> Flask:
             payload = _query_payload(
                 database, sql, page=page, page_size=page_size, parameters=parameters
             )
-            query_history.record(payload["sql"], database)
+            query_history.record(payload["sql"], database, parameters)
             return jsonify(payload)
         except QueryError as exc:
             payload = {"error": str(exc)}
@@ -1418,7 +1418,7 @@ def create_app(db_path: str | Path) -> Flask:
                 database, sql, parameters, output_format, filename,
                 title=body.get("title", "查询结果"), selected_columns=selected_columns,
             )
-            query_history.record(sql, database)
+            query_history.record(sql, database, parameters)
             return response
         except QueryError as exc:
             payload = {"error": str(exc)}

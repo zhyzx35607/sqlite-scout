@@ -800,6 +800,8 @@ def _query(args: argparse.Namespace) -> int:
     if args.output is not None:
         _ensure_export_does_not_overwrite_database(args.database, args.output)
     parameters = _query_parameter_values(args.param)
+    if args.open is not None:
+        parameters = {**record.get("parameters", {}), **parameters}
 
     try:
         with SQLiteReader(args.database) as reader:
@@ -847,7 +849,7 @@ def _query(args: argparse.Namespace) -> int:
         _print_query_error(statement, exc)
         return 2
 
-    history.record(statement, args.database)
+    history.record(statement, args.database, parameters)
     if args.save_as is not None:
         bookmark = QueryBookmarkStore().create(args.save_as, statement, args.note or "")
         print(f"已收藏查询：{bookmark['name']}\t{bookmark['id']}")
