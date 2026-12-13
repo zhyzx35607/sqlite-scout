@@ -108,6 +108,7 @@ class QueryNotebookTests(unittest.TestCase):
 
     def test_legacy_schema_migrates_to_source_scoped_names(self) -> None:
         legacy_id = "legacy-query-id"
+        self.notebook_path.parent.mkdir(parents=True)
         with sqlite3.connect(self.notebook_path) as connection:
             connection.execute(
                 "CREATE TABLE saved_queries ("
