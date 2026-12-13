@@ -48,11 +48,18 @@ class QueryPlanCliSmokeTests(unittest.TestCase):
                         f"EXPLAIN QUERY PLAN {SQL}", {"customer_id": 37}
                     ).fetchone()[3])
 
+            def result_rows(output: str) -> list[str]:
+                table_start = output.index("order_id | customer_name | total_amount\n")
+                table_end = output.index("\n第 1 页", table_start)
+                return sorted(output[table_start:table_end].splitlines()[2:])
+
             before = run_cli()
             before_detail = direct_plan()
             self.assertEqual(before_detail, "SCAN orders")
             self.assertIn(f"：{before_detail}", before)
             self.assertIn("客户037", before)
+            before_rows = result_rows(before)
+            self.assertEqual(len(before_rows), 50)
 
             create_index(database)
             after = run_cli()
@@ -60,6 +67,7 @@ class QueryPlanCliSmokeTests(unittest.TestCase):
             self.assertIn("SEARCH orders USING INDEX idx_orders_customer_id", after_detail)
             self.assertIn(f"：{after_detail}", after)
             self.assertIn("客户037", after)
+            self.assertEqual(result_rows(after), before_rows)
 
 
 if __name__ == "__main__":
