@@ -2192,7 +2192,7 @@
         showNotice("编辑器内容已不同于已保存查询。请点击“打开查询”恢复保存版本，或使用上方“运行查询”执行编辑器内容。", "error");
         return;
       }
-      await runQuery(1, query.sql, collectQueryParameters(), bookmarkId);
+      await runQuery(1, query.sql, collectQueryParameters());
     } catch (error) {
       showNotice(error.message, "error");
     }

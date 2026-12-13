@@ -428,13 +428,21 @@ class QueryNotebookStore:
                 for row in legacy.execute("PRAGMA table_info(query_bookmarks)")
             }
             source_column = "database_source" if "database_source" in columns else "''"
+            migration_column = (
+                "notebook_migration_enabled"
+                if "notebook_migration_enabled" in columns
+                else "1"
+            )
             bookmarks = legacy.execute(
                 "SELECT id, name, sql, note, "
-                f"{source_column} AS database_source, created_at, updated_at "
+                f"{source_column} AS database_source, "
+                f"{migration_column} AS notebook_migration_enabled, created_at, updated_at "
                 "FROM query_bookmarks ORDER BY created_at, id"
             ).fetchall()
 
         for bookmark in bookmarks:
+            if not bookmark["notebook_migration_enabled"]:
+                continue
             source_id = str(bookmark["id"])
             cursor = connection.execute(
                 "INSERT OR IGNORE INTO migrated_query_bookmarks (bookmark_id) VALUES (?)",

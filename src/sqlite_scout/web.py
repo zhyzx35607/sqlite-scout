@@ -1340,7 +1340,11 @@ def create_app(db_path: str | Path) -> Flask:
         try:
             source = query_bookmark_database_source(body)
             query = query_bookmarks.create(
-                body.get("name"), body.get("sql"), body.get("note", ""), database_source=source
+                body.get("name"),
+                body.get("sql"),
+                body.get("note", ""),
+                database_source=source,
+                notebook_migration_enabled=False,
             )
             return jsonify({"query": query}), 201
         except (TypeError, ValueError, sqlite3.Error) as exc:

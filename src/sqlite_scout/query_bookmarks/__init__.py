@@ -90,6 +90,7 @@ class QueryBookmarkStore:
         sql: str,
         note: str = "",
         database_source: str | None = None,
+        notebook_migration_enabled: bool = True,
     ) -> dict[str, Any]:
         name, sql, note = _validate_fields(name, sql, note)
         source = _validate_database_source(database_source) if database_source is not None else ""
@@ -99,9 +100,18 @@ class QueryBookmarkStore:
             with self._connect() as connection:
                 connection.execute(
                     "INSERT INTO query_bookmarks "
-                    "(id, name, sql, note, database_source, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (bookmark_id, name, sql, note, source, timestamp, timestamp),
+                    "(id, name, sql, note, database_source, notebook_migration_enabled, "
+                    "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        bookmark_id,
+                        name,
+                        sql,
+                        note,
+                        source,
+                        int(notebook_migration_enabled),
+                        timestamp,
+                        timestamp,
+                    ),
                 )
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"查询收藏名称已存在：{name}") from exc
@@ -165,11 +175,17 @@ class QueryBookmarkStore:
                     self._create_table(connection)
                     connection.execute(
                         "INSERT INTO query_bookmarks "
-                        "(id, name, sql, note, database_source, created_at, updated_at) "
-                        "SELECT id, name, sql, note, '', created_at, updated_at "
+                        "(id, name, sql, note, database_source, notebook_migration_enabled, "
+                        "created_at, updated_at) "
+                        "SELECT id, name, sql, note, '', 1, created_at, updated_at "
                         "FROM query_bookmarks_legacy"
                     )
                     connection.execute("DROP TABLE query_bookmarks_legacy")
+                elif "notebook_migration_enabled" not in columns:
+                    connection.execute(
+                        "ALTER TABLE query_bookmarks ADD COLUMN "
+                        "notebook_migration_enabled INTEGER NOT NULL DEFAULT 1"
+                    )
             connection.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS query_bookmarks_source_name "
                 "ON query_bookmarks (database_source, name COLLATE NOCASE)"
@@ -203,6 +219,7 @@ class QueryBookmarkStore:
             "sql TEXT NOT NULL, "
             "note TEXT NOT NULL, "
             "database_source TEXT NOT NULL DEFAULT '', "
+            "notebook_migration_enabled INTEGER NOT NULL DEFAULT 1, "
             "created_at TEXT NOT NULL, "
             "updated_at TEXT NOT NULL)"
         )

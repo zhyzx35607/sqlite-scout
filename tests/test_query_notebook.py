@@ -182,6 +182,24 @@ class QueryNotebookTests(unittest.TestCase):
         self.assertEqual(store.find("后来新增的旧收藏")["id"], added_later["id"])
         self.assertEqual(len(store.list()), 3)
 
+    def test_main_editor_bookmarks_are_not_imported_into_query_notebook(self) -> None:
+        data_directory = self.root / "data"
+        with patch.dict(os.environ, {"SQLITE_SCOUT_DATA_DIR": str(data_directory)}):
+            client = create_app(self.database_path).test_client()
+            created = client.post(
+                "/api/query-bookmarks",
+                json={"name": "主编辑器收藏", "sql": "SELECT 1"},
+            )
+            self.assertEqual(created.status_code, 201)
+
+            notebook = QueryNotebookStore()
+            self.assertEqual(notebook.list(), [])
+
+            legacy = QueryBookmarkStore(data_directory / "query-bookmarks.sqlite3")
+            added_later = legacy.create("后来新增的旧收藏", "SELECT 2")
+            self.assertEqual(notebook.find(added_later["id"])["id"], added_later["id"])
+            self.assertEqual([query["name"] for query in notebook.list()], ["后来新增的旧收藏"])
+
     def test_deleted_migrated_bookmark_stays_deleted_after_restart(self) -> None:
         legacy = QueryBookmarkStore(self.notebook_path.with_name("query-bookmarks.sqlite3"))
         original = legacy.create("应迁入一次的旧查询", ORDER_QUERY)
