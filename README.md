@@ -433,7 +433,7 @@ HTML 专用的 `--title` 设置数据页标题，`--export-columns` 按列名指
 
 查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。在“SQL 查询”中运行只读查询后，结果页会自动显示该 SQL 在当前连接和参数下的计划；也可以只填写 SQL 与参数，点击“查看查询计划”单独分析。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重），并汇总扫描表与索引名称。点击“复制计划说明”可复制包含 SQL、概要和步骤原文的文本，便于保存或分享。
 
-在网页 SQL 编辑器中输入带命名参数的只读查询并填写参数。点击“运行查询”后，结果和计划会一同显示；若只想分析计划而不查看结果，可改点“查看查询计划”。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
+网页入口：运行 `sqlite-scout open <数据库路径>`，在主编辑器“SQL 查询”区域输入带命名参数的只读查询并填写参数。点击“运行查询”后，结果和计划会一同显示；若只想分析计划而不查看结果，可点旁边的“查看查询计划”。CLI 入口是 `sqlite-scout query <数据库路径> '<SQL>' --param customer_id=37 --explain`。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
 
 ```sql
 SELECT order_id, customer_name, total_amount
@@ -460,7 +460,7 @@ sqlite-scout query "$demo_db" \
   --param customer_id=37 --explain
 ```
 
-首次查询的计划会显示扫描 `orders`（`SCAN orders`）；建索引后，同一 SQL 和参数会显示通过 `idx_orders_customer_id` 检索（`SEARCH orders USING INDEX idx_orders_customer_id (customer_id=?)`）。两次 CLI 命令都会先输出计划，再输出查询结果。创建索引需要由用户明确执行，SQLite Scout 不会替用户建索引。可在同一终端运行 `sqlite-scout open "$demo_db"`，然后在网页中用“查看查询计划”对照；演示结束后可运行 `rm -rf "$demo_dir"` 清理临时数据库。
+首次查询的计划会显示扫描 `orders`（`SCAN orders`）；建索引后，同一 SQL 和参数会显示通过 `idx_orders_customer_id` 检索（`SEARCH orders USING INDEX idx_orders_customer_id (customer_id=?)`）。两次 CLI 命令都会先输出计划，再输出同一组 50 行结果（包含 `客户037`）；`tests/test_query_plan_cli_smoke.py` 会自动断言结果行在建索引前后完全一致。创建索引需要由用户明确执行，SQLite Scout 不会替用户建索引。若要查看网页主编辑器，可另开终端运行 `sqlite-scout open "$demo_db"`，再在“SQL 查询”区域点“查看查询计划”。演示结束后可运行 `rm -r -- "$demo_dir"` 清理临时数据库。
 
 示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。网页和 CLI 会将 SQLite 的连接顺序、嵌套循环步骤及左连接标注为易读说明，同时保留逐步原始计划文本。
 
