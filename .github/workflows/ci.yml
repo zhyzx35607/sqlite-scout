@@ -11,6 +11,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: 精确核验待测提交
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            expected_head_sha="$PR_HEAD_SHA"
+          else
+            expected_head_sha="$GITHUB_SHA"
+          fi
+          if [ -z "$expected_head_sha" ]; then
+            echo "无法确定待测提交 SHA" >&2
+            exit 1
+          fi
+          actual_head_sha="$(git rev-parse HEAD)"
+          if [ "$actual_head_sha" != "$expected_head_sha" ]; then
+            echo "待测提交不匹配：期望 $expected_head_sha，实际 $actual_head_sha" >&2
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

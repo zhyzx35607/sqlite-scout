@@ -443,26 +443,26 @@ WHERE customer_id = :customer_id;
 
 结果树中可以展开步骤查看 SQLite 原始文本；`SCAN` 会标出扫描目标，`SEARCH` 会显示 SQLite 实际使用的索引名称。修改参数后再次运行查询或查看计划，会按新参数重新分析。CLI 的 `--explain` 会先显示计划，再照常执行只读查询并输出结果，并非只显示计划。计划反映 SQLite 为当前 SQL 选择的步骤，不是实际耗时或性能测量，也不会自动改写查询。SQLite 的计划选择会受版本、表结构和统计信息影响，因此应以页面展示的原始计划为准。
 
-也可以在 CLI 查询后添加 `--explain` 查看计划，并用重复的 `--param 名称=JSON值` 绑定命名参数。下面使用同一张订单表和同一条参数查询，对比创建 `customer_id` 索引前后的结果。先生成数据库并分析无索引计划：
+也可以在 CLI 查询后添加 `--explain` 查看计划，并用重复的 `--param 名称=JSON值` 绑定命名参数。下面使用同一张订单表和同一条参数查询，对比创建 `customer_id` 索引前后的结果。命令会在系统临时目录中创建独立数据库，不会覆盖仓库内的示例文件：
 
 ```bash
-python examples/query_plan/create_demo.py
-sqlite-scout query examples/query_plan/orders.sqlite \
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-query-plan.XXXXXX")"
+demo_db="$demo_dir/orders.sqlite"
+
+python examples/query_plan/create_demo.py --output "$demo_db"
+sqlite-scout query "$demo_db" \
+  "SELECT order_id, customer_name, total_amount FROM orders WHERE customer_id = :customer_id" \
+  --param customer_id=37 --explain
+
+python examples/query_plan/create_index.py --database "$demo_db"
+sqlite-scout query "$demo_db" \
   "SELECT order_id, customer_name, total_amount FROM orders WHERE customer_id = :customer_id" \
   --param customer_id=37 --explain
 ```
 
-此时计划会显示扫描 `orders`。保持数据库不变，执行示例脚本显式创建 `idx_orders_customer_id`，然后用同一 SQL 和参数再次分析；计划会显示通过该索引检索。创建索引需要由用户明确执行，SQLite Scout 不会替用户建索引。可在网页中打开同一数据库并用“查看查询计划”对照：
+首次查询的计划会显示扫描 `orders`（`SCAN orders`）；建索引后，同一 SQL 和参数会显示通过 `idx_orders_customer_id` 检索（`SEARCH orders USING INDEX idx_orders_customer_id (customer_id=?)`）。两次 CLI 命令都会先输出计划，再输出查询结果。创建索引需要由用户明确执行，SQLite Scout 不会替用户建索引。可在同一终端运行 `sqlite-scout open "$demo_db"`，然后在网页中用“查看查询计划”对照；演示结束后可运行 `rm -rf "$demo_dir"` 清理临时数据库。
 
-```bash
-python examples/query_plan/create_index.py
-sqlite-scout query examples/query_plan/orders.sqlite \
-  "SELECT order_id, customer_name, total_amount FROM orders WHERE customer_id = :customer_id" \
-  --param customer_id=37 --explain
-sqlite-scout open examples/query_plan/orders.sqlite
-```
-
-示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。网页和 CLI 会将 SQLite 的连接顺序、嵌套循环步骤及左连接标注为易读说明，同时保留逐步原始计划文本；CLI 和网页查询计划均不会创建索引，普通 SQL 查询也保持只读。
+示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。网页和 CLI 会将 SQLite 的连接顺序、嵌套循环步骤及左连接标注为易读说明，同时保留逐步原始计划文本。
 
 ## 把查询结果绘成图表
 
