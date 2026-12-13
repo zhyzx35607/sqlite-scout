@@ -562,6 +562,8 @@ PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/ms-playwright" \
 
 冒烟通过时会输出：`通过：参数查询经服务重启后可恢复；历史参数可重放并正确导出 CSV。`
 
+本次主编辑器真实 Chromium 浏览器验收、重启恢复断言和 CSV 逐格结果见[保存参数查询验收记录](docs/saved-query-acceptance.md)。
+
 打开网页导航中的“查询笔记”（`/query-notebook/`），新建“客户日期范围内的订单”，粘贴 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql)，并为 `customer_id`、`start_date`、`end_date` 分别填写客户编号、起始日期和截止日期的中文说明。将日期设为 `2025-03-01` 至 `2025-04-30`，客户编号 `101` 会返回林晓的 3 笔订单（5001、5002、5003）；改为 `102` 会返回周宁的 2 笔订单（5004、5005）。日期使用统一的 `YYYY-MM-DD` 格式，按 SQLite 文本顺序比较。关闭网页服务并重新运行 `sqlite-scout open` 后，这条查询仍会保留；网页结果支持分页、复制 SQL 和下载完整 CSV。
 
 查询笔记保存在 SQLite Scout 自己的本地数据中，不会写入示例数据库或正在查看的数据库。默认位置为用户数据目录；也可通过 `SQLITE_SCOUT_DATA_DIR` 指定存储目录。CLI 与网页共享查询定义和只读参数化执行实现。CLI 支持创建、编辑、复制、删除、列出和运行已保存查询；创建和编辑时可以重复使用 `--description 参数名=中文说明` 保存参数说明：
