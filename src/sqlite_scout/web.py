@@ -15,6 +15,7 @@ import re
 import sqlite3
 import tempfile
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -1272,6 +1273,7 @@ def create_app(db_path: str | Path) -> Flask:
                 "sql": statement,
                 "columns": preview["columns"],
                 "row_count": preview["row_count"],
+                "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "format": output_format,
                 "filename": filename,
                 "download_url": download_url,

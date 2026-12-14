@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import csv
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
@@ -33,6 +34,21 @@ def cli_result(command: list[str], environment: dict[str, str]) -> str:
         text=True,
     )
     return result.stdout
+
+
+def assert_json_export(
+    document: dict[str, Any], expected_columns: list[str], expected_rows: list[list[Any]], label: str
+) -> None:
+    assert document.get("columns") == expected_columns and document.get("rows") == expected_rows, (
+        f"{label} 内容与示例数据库不一致"
+    )
+    metadata = document.get("metadata")
+    assert isinstance(metadata, dict), f"{label} 元信息缺失"
+    assert metadata.get("row_count") == len(expected_rows), f"{label} 元信息行数不匹配"
+    generated_at = datetime.fromisoformat(metadata["generated_at"].replace("Z", "+00:00"))
+    assert generated_at.tzinfo is not None and generated_at.utcoffset() == timedelta(0), (
+        f"{label} 生成时间不是 UTC"
+    )
 
 
 def main() -> int:
@@ -105,9 +121,7 @@ def main() -> int:
             *[["" if value is None else str(value) for value in row] for row in expected_rows],
         ], "CLI CSV 文件内容与示例数据库不一致"
         cli_json = json.loads(json_path.read_text(encoding="utf-8"))
-        assert cli_json == {"columns": expected_columns, "rows": expected_rows}, (
-            "CLI JSON 文件内容与示例数据库不一致"
-        )
+        assert_json_export(cli_json, expected_columns, expected_rows, "CLI JSON 文件")
 
         history_text = cli_result([scout, "query", str(DATABASE), "--history"], environment)
         history_record = next(
@@ -188,9 +202,7 @@ def main() -> int:
             )
             assert status == 200 and "application/json" in headers.get("Content-Type", ""), "网页 JSON 导出失败"
             web_json = json.loads(response)
-            assert web_json == {"columns": expected_columns, "rows": expected_rows}, (
-                "网页 JSON 内容与示例数据库不一致"
-            )
+            assert_json_export(web_json, expected_columns, expected_rows, "网页 JSON 文件")
 
             status, _, response = request(
                 base_url + "/api/query-from-table",

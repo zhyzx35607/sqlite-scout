@@ -1810,6 +1810,7 @@
     pendingQueryExport = null;
     $("#query-export-summary").textContent = `正在统计完整查询结果，将导出为 ${formatName}。`;
     $("#query-export-row-count").textContent = "正在统计…";
+    $("#query-export-generated-at").textContent = "";
     $("#query-export-filename").textContent = "";
     $("#query-export-location").textContent = "";
     queryExportColumns.replaceChildren();
@@ -1846,6 +1847,9 @@
       pendingQueryExport = { ...preview, sql, parameters, format, revision };
       $("#query-export-summary").textContent = `下载时将重新执行最近一次成功运行的查询，导出全部结果为${formatName}，不受当前分页或未运行的修改影响。`;
       $("#query-export-row-count").textContent = `${preview.row_count} 行`;
+      $("#query-export-generated-at").textContent = preview.generated_at
+        ? new Date(preview.generated_at).toLocaleString()
+        : "";
       $("#query-export-filename").textContent = preview.filename || `query.${format === "markdown" ? "md" : format}`;
       $("#query-export-location").textContent = preview.location || `浏览器下载目录/${preview.filename || `query.${format}`}`;
       if (format === "html") {

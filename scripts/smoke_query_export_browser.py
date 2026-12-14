@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import csv
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
@@ -55,7 +56,17 @@ def check_download(path: Path, rows: list[list], output_format: str) -> None:
         expected = [["" if value is None else str(value) for value in row] for row in rows]
         assert actual == [COLUMNS, *expected], "CSV 列顺序、中文、换行或空值与 SQLite 不一致"
     elif output_format == "json":
-        assert json.loads(path.read_text(encoding="utf-8")) == {"columns": COLUMNS, "rows": rows}
+        document = json.loads(path.read_text(encoding="utf-8"))
+        assert document.get("columns") == COLUMNS and document.get("rows") == rows, (
+            "JSON 列或数据与 SQLite 不一致"
+        )
+        metadata = document.get("metadata")
+        assert isinstance(metadata, dict), "JSON 元信息缺失"
+        assert metadata.get("row_count") == len(rows), "JSON 元信息行数与 SQLite 不一致"
+        generated_at = datetime.fromisoformat(metadata["generated_at"].replace("Z", "+00:00"))
+        assert generated_at.tzinfo is not None and generated_at.utcoffset() == timedelta(0), (
+            "JSON 生成时间不是 UTC"
+        )
     else:
         expected = ["| 姓名 | 编号 | 备注 |", "| --- | --- | --- |"]
         if rows:
@@ -215,6 +226,7 @@ def main() -> int:
                             for output_format, suffix in (("csv", "csv"), ("json", "json"), ("markdown", "md"), ("html", "html")):
                                 page.locator(f"#download-{output_format}").click()
                                 expect(page.locator("#query-export-row-count")).to_have_text(f"{len(rows)} 行")
+                                assert page.locator("#query-export-generated-at").inner_text().strip()
                                 expect(page.locator("#query-export-filename")).to_have_text(f"query.{suffix}")
                                 expect(page.locator("#query-export-location")).to_contain_text(f"query.{suffix}")
                                 expect(page.locator("#query-export-sql")).to_have_text(SQL)

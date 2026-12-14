@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from datetime import datetime
 import io
 import json
 import os
@@ -54,16 +55,17 @@ class QueryExportTests(unittest.TestCase):
 
             with csv_path.open(encoding="utf-8-sig", newline="") as handle:
                 self.assertEqual(list(csv.reader(handle)), [["payload", "empty_payload"], ["00ff", ""]])
+            document = json.loads(json_path.read_text(encoding="utf-8"))
+            self.assertEqual(document["columns"], ["payload", "empty_payload"])
             self.assertEqual(
-                json.loads(json_path.read_text(encoding="utf-8")),
-                {
-                    "columns": ["payload", "empty_payload"],
-                    "rows": [[
-                        {"$type": "blob", "base64": "AP8="},
-                        {"$type": "blob", "base64": ""},
-                    ]],
-                },
+                document["rows"],
+                [[
+                    {"$type": "blob", "base64": "AP8="},
+                    {"$type": "blob", "base64": ""},
+                ]],
             )
+            self.assertEqual(document["metadata"]["row_count"], 1)
+            self.assertIsNotNone(datetime.fromisoformat(document["metadata"]["generated_at"]).tzinfo)
 
     def test_streams_all_formats_and_preserves_empty_chinese_and_markdown_values(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -102,6 +104,8 @@ class QueryExportTests(unittest.TestCase):
                 self.assertEqual(document["rows"][0], [1, "林小雨", "来自上海\n第二行 | <同事>"])
                 self.assertEqual(document["rows"][1], [2, "周宁", None])
                 self.assertEqual(len(document["rows"]), 604)
+                self.assertEqual(document["metadata"]["row_count"], 604)
+                self.assertIsNotNone(datetime.fromisoformat(document["metadata"]["generated_at"]).tzinfo)
 
                 markdown = exported["markdown"].read_text(encoding="utf-8")
                 self.assertIn("| 编号 | 姓名 | 备注 |", markdown)
@@ -121,10 +125,11 @@ class QueryExportTests(unittest.TestCase):
                         with destination.open(encoding="utf-8-sig", newline="") as handle:
                             self.assertEqual(list(csv.reader(handle)), [["中文列名", "备注"]])
                     elif output_format == "json":
-                        self.assertEqual(
-                            json.loads(destination.read_text(encoding="utf-8")),
-                            {"columns": ["中文列名", "备注"], "rows": []},
-                        )
+                        document = json.loads(destination.read_text(encoding="utf-8"))
+                        self.assertEqual(document["columns"], ["中文列名", "备注"])
+                        self.assertEqual(document["rows"], [])
+                        self.assertEqual(document["metadata"]["row_count"], 0)
+                        self.assertIsNotNone(datetime.fromisoformat(document["metadata"]["generated_at"]).tzinfo)
                     else:
                         self.assertIn("| 中文列名 | 备注 |", destination.read_text(encoding="utf-8"))
 

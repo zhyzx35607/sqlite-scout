@@ -6,6 +6,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from sqlite_scout.web import create_app
@@ -78,13 +79,16 @@ class ParameterQueryApiTests(unittest.TestCase):
                 "/query.json", json={"sql": sql, "parameters": other_parameters}
             )
             self.assertEqual(json_response.status_code, 200, json_response.get_json())
+            json_document = json.loads(json_response.get_data(as_text=True))
             self.assertEqual(
-                json.loads(json_response.get_data(as_text=True)),
-                {
-                    "columns": ["order_id", "customer_id", "order_date", "total"],
-                    "rows": [[201, 9, "2025-02-10", 45.0]],
-                },
+                json_document["columns"],
+                ["order_id", "customer_id", "order_date", "total"],
             )
+            self.assertEqual(json_document["rows"], [[201, 9, "2025-02-10", 45.0]])
+            self.assertEqual(json_document["metadata"]["row_count"], 1)
+            generated_at = datetime.fromisoformat(json_document["metadata"]["generated_at"])
+            self.assertIsNotNone(generated_at.tzinfo)
+            self.assertIsNotNone(generated_at.utcoffset())
 
 
 if __name__ == "__main__":

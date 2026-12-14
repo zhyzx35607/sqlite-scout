@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -90,13 +91,19 @@ def check_csv(path: Path) -> None:
 
 def check_json(path: Path) -> None:
     actual = json.loads(path.read_text(encoding="utf-8"))
-    expected = {"columns": COLUMNS, "rows": EXPECTED_ROWS}
-    if actual != expected:
+    if actual.get("columns") != COLUMNS or actual.get("rows") != EXPECTED_ROWS:
+        expected = {"columns": COLUMNS, "rows": EXPECTED_ROWS}
         raise AssertionError(f"JSON 列名或记录值不匹配：\n预期：{expected!r}\n实际：{actual!r}")
     if len(actual["rows"]) != len(EXPECTED_ROWS):
         raise AssertionError(
             f"JSON 记录数不匹配：预期 {len(EXPECTED_ROWS)}，实际 {len(actual['rows'])}"
         )
+    metadata = actual.get("metadata", {})
+    if metadata.get("row_count") != len(EXPECTED_ROWS):
+        raise AssertionError(f"JSON 元信息行数不匹配：{metadata!r}")
+    generated_at = datetime.fromisoformat(metadata["generated_at"])
+    if generated_at.tzinfo is None or generated_at.utcoffset() != timezone.utc.utcoffset(generated_at):
+        raise AssertionError(f"JSON 生成时间不是 UTC：{metadata['generated_at']!r}")
 
 
 def main() -> int:
