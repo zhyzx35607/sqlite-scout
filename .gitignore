@@ -1,4 +1,5 @@
 __pycache__/
+.ci-venv/
 *.py[cod]
 *.egg-info/
 build/
