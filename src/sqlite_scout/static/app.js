@@ -1782,7 +1782,8 @@
     queryExportSelection.value = JSON.stringify(selected);
     queryExportSelectAll.checked = selected.length === columns.length;
     queryExportSelectAll.indeterminate = selected.length > 0 && !queryExportSelectAll.checked;
-    $("#query-export-confirm").disabled = !selected.length;
+    $("#query-export-confirm").disabled = !selected.length || Boolean(pendingQueryExport?.downloading);
+    if (pendingQueryExport?.downloading) return;
     $("#query-export-status").textContent = selected.length
       ? `已选 ${selected.length} / ${columns.length} 列。文件包含明文数据，分享前请取消勾选敏感列。`
       : "请至少选择一列。";
@@ -1884,11 +1885,50 @@
     }
   };
 
+  const watchQueryExport = (pending, downloadToken) => {
+    const cookieName = `sqlite_scout_query_export_${downloadToken}`;
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      const receipt = document.cookie.split("; ").find((cookie) => cookie.startsWith(`${cookieName}=`));
+      if (receipt) {
+        window.clearInterval(timer);
+        document.cookie = `${cookieName}=; Max-Age=0; Path=/; SameSite=Strict`;
+        const receiptValue = receipt.slice(cookieName.length + 1);
+        if (pending !== pendingQueryExport) return;
+        pending.downloading = false;
+        if (receiptValue === "error" || !/^\d+$/.test(receiptValue)) {
+          const message = "导出失败，查询结果可能已失效，请重试。";
+          $("#query-export-status").textContent = message;
+          $("#query-export-confirm").disabled = pending.format === "html"
+            && !queryExportColumns.querySelector("input:checked");
+          showNotice(message, "error");
+          return;
+        }
+        const rowCount = receiptValue;
+        $("#query-export-row-count").textContent = `${rowCount} 行`;
+        $("#query-export-status").textContent = `已导出 ${rowCount} 行：${pending.filename}。文件已交给浏览器下载。`;
+        showNotice(`${queryExportFormatName(pending.format)} 已导出 ${rowCount} 行。`, "success");
+      } else if (pending !== pendingQueryExport || Date.now() - started > 600000) {
+        window.clearInterval(timer);
+        if (pending === pendingQueryExport) {
+          pending.downloading = false;
+          $("#query-export-status").textContent = "尚未收到导出结果，请检查浏览器下载列表后重试。";
+          $("#query-export-confirm").disabled = pending.format === "html"
+            && !queryExportColumns.querySelector("input:checked");
+        }
+      }
+    }, 250);
+  };
+
   const confirmQueryExport = (event) => {
     const pending = pendingQueryExport;
     if (!pending || pending.revision !== latestQueryResultRevision) {
       event.preventDefault();
       closeQueryExportPreview();
+      return;
+    }
+    if (pending.downloading) {
+      event.preventDefault();
       return;
     }
     const suffix = pending.format === "markdown" ? "md" : pending.format;
@@ -1897,9 +1937,13 @@
     queryExportForm.elements.namedItem("sql").value = pending.sql;
     queryExportForm.elements.namedItem("parameters").value = JSON.stringify(pending.parameters);
     queryExportForm.elements.namedItem("filename").value = pending.filename || `query.${suffix}`;
+    const downloadToken = Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, "0")).join("");
+    queryExportForm.elements.namedItem("download_token").value = downloadToken;
+    pending.downloading = true;
     $("#query-export-confirm").disabled = true;
-    $("#query-export-status").textContent = `已提交下载：${pending.filename || `query.${suffix}`}。`;
-    showNotice(`${queryExportFormatName(pending.format)} 文件已提交浏览器下载。`, "success");
+    $("#query-export-status").textContent = "正在生成完整结果，完成后显示实际导出行数。";
+    showNotice(`正在导出 ${queryExportFormatName(pending.format)}…`);
+    watchQueryExport(pending, downloadToken);
   };
 
   const loadQueryHistory = async () => {

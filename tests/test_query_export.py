@@ -36,6 +36,74 @@ def make_database(path: Path) -> None:
 
 
 class QueryExportTests(unittest.TestCase):
+    def test_csv_header_option_preserves_all_rows_and_empty_results(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "同事.sqlite"
+            make_database(database)
+            original_database = database.read_bytes()
+
+            with SQLiteReader(database) as reader:
+                runner = QueryRunner(reader)
+                for include_header in (True, False):
+                    for row_count in (604, 0):
+                        with self.subTest(include_header=include_header, row_count=row_count):
+                            destination = root / f"结果-{include_header}-{row_count}.csv"
+                            self.assertEqual(
+                                runner.export(
+                                    SQL, destination, format="csv",
+                                    parameters={"上限": row_count}, include_header=include_header,
+                                ),
+                                row_count,
+                            )
+                            with destination.open(encoding="utf-8-sig", newline="") as handle:
+                                rows = list(csv.reader(handle))
+                            expected_rows = []
+                            if row_count:
+                                expected_rows = [
+                                    ["1", "林小雨", "来自上海\n第二行 | <同事>"],
+                                    ["2", "周宁", ""],
+                                    *[[str(number), f"同事{number}", f"记录 {number}"]
+                                      for number in range(3, 605)],
+                                ]
+                            if include_header:
+                                expected_rows.insert(0, ["编号", "姓名", "备注"])
+                            self.assertEqual(rows, expected_rows)
+
+            self.assertEqual(database.read_bytes(), original_database)
+
+    def test_csv_header_option_does_not_remove_other_formats_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "同事.sqlite"
+            make_database(database)
+
+            with SQLiteReader(database) as reader:
+                runner = QueryRunner(reader)
+                for output_format, suffix in (("json", ".json"), ("markdown", ".md"), ("html", ".html")):
+                    with self.subTest(format=output_format):
+                        destination = root / f"结果{suffix}"
+                        self.assertEqual(
+                            runner.export(
+                                SQL, destination, format=output_format,
+                                parameters={"上限": 2}, include_header=False,
+                            ),
+                            2,
+                        )
+                        document = destination.read_text(encoding="utf-8")
+                        if output_format == "markdown":
+                            self.assertTrue(document.startswith("| 编号 | 姓名 | 备注 |\n"))
+                            self.assertIn("| 2 | 周宁 | NULL |", document)
+                        else:
+                            if output_format == "html":
+                                marker = '<script id="result-data" type="application/json">'
+                                self.assertIn(marker, document)
+                                document = document.partition(marker)[2].partition("</script>")[0]
+                            data = json.loads(document)
+                            self.assertEqual(data["columns"], ["编号", "姓名", "备注"])
+                            self.assertEqual(data["rows"][1], [2, "周宁", None])
+                            self.assertEqual(len(data["rows"]), 2)
+
     def test_csv_and_json_exports_encode_blob_values_consistently(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

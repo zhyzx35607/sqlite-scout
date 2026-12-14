@@ -435,7 +435,7 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
 
 **分享前请检查内容。** 文件只写入选中的列，不会自动附加 SQL、参数、数据库路径或连接凭据。标题和导出的数据均为明文，在离线页搜索不会删除未匹配的记录。请在导出前排除敏感列或用 SQL 筛除不应分享的行。浏览器打开文件时会读取全部数据，大结果建议先缩小查询范围。
 
-也可点击“下载 CSV”“下载 JSON”或“下载 Markdown”。四种格式都在下载前显示完整行数、导出列、文件名和下载位置。预览和下载会分别以只读方式执行最近一次成功运行的查询，未运行的编辑器草稿不会改变导出内容；如果数据库发生变化，下载的行数和内容可能与预览不同。
+也可点击“下载 CSV”“下载 JSON”或“下载 Markdown”。四种格式都在下载前显示完整行数、导出列、文件名和下载位置。预览和下载会分别以只读方式执行最近一次成功运行的查询，未运行的编辑器草稿不会改变导出内容。这里保留的是 SQL 和参数，不是冻结的数据库快照；如果数据库发生变化，下载的行数和内容可能与预览不同。
 
 导出时逐行写入，不会把全部结果留在内存中。CSV 使用带 UTF-8 BOM 的文件，便于电子表格识别中文；CSV 中 SQL `NULL` 写为空单元格。JSON 包含 `columns`、`rows` 和 `metadata`：SQL `NULL` 写为 `null`，`metadata.row_count` 记录实际导出的数据行数，`metadata.generated_at` 记录生成时间。即使查询没有匹配行，CSV 仍保留列名表头，JSON 仍保留列名并输出空数组 `"rows": []`，元信息中的行数为 `0`。Markdown 生成表格，SQL `NULL` 显示为 `NULL`，同时转义单元格中的管道符、换行和 HTML 特殊字符。
 
@@ -462,14 +462,17 @@ PY
 
 sql='SELECT id, name, city FROM contacts WHERE id <= :max_id ORDER BY id'
 sqlite-scout query "$database" "$sql" --param max_id=2 \
-  --export "$demo_dir/contacts.csv" --format csv
+  --output "$demo_dir/contacts.csv" --format csv --header
+sqlite-scout query "$database" "$sql" --param max_id=2 \
+  --output "$demo_dir/contacts-no-header.csv" --format csv --no-header
 sqlite-scout query "$database" "$sql" --param max_id=2 \
   --export "$demo_dir/contacts.json" --format json
 
-printf 'CSV：%s\nJSON：%s\n' "$demo_dir/contacts.csv" "$demo_dir/contacts.json"
+printf 'CSV（含表头）：%s\nCSV（无表头）：%s\nJSON：%s\n' \
+  "$demo_dir/contacts.csv" "$demo_dir/contacts-no-header.csv" "$demo_dir/contacts.json"
 ```
 
-`--param max_id=2` 将整数值绑定到 SQL 中的 `:max_id`，而不是拼接进 SQL 文本。导出的文件在打印出的临时目录中；CSV 含列名表头和两行数据，JSON 形如：
+`--param max_id=2` 将整数值绑定到 SQL 中的 `:max_id`，而不是拼接进 SQL 文本。导出的文件在打印出的临时目录中；`contacts.csv` 含列名表头和两行数据，`contacts-no-header.csv` 只有两行数据，JSON 形如：
 
 ```json
 {
@@ -482,7 +485,9 @@ printf 'CSV：%s\nJSON：%s\n' "$demo_dir/contacts.csv" "$demo_dir/contacts.json
 }
 ```
 
-将参数改为 `--param max_id=0` 时，查询仍有三列，但结果为空：CSV 只有 `id,name,city` 表头；JSON 的 `columns` 仍列出三列、`rows` 为 `[]`，且 `metadata.row_count` 为 `0`。`generated_at` 是运行时生成的 UTC 时间，因此每次执行的值会不同。
+将参数改为 `--param max_id=0` 时，查询仍有三列，但结果为空：含表头的 CSV 只有 `id,name,city` 表头；JSON 的 `columns` 仍列出三列、`rows` 为 `[]`，且 `metadata.row_count` 为 `0`。`generated_at` 是运行时生成的 UTC 时间，因此每次执行的值会不同。
+
+CSV 默认包含列名表头，`--header` 可显式保留表头，`--no-header` 只写数据行；空结果配合 `--no-header` 时不写列名或数据行。两个开关互斥，且仅适用于 CSV 文件导出，不能用于终端查询结果或其他导出格式。
 
 使用 `--export 文件` 导出完整结果。以下示例先生成订单库，再导出离线数据页和其他三种格式：
 
@@ -505,6 +510,8 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
 HTML 专用的 `--title` 设置数据页标题，`--export-columns` 按列名指定导出顺序，用英文逗号分隔，省略时导出全部列。上例的查询返回四列，但文件中没有“客户”列。遇到重名列时，请先用 SQL `AS` 指定不同的别名。
 
 导出前，CLI 会显示当前 SQL、参数（如有）、完整结果行数、文件名和输出位置，导出 HTML 时还会列出要分享的列。随后 CLI 会重新执行查询，完成后报告实际导出的行数与格式。可显式指定 `--format html`、`csv`、`json` 或 `markdown`（也接受 `md`）。未指定时按扩展名推断 `.html`、`.htm`、`.json`、`.md` 或 `.markdown`，其他扩展名默认 CSV。现有 `--csv 文件` 和 `--output 文件` 参数继续可用，也可配合 `--format` 导出其他格式。CLI 和网页都可以查看历史查询并通过编号重新打开。SQL 仅允许只读语句（例如 `SELECT`、`WITH`、`EXPLAIN`），写入语句会被拒绝。更多数据说明见[客户订单参数查询示例](examples/query_notebook/README.md)。
+
+CLI 导出先在目标目录写入临时文件，全部写入成功后才替换目标文件，导出失败不会用半截结果覆盖已有目标文件。网页先生成服务器临时文件，再分块发送下载内容；大结果需要足够的服务器临时磁盘空间。两者都分批读取查询结果，但离线 HTML 在浏览器中仍需加载全部数据，大结果优先使用 CSV、JSON 或缩小 SQL 查询范围。
 
 不依赖仓库示例数据库时，可直接运行以下冒烟脚本。脚本会在临时目录创建 SQLite 数据库，调用真实 CLI 分别导出 CSV 和 JSON、核对列和值，然后自动清理临时文件：
 
@@ -783,7 +790,7 @@ python3 scripts/smoke_query_plan_browser.py --require-browser
 bash scripts/smoke_stats_plan_recovery.sh
 ```
 
-脚本使用当前 `python3` 环境中的项目依赖、Playwright 和 Chromium，缺少依赖时会失败且不会自动安装。默认将 `profile.csv`、`profile.json`、`field-stats.png`、`query-plan.png`、`result.json`、`field-statistics-cli.log` 和 `server.log` 保存在 `${TMPDIR:-/tmp}/sqlite-scout-stats-plan-recovery/`，目录会保留供检查。失败时额外写入含失败阶段、异常堆栈和可读日志内容的 `failure.log`；截图写入失败时还会尝试保存备用截图。临时数据库和应用数据会自动清理。网页服务仅监听本机 `127.0.0.1`。
+脚本使用当前 `python3` 环境中的项目依赖、Playwright 和 Chromium，缺少依赖时会失败且不会自动安装。默认将 `profile.csv`、`profile.json`、`field-stats.png`、`query-plan.png`、`result.json`、`field-statistics-cli.log` 和 `server.log` 保存在 `${TMPDIR:-/tmp}/sqlite-scout-stats-plan-recovery/`，目录会保留供检查。失败时额外写入含失败阶段、异常堆栈和可读日志内容的 `failure.log`；截图写入失败时还会尝试保存备用截图。临时数据库和应用数据会自动清理。网页服务仅监听本机 `127.0.0.1`。这是字段统计与查询计划的诊断脚本，不负责恢复或续传查询导出。
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
 
@@ -804,6 +811,7 @@ python scripts/smoke_query_notebook_browser.py
 - **找不到 `sqlite-scout` 命令：** 确认已激活安装项目时使用的虚拟环境；需要时在仓库目录重新运行 `python -m pip install .`。
 - **网页无法打开或端口已占用：** 确认终端中的服务仍在运行，并检查启动时显示的本机地址；查看 `sqlite-scout open --help` 获取主机和端口选项，换用空闲端口后重试。
 - **数据库无法读取或提示锁定：** 确认文件路径存在且当前用户有读取权限；关闭其他正在写入该文件的程序。需要编辑数据时，先备份数据库并使用网页中的明确编辑流程。
+- **查询导出失败或下载中断：** 检查 CLI 输出目录或服务器临时目录的写入权限与剩余磁盘空间，并查看终端错误或服务日志。修复原因后重新执行导出命令，或在网页重新预览并确认下载；不支持断点续传，重试会重新执行查询。浏览器未完成的下载文件不应直接分享。
 - **真实浏览器冒烟无法启动：** 安装 Playwright 和 Chromium 后，运行对应脚本；例如 `python -m pip install playwright`、`python -m playwright install chromium`，再执行 `python scripts/smoke_change_sql_preview.py --require-browser`。`--require-browser` 会在浏览器缺失时使测试失败，不会静默跳过。
 - **关联记录导航 smoke 无法启动：** 确认 `uv` 在 `PATH` 中且 Python 满足项目的 `>=3.10` 要求；首次运行需要下载或读取 `Flask` 等项目依赖。按上面的命令设置 `UV_CACHE_DIR` 和 `UV_PROJECT_ENVIRONMENT` 后重试，检查 `${TMPDIR}/uv-cache` 与服务日志；该脚本本身不需要 Playwright 或 Chromium。
 - **关联列表显示 0 条记录：** 先区分空外键、部分为空的复合外键和非空但找不到目标的悬空外键；前两者都不会得到匹配目标，悬空外键仍可打开关联列表并显示“没有匹配的关联记录”。反向关系显示 0 条时，检查是否确实没有其他行引用当前记录。
