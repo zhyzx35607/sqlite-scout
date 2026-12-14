@@ -25,6 +25,7 @@ _VIRTUAL_TABLE_USAGE = re.compile(
 )
 _SUBQUERY_TARGET = re.compile(r"^(?:SUBQUERY\s+\S+|\(SUBQUERY-\d+\))$", re.IGNORECASE)
 _MATERIALIZED_TARGET = re.compile(r"^MATERIALIZE\s+(.+)$", re.IGNORECASE)
+_COROUTINE_TARGET = re.compile(r"^CO-ROUTINE\s+(.+)$", re.IGNORECASE)
 _LEFT_JOIN_SUFFIX = re.compile(r"\s+LEFT-JOIN$", re.IGNORECASE)
 
 
@@ -48,6 +49,11 @@ def explain_query_plan(
         for row in rows
         if (match := _MATERIALIZED_TARGET.match(str(row[3]))) is not None
     }
+    coroutine_targets = {
+        match.group(1).strip().upper()
+        for row in rows
+        if (match := _COROUTINE_TARGET.match(str(row[3]))) is not None
+    }
     steps: list[dict[str, Any]] = []
     for row in rows:
         step_id, parent_id, not_used, raw_detail = row
@@ -60,6 +66,9 @@ def explain_query_plan(
         is_materialized_scan = (
             operation == "SCAN" and bool(table) and table.upper() in materialized_targets
         )
+        is_coroutine_scan = (
+            operation == "SCAN" and bool(table) and table.upper() in coroutine_targets
+        )
         is_virtual_table_scan = operation == "SCAN" and _VIRTUAL_TABLE_USAGE.search(detail) is not None
         full_scan = (
             operation == "SCAN"
@@ -67,6 +76,7 @@ def explain_query_plan(
             and table != "CONSTANT ROW"
             and not is_subquery_scan
             and not is_materialized_scan
+            and not is_coroutine_scan
             and not is_virtual_table_scan
         )
         if full_scan:
@@ -78,6 +88,9 @@ def explain_query_plan(
         elif is_materialized_scan:
             kind = "materialized_scan"
             summary = f"扫描暂存结果 {table}"
+        elif is_coroutine_scan:
+            kind = "coroutine_scan"
+            summary = f"扫描协程结果 {table}"
         elif is_virtual_table_scan:
             kind = "virtual_table_scan"
             summary = f"扫描虚拟表 {table}"
@@ -93,8 +106,20 @@ def explain_query_plan(
         elif operation == "SEARCH":
             kind = "search"
             summary = f"检索 {table}"
-        elif detail.upper().startswith("USE TEMP B-TREE"):
+        elif detail.upper().startswith((
+            "USE TEMP B-TREE FOR ORDER BY",
+            "USE TEMP B-TREE FOR RIGHT PART OF ORDER BY",
+        )):
             kind = "temporary_sort"
+            summary = _explain_other_detail(detail)
+        elif detail.upper().startswith("USE TEMP B-TREE FOR GROUP BY"):
+            kind = "temporary_group"
+            summary = _explain_other_detail(detail)
+        elif detail.upper().startswith("USE TEMP B-TREE FOR DISTINCT"):
+            kind = "temporary_distinct"
+            summary = _explain_other_detail(detail)
+        elif detail.upper().startswith("USE TEMP B-TREE"):
+            kind = "temporary_operation"
             summary = _explain_other_detail(detail)
         elif detail.upper() == "MULTI-INDEX OR":
             kind = "multi_index_or"
@@ -235,6 +260,7 @@ def format_query_plan(steps: Sequence[Mapping[str, Any]]) -> str:
     if overview["indexes"]:
         lines.append("使用索引：" + "、".join(overview["indexes"]))
     lines.extend(f"- {step['summary']}：{step['detail']}" for step in steps)
+    lines.append("计划反映 SQLite 选择的执行方式，不代表实际耗时；使用索引也不保证查询更快。")
     return "\n".join(lines)
 
 
@@ -270,14 +296,17 @@ def _interpret_detail(detail: str) -> tuple[str | None, str | None, str | None]:
 
 def _explain_other_detail(detail: str) -> str:
     upper_detail = detail.upper()
-    if upper_detail.startswith("USE TEMP B-TREE FOR ORDER BY"):
+    if upper_detail.startswith((
+        "USE TEMP B-TREE FOR ORDER BY",
+        "USE TEMP B-TREE FOR RIGHT PART OF ORDER BY",
+    )):
         return "使用临时 B 树排序结果"
     if upper_detail.startswith("USE TEMP B-TREE FOR GROUP BY"):
         return "使用临时 B 树对结果分组"
     if upper_detail.startswith("USE TEMP B-TREE FOR DISTINCT"):
         return "使用临时 B 树去除重复结果"
     if upper_detail.startswith("USE TEMP B-TREE"):
-        return "使用临时 B 树整理结果"
+        return "SQLite 使用临时 B 树（用途未识别）"
     if upper_detail == "MULTI-INDEX OR":
         return "SQLite 为 OR 条件合并多个索引结果"
     if upper_detail.startswith("MATERIALIZE "):

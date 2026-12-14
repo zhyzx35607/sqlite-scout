@@ -4,11 +4,17 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import sqlite3
 
 
-DEFAULT_DATABASE = Path(__file__).resolve().with_name("orders.sqlite")
+DEFAULT_DATABASE = (
+    Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    / "sqlite-scout"
+    / "query-plan"
+    / "orders.sqlite"
+)
 
 
 class ChineseArgumentParser(argparse.ArgumentParser):

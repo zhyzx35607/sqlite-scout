@@ -1576,9 +1576,9 @@
     if (summary.uses_index) indicators.push(
       `<div class="plan-indicator plan-index"><strong>使用索引</strong><span>${(summary.indexes || []).map(escapeHtml).join("、")}</span></div>`,
     );
-    const temporarySteps = steps.filter((step) => /^USE TEMP B-TREE\b/i.test(step.detail || ""));
+    const temporarySteps = steps.filter((step) => /^temporary_/.test(step.kind || ""));
     if (temporarySteps.length) indicators.push(
-      `<div class="plan-indicator plan-temp"><strong>临时排序或分组</strong><span>${temporarySteps.length} 个步骤</span></div>`,
+      `<div class="plan-indicator plan-temp"><strong>临时 B 树操作</strong><span>${temporarySteps.length} 个步骤</span></div>`,
     );
 
     const nodesById = new Map(steps.map((step) => [Number(step.id), { ...step, children: [] }]));
@@ -1591,7 +1591,7 @@
       else roots.push(node);
     }
     const renderNodes = (nodes) => nodes.map((step) => {
-      const temporary = /^USE TEMP B-TREE\b/i.test(step.detail || "");
+      const temporary = /^temporary_/.test(step.kind || "");
       const kind = temporary ? "plan-step-temp" : step.full_scan ? "plan-step-scan" : step.uses_index ? "plan-step-index" : "";
       const children = step.children.length
         ? `<ol class="query-plan-children">${renderNodes(step.children)}</ol>`
@@ -1616,6 +1616,7 @@
 
     queryPlanView.innerHTML = `<section class="query-plan" aria-label="SQLite 查询计划">
       <div class="query-plan-heading"><h3>SQLite 查询计划</h3><span>${escapeHtml(summary.headline || "执行计划")}</span></div>
+      <p class="plan-note" role="note">计划反映 SQLite 选择的执行方式，不代表实际耗时；使用索引也不保证查询更快。</p>
       ${indicators.length ? `<div class="plan-indicators">${indicators.join("")}</div>` : ""}
       <div class="query-plan-actions"><button class="query-plan-copy" type="button">复制计划说明</button></div>
       <ol class="query-plan-steps">${renderNodes(roots) || '<li class="plan-step">SQLite 未返回计划步骤。</li>'}</ol>

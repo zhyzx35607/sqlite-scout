@@ -102,7 +102,26 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--note", metavar="备注", help="收藏查询备注，只能与 --save-as 一起使用")
     query.add_argument("--table", metavar="表名", help="从表名生成基础 SELECT 查询")
     query.add_argument("--columns", metavar="字段,字段", help="指定基础查询字段，默认选择全部字段")
-    query.add_argument("--explain", action="store_true", help="执行查询前显示 SQLite 查询计划、全表扫描和索引使用情况")
+    query.add_argument(
+        "--explain", action="store_true",
+        help="显示计划后仍会执行查询；计划会标出全表扫描和索引使用情况",
+    )
+
+    query_plan = subparsers.add_parser(
+        "query-plan",
+        help="只分析查询计划，不执行 SQL",
+        description=(
+            "使用 SQLite EXPLAIN QUERY PLAN 分析只读 SQL，不会执行原查询或读取其结果。"
+            "通常很快；计划反映 SQLite 选择的执行方式，不代表实际耗时，使用索引也不保证查询更快。"
+        ),
+    )
+    query_plan.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    query_plan.add_argument("sql", metavar="只读SQL", nargs="*", help="要分析的 SQL；未指定时从标准输入读取")
+    query_plan.add_argument("--sql-file", metavar="文件", help="从 UTF-8 文件读取 SQL；不能与命令行 SQL 同时使用")
+    query_plan.add_argument(
+        "--param", action="append", default=[], metavar="名称=值",
+        help="填写 SQL 命名参数 :名称 的值，可重复；整数、浮点数和 null 按 JSON 解析",
+    )
 
     bookmarks = subparsers.add_parser("query-bookmark", help="列出、编辑或删除收藏查询")
     bookmark_commands = bookmarks.add_subparsers(dest="bookmark_command", required=True)
@@ -347,6 +366,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "query":
             return _query(args)
+        if args.command == "query-plan":
+            return _query_plan(args)
         if args.command == "chart":
             return _chart(args)
         if args.command == "profile":
@@ -860,6 +881,40 @@ def _query(args: argparse.Namespace) -> int:
         print(format_table(QueryResult(result.columns, result.rows, result.has_more)))
         more = "有下一页" if result.has_more else "没有更多结果"
         print(f"第 {result.page} 页，每页 {result.page_size} 行，{more}，耗时 {result.elapsed_ms:.3f} 毫秒")
+    return 0
+
+
+def _query_plan(args: argparse.Namespace) -> int:
+    from .query_plan_viewer import explain_query_plan, format_query_plan
+
+    if args.sql_file is not None and args.sql:
+        raise ValueError("--sql-file 不能与命令行 SQL 同时使用")
+    if args.sql_file is not None:
+        statement = Path(args.sql_file).expanduser().read_text(encoding="utf-8")
+    elif args.sql:
+        statement = " ".join(args.sql)
+    elif sys.stdin.isatty():
+        try:
+            statement = input("SQL> ")
+        except EOFError:
+            raise ValueError("没有输入 SQL 查询") from None
+    else:
+        statement = sys.stdin.read()
+
+    if not statement.strip():
+        raise ValueError("请输入 SQL 查询")
+    explain_prefix = re.match(
+        r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", statement, flags=re.IGNORECASE
+    )
+    if explain_prefix:
+        statement = statement[explain_prefix.end():]
+    if not statement.strip():
+        raise ValueError("请输入待分析的 SQL 查询")
+    parameters = _query_parameter_values(args.param)
+    with SQLiteReader(args.database) as reader:
+        steps = explain_query_plan(reader.connection, statement, parameters)
+    print("查询计划（未执行 SQL）：")
+    print(format_query_plan(steps))
     return 0
 
 
