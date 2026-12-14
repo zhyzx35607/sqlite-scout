@@ -125,7 +125,10 @@ def verify_indexed_plan(page, expected: list[tuple[int, int, int, str]]) -> None
     expected_details = [row[3] for row in expected]
     assert actual == expected_details, f"页面步骤与 SQLite 原始计划不一致：{actual!r} != {expected_details!r}"
     rendered = page.locator("#query-plan-view").inner_text()
-    assert "使用索引" in rendered and "idx_orders_customer_id" in rendered, rendered
+    index_indicator = page.locator("#query-plan-view .plan-index")
+    assert index_indicator.count() == 1, rendered
+    assert "idx_orders_customer_id" in index_indicator.inner_text(), rendered
+    assert page.locator("#query-plan-view .plan-scan").count() == 0, rendered
     assert "全表扫描 orders" not in rendered, rendered
     verify_copy_matches_plan(page, SQL)
 
@@ -268,12 +271,15 @@ def verify_plan_scenario(
     if expected_kind == "scan":
         assert any(detail == "SCAN orders" for detail in expected_details), expected_details
         assert "全表扫描 orders" in rendered_text, rendered_text
-        assert "使用索引" not in rendered_text, rendered_text
+        assert page.locator("#query-plan-view .plan-scan").count() == 1, rendered_text
+        assert page.locator("#query-plan-view .plan-index").count() == 0, rendered_text
     elif expected_kind == "index":
         assert any(
             "USING INDEX idx_orders_customer_id" in detail for detail in expected_details
         ), expected_details
-        assert "idx_orders_customer_id" in rendered_text and "使用索引" in rendered_text, rendered_text
+        index_indicator = page.locator("#query-plan-view .plan-index")
+        assert index_indicator.count() == 1, rendered_text
+        assert "idx_orders_customer_id" in index_indicator.inner_text(), rendered_text
         assert "全表扫描 orders" not in rendered_text, rendered_text
     elif expected_kind == "temporary-sort":
         assert any(

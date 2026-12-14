@@ -75,11 +75,12 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证查询计划页面带参数操作
+        id: query_plan_browser
         run: python scripts/smoke_query_plan_browser.py --require-browser --evidence-dir .tmp/query-plan-browser-evidence
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 保存查询计划浏览器验收证据
-        if: always()
+        if: steps.query_plan_browser.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: query-plan-browser-evidence
