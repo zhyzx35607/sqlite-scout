@@ -117,3 +117,59 @@ class QueryPlanViewerTests(unittest.TestCase):
         self.assertTrue(any(step["kind"] == "multi_index_or" for step in steps))
         self.assertTrue(all("join_order" not in step for step in steps))
         self.assertEqual(summarize_query_plan(steps)["joins"], [])
+
+    def test_nested_cte_name_collision_keeps_unresolved_scan_detail(self):
+        connection = sqlite3.connect(":memory:")
+        connection.executescript(
+            "CREATE TABLE q(value INTEGER);"
+            "CREATE TABLE records(value INTEGER);"
+        )
+        sql = (
+            "SELECT * FROM q WHERE EXISTS ("
+            "WITH q AS MATERIALIZED (SELECT value FROM records) "
+            "SELECT * FROM q)"
+        )
+
+        steps = explain_query_plan(connection, sql)
+        outer_scan = next(step for step in steps if step["detail"] == "SCAN q")
+        cte_scan = next(step for step in steps if step["detail"] == "SCAN q" and step["parent"] != outer_scan["parent"])
+
+        self.assertEqual(outer_scan["kind"], "other")
+        self.assertEqual(outer_scan["summary"], outer_scan["detail"])
+        self.assertFalse(outer_scan["full_scan"])
+        self.assertEqual(cte_scan["kind"], "materialized_scan")
+        self.assertFalse(cte_scan["full_scan"])
+
+    def test_shared_materialized_cte_reference_in_another_scope_is_unresolved(self):
+        connection = sqlite3.connect(":memory:")
+        connection.execute("CREATE TABLE records(value INTEGER)")
+        sql = (
+            "WITH q AS MATERIALIZED (SELECT value FROM records) "
+            "SELECT (SELECT value FROM q), (SELECT value FROM q)"
+        )
+
+        steps = explain_query_plan(connection, sql)
+        cte_scans = [step for step in steps if step["detail"] == "SCAN q"]
+
+        self.assertEqual(len(cte_scans), 2)
+        self.assertEqual(sum(step["kind"] == "materialized_scan" for step in cte_scans), 1)
+        unresolved = next(step for step in cte_scans if step["kind"] == "other")
+        self.assertEqual(unresolved["summary"], unresolved["detail"])
+        self.assertFalse(unresolved["full_scan"])
+
+    def test_parenthesized_indexed_column_keeps_index_name(self):
+        connection = sqlite3.connect(":memory:")
+        connection.executescript(
+            'CREATE TABLE unusual("a(b)" INTEGER);'
+            'CREATE INDEX idx_unusual_column ON unusual("a(b)");'
+        )
+
+        step = explain_query_plan(connection, 'SELECT * FROM unusual WHERE "a(b)" = 1')[0]
+
+        self.assertEqual(
+            step["detail"],
+            "SEARCH unusual USING COVERING INDEX idx_unusual_column (a(b)=?)",
+        )
+        self.assertEqual(step["index"], "idx_unusual_column")
+        self.assertTrue(step["uses_index"])
+        self.assertEqual(step["kind"], "index_search")

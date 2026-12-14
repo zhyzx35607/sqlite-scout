@@ -135,9 +135,6 @@ def verify_indexed_plan(page, expected: list[tuple[int, int, int, str]]) -> None
 
 def cached_chromium_executable(playwright) -> Path | None:
     expected = Path(playwright.chromium.executable_path)
-    if expected.is_file():
-        return None
-
     configured_cache = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
     cache_root = (
         Path(configured_cache).expanduser()
@@ -145,20 +142,36 @@ def cached_chromium_executable(playwright) -> Path | None:
         else Path.home() / ".cache" / "ms-playwright"
     )
     candidates = [
+        *cache_root.glob(
+            "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"
+        ),
         *cache_root.glob("chromium-*/chrome-linux64/chrome"),
         *cache_root.glob("chromium-*/chrome-linux/chrome"),
     ]
     candidates = [candidate for candidate in candidates if candidate.is_file()]
-    if not candidates:
+    if candidates:
+        def build_number(path: Path) -> tuple[int, ...]:
+            match = re.search(r"chromium(?:_headless_shell)?-(\d+)", str(path))
+            return (int(match.group(1)),) if match else (0,)
+
+        return max(candidates, key=build_number)
+    if expected.is_file():
+        return None
+    else:
         raise FileNotFoundError(
             f"Playwright 期望的 Chromium 不存在：{expected}；缓存目录也没有可用 Chromium：{cache_root}"
         )
 
-    def build_number(path: Path) -> tuple[int, ...]:
-        match = re.search(r"chromium-(\d+)", str(path))
-        return (int(match.group(1)),) if match else (0,)
 
-    return max(candidates, key=build_number)
+def short_temp_alias(temp_root: Path) -> Path:
+    for suffix in range(100):
+        alias = temp_root.parent / f".pw-{os.getpid()}-{suffix}"
+        try:
+            alias.symlink_to(temp_root, target_is_directory=True)
+        except FileExistsError:
+            continue
+        return alias
+    raise FileExistsError(f"无法在临时目录父级创建短路径别名：{temp_root.parent}")
 
 
 def plan_tree_from_rows(rows: list[tuple[int, int, int, str]]) -> list[dict]:
@@ -377,117 +390,133 @@ def main() -> int:
             )
             try:
                 wait_for_server(server, base_url, log_path)
-                with sync_playwright() as playwright:
-                    try:
-                        executable = cached_chromium_executable(playwright)
-                        browser = playwright.chromium.launch(
-                            headless=True,
-                            **({"executable_path": str(executable)} if executable else {}),
-                        )
-                    except (PlaywrightError, FileNotFoundError) as error:
-                        if args.require_browser:
-                            raise RuntimeError(f"无法启动 Chromium：{error}") from error
-                        print(f"跳过：Chromium 不可用（{error}）。使用 --require-browser 可将缺失环境视为失败。")
-                        return 0
-                    browser_version = browser.version
-                    try:
-                        context = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
-                        page = context.new_page()
-                        page.set_viewport_size({"width": 1280, "height": 960})
-                        console_errors: list[str] = []
-                        page_errors: list[str] = []
-                        server_errors: list[tuple[int, str]] = []
-                        browser_requests: list[dict[str, str]] = []
-                        page.on(
-                            "request",
-                            lambda request: browser_requests.append({"method": request.method, "url": request.url}),
-                        )
-                        page.on(
-                            "console",
-                            lambda message: console_errors.append(message.text) if message.type == "error" else None,
-                        )
-                        page.on("pageerror", lambda error: page_errors.append(str(error)))
-                        page.on(
-                            "response",
-                            lambda response: server_errors.append((response.status, response.url))
-                            if response.status >= 500 else None,
-                        )
-                        page.goto(base_url, wait_until="networkidle")
-                        before_scan = hashlib.sha256(database.read_bytes()).hexdigest()
-                        scan_plan = direct_plan(database, SQL, PARAMETERS)
-                        scenarios["full-scan"] = verify_plan_scenario(
-                            page, SQL, {"customer_id": "37"}, scan_plan,
-                            scenario="无索引扫描", expected_kind="scan", browser_requests=browser_requests,
-                            screenshot=evidence_dir / "full-scan.png" if evidence_dir else None,
-                        )
-                        after_scan = hashlib.sha256(database.read_bytes()).hexdigest()
-                        assert before_scan == after_scan, "查看无索引计划修改了数据库文件"
-                        scenarios["full-scan"]["database_sha256"] = {"before": before_scan, "after": after_scan}
-                        join_plan = direct_plan(database, JOIN_SQL, JOIN_PARAMETERS)
-                        assert any(row[3] == "SCAN orders" for row in join_plan), join_plan
-                        assert any(
-                            row[3] == "SEARCH customers USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
-                            for row in join_plan
-                        ), join_plan
-                        verify_join_plan(page, join_plan, query_results=True)
-                        verify_join_plan(page, join_plan, query_results=False)
-
-                        subprocess.run(
-                            [sys.executable, str(CREATE_INDEX), "--database", str(database)],
-                            cwd=ROOT,
-                            env=environment,
-                            check=True,
-                            capture_output=True,
-                            text=True,
-                        )
-                        indexed_plan = direct_plan(database, SQL, PARAMETERS)
-                        assert any("USING INDEX idx_orders_customer_id" in row[3] for row in indexed_plan), indexed_plan
-                        before_indexed = hashlib.sha256(database.read_bytes()).hexdigest()
-                        verify_indexed_plan(page, indexed_plan)
-                        scenarios["index-search"] = verify_plan_scenario(
-                            page, SQL, {"customer_id": "37"}, indexed_plan,
-                            scenario="建立索引后的同一查询", expected_kind="index", browser_requests=browser_requests,
-                            screenshot=evidence_dir / "index-search.png" if evidence_dir else None,
-                        )
-                        sort_plan = direct_plan(database, SORT_SQL, PARAMETERS)
-                        scenarios["temporary-sort"] = verify_plan_scenario(
-                            page, SORT_SQL, {"customer_id": "37"}, sort_plan,
-                            scenario="临时排序", expected_kind="temporary-sort", browser_requests=browser_requests,
-                            screenshot=evidence_dir / "temporary-sort.png" if evidence_dir else None,
-                        )
-                        compound_sql = (
-                            "SELECT customer_name FROM orders WHERE customer_id = :customer_id "
-                            "UNION ALL SELECT customer_name FROM orders WHERE customer_id = :customer_id"
-                        )
-                        compound_plan = direct_plan(database, compound_sql, PARAMETERS)
-                        assert any(row[1] in {step[0] for step in compound_plan} for row in compound_plan), compound_plan
-                        scenarios["parent-child"] = verify_plan_scenario(
-                            page, compound_sql, {"customer_id": "37"}, compound_plan,
-                            scenario="父子计划节点", expected_kind="index", browser_requests=browser_requests,
-                            screenshot=evidence_dir / "parent-child.png" if evidence_dir else None,
-                        )
-                        after_indexed = hashlib.sha256(database.read_bytes()).hexdigest()
-                        assert before_indexed == after_indexed, "查看索引、排序或父子计划修改了数据库文件"
-                        for name in ("index-search", "temporary-sort", "parent-child"):
-                            scenarios[name]["database_sha256"] = {"before": before_indexed, "after": after_indexed}
-                        assert not console_errors, console_errors
-                        assert not page_errors, page_errors
-                        assert not server_errors, server_errors
-                        if evidence_dir is not None:
-                            (evidence_dir / "plans.json").write_text(
-                                json.dumps({
-                                    "browser_version": browser_version,
-                                    "sqlite_version": sqlite3.sqlite_version,
-                                    "console_errors": console_errors,
-                                    "page_errors": page_errors,
-                                    "http_5xx": server_errors,
-                                    "scenarios": scenarios,
-                                }, ensure_ascii=False, indent=2) + "\n",
-                                encoding="utf-8",
+                temp_root = Path(os.environ.get("TMPDIR") or tempfile.gettempdir()).expanduser().resolve()
+                temp_alias = short_temp_alias(temp_root)
+                previous_tempdir = tempfile.tempdir
+                original_temp_env = environment.get("TMPDIR")
+                tempfile.tempdir = str(temp_alias)
+                environment["TMPDIR"] = str(temp_alias)
+                try:
+                    with sync_playwright() as playwright:
+                        try:
+                            executable = cached_chromium_executable(playwright)
+                            browser = playwright.chromium.launch(
+                                headless=True,
+                                **({"executable_path": str(executable)} if executable else {}),
                             )
-                        context.close()
-                    finally:
-                        browser.close()
+                        except (PlaywrightError, FileNotFoundError) as error:
+                            if args.require_browser:
+                                raise RuntimeError(f"无法启动 Chromium：{error}") from error
+                            print(f"跳过：Chromium 不可用（{error}）。使用 --require-browser 可将缺失环境视为失败。")
+                            return 0
+                        browser_version = browser.version
+                        try:
+                            context = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
+                            try:
+                                page = context.new_page()
+                                page.set_viewport_size({"width": 1280, "height": 960})
+                                console_errors: list[str] = []
+                                page_errors: list[str] = []
+                                server_errors: list[tuple[int, str]] = []
+                                browser_requests: list[dict[str, str]] = []
+                                page.on(
+                                    "request",
+                                    lambda request: browser_requests.append({"method": request.method, "url": request.url}),
+                                )
+                                page.on(
+                                    "console",
+                                    lambda message: console_errors.append(message.text) if message.type == "error" else None,
+                                )
+                                page.on("pageerror", lambda error: page_errors.append(str(error)))
+                                page.on(
+                                    "response",
+                                    lambda response: server_errors.append((response.status, response.url))
+                                    if response.status >= 500 else None,
+                                )
+                                page.goto(base_url, wait_until="networkidle")
+                                before_scan = hashlib.sha256(database.read_bytes()).hexdigest()
+                                scan_plan = direct_plan(database, SQL, PARAMETERS)
+                                scenarios["full-scan"] = verify_plan_scenario(
+                                    page, SQL, {"customer_id": "37"}, scan_plan,
+                                    scenario="无索引扫描", expected_kind="scan", browser_requests=browser_requests,
+                                    screenshot=evidence_dir / "full-scan.png" if evidence_dir else None,
+                                )
+                                after_scan = hashlib.sha256(database.read_bytes()).hexdigest()
+                                assert before_scan == after_scan, "查看无索引计划修改了数据库文件"
+                                scenarios["full-scan"]["database_sha256"] = {"before": before_scan, "after": after_scan}
+                                join_plan = direct_plan(database, JOIN_SQL, JOIN_PARAMETERS)
+                                assert any(row[3] == "SCAN orders" for row in join_plan), join_plan
+                                assert any(
+                                    row[3] == "SEARCH customers USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+                                    for row in join_plan
+                                ), join_plan
+                                verify_join_plan(page, join_plan, query_results=True)
+                                verify_join_plan(page, join_plan, query_results=False)
+
+                                subprocess.run(
+                                    [sys.executable, str(CREATE_INDEX), "--database", str(database)],
+                                    cwd=ROOT,
+                                    env=environment,
+                                    check=True,
+                                    capture_output=True,
+                                    text=True,
+                                )
+                                indexed_plan = direct_plan(database, SQL, PARAMETERS)
+                                assert any("USING INDEX idx_orders_customer_id" in row[3] for row in indexed_plan), indexed_plan
+                                before_indexed = hashlib.sha256(database.read_bytes()).hexdigest()
+                                verify_indexed_plan(page, indexed_plan)
+                                scenarios["index-search"] = verify_plan_scenario(
+                                    page, SQL, {"customer_id": "37"}, indexed_plan,
+                                    scenario="建立索引后的同一查询", expected_kind="index", browser_requests=browser_requests,
+                                    screenshot=evidence_dir / "index-search.png" if evidence_dir else None,
+                                )
+                                sort_plan = direct_plan(database, SORT_SQL, PARAMETERS)
+                                scenarios["temporary-sort"] = verify_plan_scenario(
+                                    page, SORT_SQL, {"customer_id": "37"}, sort_plan,
+                                    scenario="临时排序", expected_kind="temporary-sort", browser_requests=browser_requests,
+                                    screenshot=evidence_dir / "temporary-sort.png" if evidence_dir else None,
+                                )
+                                compound_sql = (
+                                    "SELECT customer_name FROM orders WHERE customer_id = :customer_id "
+                                    "UNION ALL SELECT customer_name FROM orders WHERE customer_id = :customer_id"
+                                )
+                                compound_plan = direct_plan(database, compound_sql, PARAMETERS)
+                                assert any(row[1] in {step[0] for step in compound_plan} for row in compound_plan), compound_plan
+                                scenarios["parent-child"] = verify_plan_scenario(
+                                    page, compound_sql, {"customer_id": "37"}, compound_plan,
+                                    scenario="父子计划节点", expected_kind="index", browser_requests=browser_requests,
+                                    screenshot=evidence_dir / "parent-child.png" if evidence_dir else None,
+                                )
+                                after_indexed = hashlib.sha256(database.read_bytes()).hexdigest()
+                                assert before_indexed == after_indexed, "查看索引、排序或父子计划修改了数据库文件"
+                                for name in ("index-search", "temporary-sort", "parent-child"):
+                                    scenarios[name]["database_sha256"] = {"before": before_indexed, "after": after_indexed}
+                                assert not console_errors, console_errors
+                                assert not page_errors, page_errors
+                                assert not server_errors, server_errors
+                                if evidence_dir is not None:
+                                    (evidence_dir / "plans.json").write_text(
+                                        json.dumps({
+                                            "browser_version": browser_version,
+                                            "sqlite_version": sqlite3.sqlite_version,
+                                            "console_errors": console_errors,
+                                            "page_errors": page_errors,
+                                            "http_5xx": server_errors,
+                                            "scenarios": scenarios,
+                                        }, ensure_ascii=False, indent=2) + "\n",
+                                        encoding="utf-8",
+                                    )
+                            finally:
+                                context.close()
+                        finally:
+                            browser.close()
+                finally:
+                    tempfile.tempdir = previous_tempdir
+                    if original_temp_env is None:
+                        environment.pop("TMPDIR", None)
+                    else:
+                        environment["TMPDIR"] = original_temp_env
+                    temp_alias.unlink()
             finally:
                 if server.poll() is None:
                     server.terminate()

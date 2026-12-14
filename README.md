@@ -39,7 +39,7 @@ sqlite-scout open /path/to/your.sqlite
 - 对具有唯一定位键的记录进入编辑模式，修改文本、数字、空值或布尔值，先查看字段级前后值，再确认写入并查看更新后的记录与受影响行数；
 - 在记录详情中预览字段修改，查看前后差异并生成可复制的 `UPDATE`、`INSERT` 或 `DELETE` SQL；
 - 在“结构图”中缩放、按表名搜索，查看字段、主键、索引与外键关系；没有显式外键的表也完整展示，可直接打开表数据或 SQL 编辑器，并导出 SVG、HTML；
-- 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史；点击“查看查询计划”可按父子关系浏览 SQLite 实际返回的步骤、查看全表扫描和索引使用，并展开原始计划文本；也可收藏带中文名称与备注的常用 SQL，或保存可填写命名参数的查询，稍后再次执行；
+- 在 SQL 编辑器中执行只读查询，查看执行耗时、分页结果和查询历史；点击“查看执行计划”可按父子关系浏览 SQLite 实际返回的步骤、查看全表扫描和索引使用，并展开原始计划文本；也可收藏带中文名称与备注的常用 SQL，或保存可填写命名参数的查询，稍后再次执行；
 - 从表名与字段生成基础查询，定位 SQL 错误，将完整查询结果导出为 CSV、JSON、Markdown，或选择要分享的列生成单文件离线 HTML 数据页；
 - 从当前查询结果选择横轴、纵轴和聚合方式，预览柱状图、折线图或散点图，并下载 PNG 图片；
 - 在“查询笔记”中创建、编辑、复制和删除具名 SQL 查询，保存命名参数的中文说明，再次打开时填写参数即可运行并下载结果；
@@ -437,9 +437,9 @@ python3 scripts/smoke_query_export.py
 
 ## 查看 SQL 查询计划
 
-查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。在“SQL 查询”中运行只读查询后，结果页会自动显示该 SQL 在当前连接和参数下的计划；也可以只填写 SQL 与参数，点击“查看查询计划”单独分析。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重），并汇总扫描表与索引名称。点击“复制计划说明”可复制包含 SQL、概要和步骤原文的文本，便于保存或分享。
+查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。在“SQL 查询”中运行只读查询后，结果页会自动显示该 SQL 在当前连接和参数下的计划；也可以只填写 SQL 与参数，点击“查看执行计划”单独分析。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重），并汇总扫描表与索引名称。点击“复制计划说明”可复制包含 SQL、概要和步骤原文的文本，便于保存或分享。
 
-网页入口：运行 `sqlite-scout open <数据库路径>`，在主编辑器“SQL 查询”区域输入带命名参数的只读查询并填写参数。点击“运行查询”后，结果和计划会一同显示；若只想分析计划而不查看结果，可点旁边的“查看查询计划”。CLI 也提供只分析计划、不执行原查询的 `sqlite-scout query-plan <数据库路径> '<SQL>' --param customer_id=37`。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
+网页入口：运行 `sqlite-scout open <数据库路径>`，在主编辑器“SQL 查询”区域输入带命名参数的只读查询并填写参数。点击“运行查询”后，结果和计划会一同显示；若只想分析计划而不查看结果，可点旁边的“查看执行计划”。CLI 也提供只分析计划、不执行原查询的 `sqlite-scout query-plan <数据库路径> '<SQL>' --param customer_id=37`。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
 
 ```sql
 SELECT order_id, customer_name, total_amount
@@ -447,7 +447,7 @@ FROM orders
 WHERE customer_id = :customer_id;
 ```
 
-结果树中可以展开步骤查看 SQLite 原始文本；`SCAN` 会标出扫描目标，`SEARCH` 会显示 SQLite 提供的索引或主键检索信息。修改参数后再次运行查询或查看计划，会按新参数重新分析。请区分两个 CLI 用法：`sqlite-scout query-plan ...` 只打印计划，不执行原查询或返回查询结果；`sqlite-scout query ... --explain` 则先显示计划，再照常执行只读查询并输出结果。网页单独点击“查看查询计划”同样只分析计划；运行查询时才会读取原查询的结果行。计划反映 SQLite 为当前 SQL 选择的步骤，不是实际耗时或性能测量，也不会自动改写查询。出现索引并不保证查询更快：性能还取决于数据规模、选择性和缓存等因素；索引还会占用空间并增加写入维护成本。SQLite 的计划选择会受版本、表结构和统计信息影响，因此应结合真实数据和耗时测试判断，并以页面或 CLI 展示的原始计划为准。
+结果树中可以展开步骤查看 SQLite 原始文本；`SCAN` 会标出扫描目标，`SEARCH` 会显示 SQLite 提供的索引或主键检索信息。修改参数后再次运行查询或查看计划，会按新参数重新分析。请区分两个 CLI 用法：`sqlite-scout query-plan ...` 只打印计划，不执行原查询或返回查询结果；`sqlite-scout query ... --explain` 则先显示计划，再照常执行只读查询并输出结果。网页单独点击“查看执行计划”同样只分析计划；运行查询时才会读取原查询的结果行。计划反映 SQLite 为当前 SQL 选择的步骤，不是实际耗时或性能测量，也不会自动改写查询。出现索引并不保证查询更快：性能还取决于数据规模、选择性和缓存等因素；索引还会占用空间并增加写入维护成本。SQLite 的计划选择会受版本、表结构和统计信息影响，因此应结合真实数据和耗时测试判断，并以页面或 CLI 展示的原始计划为准。
 
 也可以在 CLI 查询后添加 `--explain` 查看计划，并用重复的 `--param 名称=值` 绑定命名参数。下面使用同一张虚构订单表和同一条参数查询，对比创建 `customer_id` 索引前后的计划与结果。命令会在系统临时目录中创建独立数据库，不会覆盖仓库内的示例文件：
 
@@ -472,7 +472,7 @@ sqlite-scout query "$demo_db" \
   --param customer_id=37 --explain
 ```
 
-两次 `query-plan` 都只输出计划，不执行原查询或返回结果行：首次通常会显示扫描 `orders`（`SCAN orders`）；建索引后，同一 SQL 和参数通常会显示通过 `idx_orders_customer_id` 检索（`SEARCH orders USING INDEX idx_orders_customer_id (customer_id=?)`）。另外两次 `query --explain` 命令会先输出计划，再执行查询并输出同一组 50 行结果（包含 `客户037`）；`tests/test_query_plan_cli_smoke.py` 会自动断言结果行在建索引前后完全一致。该例只演示计划变化，不代表索引必定提高实际性能。创建索引需要由用户明确执行，SQLite Scout 不会替用户建索引。若要查看网页主编辑器，可在同一终端运行 `sqlite-scout open "$demo_db"`，再在“SQL 查询”区域点“查看查询计划”；该操作不读取原查询的结果行。演示结束后可运行 `rm -r -- "$demo_dir"` 清理临时数据库。
+两次 `query-plan` 都只输出计划，不执行原查询或返回结果行：首次通常会显示扫描 `orders`（`SCAN orders`）；建索引后，同一 SQL 和参数通常会显示通过 `idx_orders_customer_id` 检索（`SEARCH orders USING INDEX idx_orders_customer_id (customer_id=?)`）。另外两次 `query --explain` 命令会先输出计划，再执行查询并输出同一组 50 行结果（包含 `客户037`）；`tests/test_query_plan_cli_smoke.py` 会自动断言结果行在建索引前后完全一致。该例只演示计划变化，不代表索引必定提高实际性能。创建索引需要由用户明确执行，SQLite Scout 不会替用户建索引。若要查看网页主编辑器，可在同一终端运行 `sqlite-scout open "$demo_db"`，再在“SQL 查询”区域点“查看执行计划”；该操作不读取原查询的结果行。演示结束后可运行 `rm -r -- "$demo_dir"` 清理临时数据库。
 
 示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；更多独立运行说明见[查询计划示例](examples/query_plan/README.md)。`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。网页和 CLI 会将 SQLite 的连接顺序、嵌套循环步骤及左连接标注为易读说明，同时保留逐步原始计划文本。
 

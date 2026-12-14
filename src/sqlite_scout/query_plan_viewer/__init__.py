@@ -29,6 +29,25 @@ _COROUTINE_TARGET = re.compile(r"^CO-ROUTINE\s+(.+)$", re.IGNORECASE)
 _LEFT_JOIN_SUFFIX = re.compile(r"\s+LEFT-JOIN$", re.IGNORECASE)
 
 
+def read_only_authorizer(
+    action: int,
+    arg1: str | None,
+    arg2: str | None,
+    _database: str | None,
+    _source: str | None,
+) -> int:
+    """拒绝查询计划中的写操作和可写 SQLite 扩展函数。"""
+    allowed = {
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_READ,
+        sqlite3.SQLITE_FUNCTION,
+        getattr(sqlite3, "SQLITE_RECURSIVE", -1),
+    }
+    if action == sqlite3.SQLITE_FUNCTION and (arg2 or arg1 or "").lower() in {"load_extension", "writefile"}:
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+
+
 def explain_query_plan(
     connection: sqlite3.Connection,
     sql: str,
@@ -44,16 +63,20 @@ def explain_query_plan(
     bound_parameters = validate_parameters(statement, parameters)
     cursor = connection.execute(f"EXPLAIN QUERY PLAN {statement}", bound_parameters)
     rows = cursor.fetchall()
-    materialized_targets = {
-        match.group(1).strip().upper()
-        for row in rows
-        if (match := _MATERIALIZED_TARGET.match(str(row[3]))) is not None
-    }
-    coroutine_targets = {
-        match.group(1).strip().upper()
-        for row in rows
-        if (match := _COROUTINE_TARGET.match(str(row[3]))) is not None
-    }
+    materialized_targets_by_parent: dict[int, set[str]] = {}
+    coroutine_targets_by_parent: dict[int, set[str]] = {}
+    materialized_targets: set[str] = set()
+    coroutine_targets: set[str] = set()
+    for step_id, parent_id, _, raw_detail in rows:
+        detail = str(raw_detail)
+        if match := _MATERIALIZED_TARGET.match(detail):
+            target = match.group(1).strip().upper()
+            materialized_targets.add(target)
+            materialized_targets_by_parent.setdefault(int(parent_id), set()).add(target)
+        if match := _COROUTINE_TARGET.match(detail):
+            target = match.group(1).strip().upper()
+            coroutine_targets.add(target)
+            coroutine_targets_by_parent.setdefault(int(parent_id), set()).add(target)
     steps: list[dict[str, Any]] = []
     for row in rows:
         step_id, parent_id, not_used, raw_detail = row
@@ -64,11 +87,33 @@ def explain_query_plan(
             operation == "SCAN" and bool(table) and bool(_SUBQUERY_TARGET.fullmatch(table))
         )
         is_materialized_scan = (
-            operation == "SCAN" and bool(table) and table.upper() in materialized_targets
+            operation == "SCAN"
+            and bool(table)
+            and table.upper() in materialized_targets_by_parent.get(int(parent_id), set())
         )
         is_coroutine_scan = (
-            operation == "SCAN" and bool(table) and table.upper() in coroutine_targets
+            operation == "SCAN"
+            and bool(table)
+            and table.upper() in coroutine_targets_by_parent.get(int(parent_id), set())
         )
+        has_synthetic_scan_name = (
+            operation == "SCAN"
+            and bool(table)
+            and table.upper() in materialized_targets | coroutine_targets
+        )
+        has_unmatched_synthetic_scope = (
+            operation == "SCAN"
+            and bool(table)
+            and (
+                int(parent_id) in materialized_targets_by_parent
+                or int(parent_id) in coroutine_targets_by_parent
+            )
+            and not is_materialized_scan
+            and not is_coroutine_scan
+        )
+        is_ambiguous_synthetic_scan = (
+            has_synthetic_scan_name or has_unmatched_synthetic_scope
+        ) and not is_materialized_scan and not is_coroutine_scan
         is_virtual_table_scan = operation == "SCAN" and _VIRTUAL_TABLE_USAGE.search(detail) is not None
         full_scan = (
             operation == "SCAN"
@@ -77,6 +122,7 @@ def explain_query_plan(
             and not is_subquery_scan
             and not is_materialized_scan
             and not is_coroutine_scan
+            and not is_ambiguous_synthetic_scan
             and not is_virtual_table_scan
         )
         if full_scan:
@@ -94,6 +140,9 @@ def explain_query_plan(
         elif is_virtual_table_scan:
             kind = "virtual_table_scan"
             summary = f"扫描虚拟表 {table}"
+        elif is_ambiguous_synthetic_scan:
+            kind = "other"
+            summary = detail
         elif operation == "SCAN" and table == "CONSTANT ROW":
             kind = "constant_row"
             summary = "读取常量行"
@@ -277,6 +326,8 @@ def _interpret_detail(detail: str) -> tuple[str | None, str | None, str | None]:
     if index_match is not None:
         table, automatic, partial, _, name = index_match.groups()
         name = name.strip() if name and not name.strip().startswith("(") else None
+        if name is not None and operation.upper() == "SEARCH":
+            name = _strip_index_constraint(name)
         if name is None and not automatic:
             return operation.upper(), target, None
         index = (name or "自动索引").strip().strip('"`[]')
@@ -292,6 +343,24 @@ def _interpret_detail(detail: str) -> tuple[str | None, str | None, str | None]:
     if integer_primary_key_match is not None:
         return operation.upper(), integer_primary_key_match.group(1).strip(), "INTEGER PRIMARY KEY"
     return operation.upper(), target, None
+
+
+def _strip_index_constraint(name: str) -> str:
+    """Remove SQLite's trailing constraint list, including nested parentheses."""
+    if not name.endswith(")"):
+        return name
+    depth = 0
+    for opening in range(len(name) - 1, -1, -1):
+        character = name[opening]
+        if character == ")":
+            depth += 1
+        elif character == "(":
+            depth -= 1
+            if depth == 0:
+                if opening > 0 and name[opening - 1].isspace():
+                    return name[:opening].rstrip()
+                return name
+    return name
 
 
 def _explain_other_detail(detail: str) -> str:

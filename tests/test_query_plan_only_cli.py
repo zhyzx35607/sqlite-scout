@@ -101,6 +101,28 @@ class QueryPlanOnlyCliTests(unittest.TestCase):
                 any(statement.startswith("SELECT record_call()") for statement in ordinary_traces)
             )
 
+    def test_write_statement_is_rejected_without_changing_database(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "records.sqlite"
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT)")
+                connection.execute("INSERT INTO records VALUES (1, 'before')")
+            before = database.read_bytes()
+            error_output = io.StringIO()
+
+            with contextlib.redirect_stderr(error_output):
+                status = main([
+                    "query-plan",
+                    str(database),
+                    "DELETE FROM records WHERE id = 1",
+                ])
+
+            self.assertEqual(status, 2)
+            self.assertIn("not authorized", error_output.getvalue())
+            self.assertEqual(database.read_bytes(), before)
+            with sqlite3.connect(database) as connection:
+                self.assertEqual(connection.execute("SELECT value FROM records").fetchone(), ("before",))
+
 
 if __name__ == "__main__":
     unittest.main()

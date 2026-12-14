@@ -885,7 +885,11 @@ def _query(args: argparse.Namespace) -> int:
 
 
 def _query_plan(args: argparse.Namespace) -> int:
-    from .query_plan_viewer import explain_query_plan, format_query_plan
+    from .query_plan_viewer import (
+        explain_query_plan,
+        format_query_plan,
+        read_only_authorizer,
+    )
 
     if args.sql_file is not None and args.sql:
         raise ValueError("--sql-file 不能与命令行 SQL 同时使用")
@@ -912,6 +916,7 @@ def _query_plan(args: argparse.Namespace) -> int:
         raise ValueError("请输入待分析的 SQL 查询")
     parameters = _query_parameter_values(args.param)
     with SQLiteReader(args.database) as reader:
+        reader.connection.set_authorizer(read_only_authorizer)
         steps = explain_query_plan(reader.connection, statement, parameters)
     print("查询计划（未执行 SQL）：")
     print(format_query_plan(steps))

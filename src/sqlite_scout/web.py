@@ -40,7 +40,11 @@ from .data_profile import profile_table
 from .schema_diagram import build_diagram
 from .schema_diagram.render import render_html as render_schema_diagram_html
 from .schema_diagram.render import render_svg as render_schema_diagram_svg
-from .query_plan_viewer import explain_query_plan, summarize_query_plan
+from .query_plan_viewer import (
+    explain_query_plan,
+    read_only_authorizer as _read_only_authorizer,
+    summarize_query_plan,
+)
 from .query_runner import QueryError, QueryHistoryStore, QueryRunner, build_select
 from .table_browser import browse_table as _browse_table
 from .table_browser import build_browse_query as _build_browse_query
@@ -166,20 +170,6 @@ def _strip_sql_comments(sql: str) -> str:
         output.append(char)
         index += 1
     return "".join(output).strip()
-
-
-def _read_only_authorizer(action: int, arg1: str | None, arg2: str | None, _db: str | None, _source: str | None) -> int:
-    """SQLite 层面的只读白名单，挡住查询语句中隐藏的写操作。"""
-
-    allowed = {
-        sqlite3.SQLITE_SELECT,
-        sqlite3.SQLITE_READ,
-        sqlite3.SQLITE_FUNCTION,
-        getattr(sqlite3, "SQLITE_RECURSIVE", -1),
-    }
-    if action == sqlite3.SQLITE_FUNCTION and (arg2 or arg1 or "").lower() in {"load_extension", "writefile"}:
-        return sqlite3.SQLITE_DENY
-    return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
 
 
 def _validate_read_only(sql: str) -> str:

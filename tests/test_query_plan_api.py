@@ -53,6 +53,24 @@ class QueryPlanApiTests(unittest.TestCase):
             )
             run_query.assert_not_called()
 
+    def test_query_plan_endpoint_rejects_write_statements_without_changes(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "queries.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE entries (value TEXT)")
+                connection.execute("INSERT INTO entries VALUES ('target')")
+            before = database.read_bytes()
+
+            response = web.create_app(database).test_client().post(
+                "/api/query-plan",
+                json={"sql": "DELETE FROM entries WHERE value = 'target'"},
+            )
+
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(database.read_bytes(), before)
+            with sqlite3.connect(database) as connection:
+                self.assertEqual(connection.execute("SELECT value FROM entries").fetchone(), ("target",))
+
 
 if __name__ == "__main__":
     unittest.main()
