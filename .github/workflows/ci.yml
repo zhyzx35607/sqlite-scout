@@ -113,9 +113,10 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证外键关联记录浏览
-        run: python scripts/smoke_related_rows_browser.py --require-browser --output .tmp/related-rows-browser-operations.jsonl
+        run: python scripts/smoke_related_rows_browser.py --require-browser --output "$RUNNER_TEMP/related-records/related-rows-browser-operations.jsonl" --screenshot "$RUNNER_TEMP/related-records/related-rows-browser.png" --empty-screenshot "$RUNNER_TEMP/related-records/related-rows-empty-browser.png" --database-verification "$RUNNER_TEMP/related-records/related-rows-database-verification.json"
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+          TMPDIR: ${{ runner.temp }}/related-records
       - name: 验证关联记录跳转、返回与源库只读
         run: python scripts/smoke_related_records.py --require-browser
         env:

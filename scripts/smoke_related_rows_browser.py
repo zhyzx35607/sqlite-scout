@@ -57,6 +57,7 @@ def create_fixture(path: Path) -> None:
                 PRIMARY KEY ("订单号", "行号")
             );
             INSERT INTO "客户" VALUES ('C101', '上海', '林晓');
+            INSERT INTO "客户" VALUES ('C101', '北京', '林晓（北京）');
             INSERT INTO "客户" VALUES ('C102', '杭州', '周宁');
             INSERT INTO "订单" VALUES (5001, 'C101', '上海', '已完成');
             INSERT INTO "订单明细" VALUES (5001, 1, '帆布包');
@@ -76,19 +77,33 @@ def create_fixture(path: Path) -> None:
         )
 
 
-def verify_fixture(path: Path) -> None:
+def verify_fixture(path: Path) -> dict[str, int | str]:
     with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
         connection.execute("PRAGMA query_only=ON")
-        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert connection.execute('SELECT count(*) FROM "订单"').fetchone()[0] == 29
-        assert connection.execute(
+        integrity = str(connection.execute("PRAGMA integrity_check").fetchone()[0])
+        orders = int(connection.execute('SELECT count(*) FROM "订单"').fetchone()[0])
+        null_orders = int(connection.execute(
             'SELECT count(*) FROM "订单" WHERE "客户编号" IS NULL AND "客户地区" IS NULL'
-        ).fetchone()[0] == 1
-        assert connection.execute(
+        ).fetchone()[0])
+        dangling_orders = int(connection.execute(
             'SELECT count(*) FROM "订单" WHERE "订单号"=5999'
-        ).fetchone()[0] == 1
-        assert connection.execute('SELECT count(*) FROM "订单明细"').fetchone()[0] == 2
-        assert len(connection.execute("PRAGMA foreign_key_check").fetchall()) == 1
+        ).fetchone()[0])
+        order_details = int(connection.execute('SELECT count(*) FROM "订单明细"').fetchone()[0])
+        foreign_key_violations = len(connection.execute("PRAGMA foreign_key_check").fetchall())
+        assert integrity == "ok"
+        assert orders == 29
+        assert null_orders == 1
+        assert dangling_orders == 1
+        assert order_details == 2
+        assert foreign_key_violations == 1
+        return {
+            "integrity_check": integrity,
+            "orders": orders,
+            "null_foreign_key_orders": null_orders,
+            "dangling_foreign_key_orders": dangling_orders,
+            "order_details": order_details,
+            "foreign_key_violations": foreign_key_violations,
+        }
 
 
 def wait_for_server(process: subprocess.Popen, url: str, log: Path) -> None:
@@ -108,6 +123,7 @@ def wait_for_server(process: subprocess.Popen, url: str, log: Path) -> None:
 def verify_browser(
     base_url: str,
     screenshot_path: Path,
+    empty_screenshot_path: Path,
     browser_executable: Path | None,
     operations: list[dict[str, str]],
 ) -> None:
@@ -136,6 +152,91 @@ def verify_browser(
             assert page.locator('html[lang="zh-CN"]').count() == 1
             page.locator('.table-item[data-table="订单"]').click()
 
+            page.locator("#table-search-keyword").fill("已完成")
+            page.locator("#filter-sort-column").select_option(label="订单号")
+            page.locator("#filter-sort-direction").select_option("desc")
+            page.locator("#apply-row-filter").click()
+            page.locator("#table-meta").get_by_text("符合条件 27 行").wait_for()
+            assert page.locator("#data-table tbody tr").filter(has_text="5027").count() == 1
+            page.locator("#next-page").click()
+            page.locator("#page-label").get_by_text("第 2 / 2 页").wait_for()
+            assert page.locator("#data-table tbody tr").count() == 2
+            filtered_order = page.locator("#data-table tbody tr").filter(has_text="5001")
+            assert filtered_order.count() == 1
+            filtered_order.locator('.foreign-key-link[aria-label^="通过 客户编号"]').click()
+            page.locator("#related-title").get_by_text("客户").wait_for()
+            page.locator("#related-count").get_by_text("1 条记录").wait_for()
+            assert "客户编号 → 客户编号" in page.locator("#related-description").inner_text()
+            assert "客户地区 → 地区" in page.locator("#related-description").inner_text()
+            assert "林晓" in page.locator("#related-table").inner_text()
+            assert "林晓（北京）" not in page.locator("#related-table").inner_text()
+            screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_path), full_page=True)
+            page.locator("#related-back").click()
+            page.locator("#page-label").get_by_text("第 2 / 2 页").wait_for()
+            page.locator("#table-meta").get_by_text("符合条件 27 行").wait_for()
+            assert page.locator("#data-table tbody tr").count() == 2
+            assert page.locator("#table-search-keyword").input_value() == "已完成"
+            assert page.locator("#filter-sort-column").input_value() == "订单号"
+            assert page.locator("#filter-sort-direction").input_value() == "desc"
+            assert page.locator("#data-table tbody tr").filter(has_text="5002").count() == 1
+            assert page.locator("#data-table tbody tr").filter(has_text="5001").count() == 1
+            operations.append(
+                {
+                    "操作": "从订单表第 2 页沿复合外键查看客户并返回",
+                    "结果": "订单号+地区联合匹配到林晓；返回后恢复“已完成”筛选、订单号降序及第 2 页",
+                }
+            )
+
+            page.locator('.table-item[data-table="订单明细"]').click()
+            detail = page.locator("#data-table tbody tr").filter(has_text="帆布包")
+            detail.locator('.foreign-key-link[aria-label^="通过 订单号"]').click()
+            page.locator("#related-title").get_by_text("订单").wait_for()
+            page.locator("#related-count").get_by_text("1 条记录").wait_for()
+            assert "订单号 → 订单号" in page.locator("#related-description").inner_text()
+            assert "5001" in page.locator("#related-table").inner_text()
+            assert "已完成" in page.locator("#related-table").inner_text()
+            page.locator("#related-back").click()
+            assert page.locator("#data-table tbody tr").filter(has_text="帆布包").count() == 1
+            operations.append(
+                {
+                    "操作": "从订单明细表沿单列外键查看订单并返回",
+                    "结果": "订单号单列外键返回订单 5001 关联列表，再回到订单明细",
+                }
+            )
+
+            page.locator('.table-item[data-table="订单"]').click()
+            page.locator("#table-search-keyword").fill("悬空客户外键")
+            page.locator("#table-search-keyword").press("Enter")
+            page.locator("#table-meta").get_by_text("符合条件 1 行").wait_for()
+            dangling = page.locator("#data-table tbody tr").filter(has_text="5999")
+            dangling.locator('.foreign-key-link[aria-label^="通过 客户编号"]').click()
+            page.locator("#related-title").get_by_text("客户").wait_for()
+            page.locator("#related-count").get_by_text("0 条记录").wait_for()
+            page.locator("#related-table").get_by_text("没有匹配的关联记录").wait_for()
+            empty_screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(empty_screenshot_path), full_page=True)
+            page.locator("#related-back").click()
+            page.locator("#table-meta").get_by_text("符合条件 1 行").wait_for()
+            assert page.locator("#table-search-keyword").input_value() == "悬空客户外键"
+            assert page.locator("#data-table tbody tr").filter(has_text="5999").count() == 1
+            operations.append(
+                {
+                    "操作": "检查悬空外键结果并返回原筛选",
+                    "结果": "订单 5999 的客户关联列表显示 0 条结果；返回后恢复原关键词筛选",
+                }
+            )
+
+            page.locator("#table-search-keyword").fill("空客户外键")
+            page.locator("#table-search-keyword").press("Enter")
+            page.locator("#table-meta").get_by_text("符合条件 1 行").wait_for()
+            null_order = page.locator("#data-table tbody tr").filter(has_text="5998")
+            assert null_order.locator(".foreign-key-link").count() == 0
+            assert "NULL" in null_order.inner_text()
+            operations.append({"操作": "检查空外键订单 5998", "结果": "显示 NULL，声明外键入口不可点击"})
+
+            page.locator('.table-item[data-table="订单"]').click()
+
             order = page.locator("#data-table tbody tr").filter(has_text="5001")
             order.locator(".record-link").click()
             page.locator("#record-title").get_by_text("订单 · 记录详情").wait_for()
@@ -158,8 +259,6 @@ def verify_browser(
             page.locator("#related-next-page").click()
             page.locator("#related-page-label").get_by_text("第 2 / 2 页").wait_for()
             assert page.locator("#related-table tbody tr").count() == 2
-            screenshot_path.parent.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(screenshot_path), full_page=True)
             operations.append(
                 {
                     "操作": "从订单 5001 打开客户，再分页查看该客户的订单",
@@ -197,23 +296,6 @@ def verify_browser(
                 }
             )
 
-            page.locator("#table-search-keyword").fill("空客户外键")
-            page.locator("#table-search-keyword").press("Enter")
-            null_order = page.locator("#data-table tbody tr").filter(has_text="5998")
-            assert null_order.locator(".foreign-key-link").count() == 0
-            assert "NULL" in null_order.inner_text()
-            operations.append({"操作": "检查空外键订单 5998", "结果": "显示 NULL，不提供关联入口"})
-
-            page.locator("#table-search-keyword").fill("悬空客户外键")
-            page.locator("#table-search-keyword").press("Enter")
-            dangling = page.locator("#data-table tbody tr").filter(has_text="5999")
-            dangling.locator('.foreign-key-link[aria-label^="通过 客户编号"]').click()
-            page.locator("#related-title").get_by_text("客户").wait_for()
-            page.locator("#related-count").get_by_text("0 条记录").wait_for()
-            page.locator("#related-table").get_by_text("没有匹配的关联记录").wait_for()
-            operations.append(
-                {"操作": "检查指向不存在客户的订单 5999", "结果": "关联列表显示 0 条记录和空结果提示"}
-            )
         finally:
             browser.close()
     assert not browser_errors, "浏览器错误或 HTTP 5xx：" + "；".join(browser_errors)
@@ -223,7 +305,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="用真实 CLI 和浏览器验证 SQLite 外键关联浏览")
     parser.add_argument("--require-browser", action="store_true", help="Playwright 或 Chromium 不可用时返回失败")
     parser.add_argument("--output", type=Path, help="浏览器操作记录 JSONL 输出路径")
-    parser.add_argument("--screenshot", type=Path, help="关联记录分页截图路径")
+    parser.add_argument("--screenshot", type=Path, help="关联记录查询结果截图路径")
+    parser.add_argument("--empty-screenshot", type=Path, help="空关联记录结果截图路径")
+    parser.add_argument("--database-verification", type=Path, help="源数据库操作前后校验 JSON 路径")
     parser.add_argument("--browser-executable", type=Path, help="复用已安装的 Chromium 可执行文件")
     args = parser.parse_args()
     temp_root = Path(os.environ.get("TMPDIR") or "/tmp")
@@ -239,12 +323,13 @@ def main() -> int:
     database = temp_root / "related-rows-browser.sqlite3"
     database.unlink(missing_ok=True)
     create_fixture(database)
-    verify_fixture(database)
+    state_before = verify_fixture(database)
     before = digest(database)
     port = free_port()
     base_url = f"http://127.0.0.1:{port}/"
     log = temp_root / "related-rows-server.log"
     screenshot_path = args.screenshot or temp_root / "related-rows-browser.png"
+    empty_screenshot_path = args.empty_screenshot or temp_root / "related-rows-empty-browser.png"
     operations: list[dict[str, str]] = []
     startup_command = [
         sys.executable,
@@ -274,7 +359,13 @@ def main() -> int:
                     "结果": " " .join(startup_command),
                 }
             )
-            verify_browser(base_url, screenshot_path, browser_executable, operations)
+            verify_browser(
+                base_url,
+                screenshot_path,
+                empty_screenshot_path,
+                browser_executable,
+                operations,
+            )
         finally:
             process.terminate()
             try:
@@ -284,11 +375,28 @@ def main() -> int:
                 process.wait(timeout=5)
     after = digest(database)
     assert before == after, "浏览器操作后 SQLite 数据库 SHA-256 发生变化"
-    with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as connection:
-        connection.execute("PRAGMA query_only=ON")
-        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert connection.execute('SELECT count(*) FROM "订单"').fetchone()[0] == 29
-    operations.append({"操作": "比较浏览前后的数据库 SHA-256", "结果": before, "一致": str(before == after)})
+    state_after = verify_fixture(database)
+    assert state_before == state_after, "浏览器操作前后源数据库记录校验不一致"
+    verification = {
+        "database_sha256_before": before,
+        "database_sha256_after": after,
+        "database_sha256_unchanged": before == after,
+        "database_state_before": state_before,
+        "database_state_after": state_after,
+    }
+    verification_path = args.database_verification or temp_root / "related-rows-database-verification.json"
+    verification_path.parent.mkdir(parents=True, exist_ok=True)
+    verification_path.write_text(
+        json.dumps(verification, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    operations.append(
+        {
+            "操作": "比较浏览前后的源数据库 SHA-256、完整性及记录状态",
+            "结果": before,
+            "一致": str(before == after and state_before == state_after),
+        }
+    )
     output_path = args.output or temp_root / "related-rows-browser-operations.jsonl"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
@@ -298,7 +406,9 @@ def main() -> int:
     print(f"真实浏览器冒烟通过，共记录 {len(operations)} 项操作；数据库 SHA-256：{before}")
     print(f"CLI 启动命令：{' '.join(startup_command)}")
     print(f"浏览器截图：{screenshot_path}")
+    print(f"空结果截图：{empty_screenshot_path}")
     print(f"操作记录：{output_path}")
+    print(f"源数据库前后校验：{verification_path}")
     return 0
 
 

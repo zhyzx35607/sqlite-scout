@@ -1038,12 +1038,6 @@
     showNotice("正在读取关联记录…");
     try {
       const payload = await requestRelated(source, relationship, 1);
-      const targetKey = payload.record_keys?.[0];
-      if (targetKey) {
-        await openRecord(payload.table, targetKey);
-        return;
-      }
-
       viewHistory.push(snapshotCurrentView());
       currentView = {
         kind: "related",
@@ -1054,7 +1048,7 @@
       };
       renderRelated(currentView);
       showPanel("related");
-      showNotice(payload.total ? "关联记录没有可用于打开详情的主键。" : "没有匹配的关联记录。", payload.total ? "" : "success");
+      showNotice(payload.total ? "已加载关联记录。" : "没有匹配的关联记录。", "success");
       window.scrollTo(0, 0);
     } catch (error) {
       showNotice(error.message, "error");
