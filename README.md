@@ -683,7 +683,7 @@ python3 scripts/smoke_query_plan_browser.py --require-browser
 bash scripts/smoke_stats_plan_recovery.sh
 ```
 
-脚本使用当前 `python3` 环境中的项目依赖、Playwright 和 Chromium，缺少依赖时会失败且不会自动安装。默认将 `profile.csv`、`profile.json`、`field-stats.png`、`query-plan.png` 和 `result.json` 保存在 `${TMPDIR:-/tmp}/sqlite-scout-stats-plan-recovery/`，目录会保留供检查。临时数据库、应用数据和服务日志会自动清理。网页服务仅监听本机 `127.0.0.1`。
+脚本使用当前 `python3` 环境中的项目依赖、Playwright 和 Chromium，缺少依赖时会失败且不会自动安装。默认将 `profile.csv`、`profile.json`、`field-stats.png`、`query-plan.png`、`result.json`、`field-statistics-cli.log` 和 `server.log` 保存在 `${TMPDIR:-/tmp}/sqlite-scout-stats-plan-recovery/`，目录会保留供检查。失败时额外写入含失败阶段、异常堆栈和可读日志内容的 `failure.log`；截图写入失败时还会尝试保存备用截图。临时数据库和应用数据会自动清理。网页服务仅监听本机 `127.0.0.1`。
 
 查询笔记还提供真实 Chromium 操作网页并下载 CSV 的验收脚本，需要安装 Playwright 及 Chromium 后运行：
 

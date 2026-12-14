@@ -29,8 +29,13 @@ from urllib.request import urlopen
 
 ROOT = Path(os.environ["SQLITE_SCOUT_STATS_PLAN_ROOT"])
 OUTPUT_DIR = Path(os.environ["SQLITE_SCOUT_STATS_PLAN_OUTPUT"])
+sys.path.insert(0, str(ROOT / "scripts"))
+from stats_plan_recovery_diagnostics import SmokeFailure, run_logged, save_screenshot, write_failure_log
+
+
 TABLE = "stats_fixture"
 QUERY = "SELECT id, category, amount FROM stats_fixture WHERE category = 'alpha'"
+FAILURE_STAGE = "初始化"
 CSV_HEADERS = [
     "表",
     "总行数",
@@ -198,7 +203,13 @@ def main() -> int:
             "--csv",
             str(csv_path),
         ]
-        subprocess.run(command, cwd=ROOT, env=environment, check=True, capture_output=True, text=True)
+        run_logged(
+            command,
+            cwd=ROOT,
+            env=environment,
+            log_path=OUTPUT_DIR / "field-statistics-cli.log",
+            stage="字段统计 CLI",
+        )
         profile, csv_rows = read_and_verify_csv(csv_path)
         json_path.write_text(
             json.dumps(profile, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -215,7 +226,7 @@ def main() -> int:
         environment["SQLITE_SCOUT_DATA_DIR"] = str(scratch / "app-data")
         port = free_port()
         base_url = f"http://127.0.0.1:{port}"
-        log_path = scratch / "server.log"
+        log_path = OUTPUT_DIR / "server.log"
         with log_path.open("w", encoding="utf-8") as log_file:
             server = subprocess.Popen(
                 [
@@ -236,6 +247,8 @@ def main() -> int:
                 stderr=subprocess.STDOUT,
             )
             try:
+                global FAILURE_STAGE
+                FAILURE_STAGE = "启动网页服务"
                 wait_for_server(server, base_url, log_path)
                 with sync_playwright() as playwright:
                     try:
@@ -243,6 +256,7 @@ def main() -> int:
                     except PlaywrightError as error:
                         raise RuntimeError(f"无法启动已安装的 Chromium：{error}") from error
                     try:
+                        FAILURE_STAGE = "字段统计浏览器页面验收"
                         browser_version = browser.version
                         page = browser.new_page(viewport={"width": 1440, "height": 1100})
                         console_errors: list[str] = []
@@ -282,8 +296,14 @@ def main() -> int:
                             ["amount", "INTEGER", "integer", "2", "28.6%", "3", "10", "40", "—"],
                         ], displayed_rows
                         field_screenshot = field_screenshot.resolve()
-                        page.screenshot(path=str(field_screenshot), full_page=True)
+                        save_screenshot(
+                            page,
+                            field_screenshot,
+                            OUTPUT_DIR / "field-stats-recovery.png",
+                            "保存字段统计浏览器截图",
+                        )
 
+                        FAILURE_STAGE = "查询计划浏览器页面验收"
                         page.locator("#sql-editor").fill(QUERY)
                         page.locator("#show-query-plan").click()
                         page.locator("#query-plan-view .query-plan").wait_for()
@@ -295,7 +315,12 @@ def main() -> int:
                         )
                         assert any("SCAN stats_fixture" in detail for detail in actual_plan), actual_plan
                         plan_screenshot = plan_screenshot.resolve()
-                        page.screenshot(path=str(plan_screenshot), full_page=True)
+                        save_screenshot(
+                            page,
+                            plan_screenshot,
+                            OUTPUT_DIR / "query-plan-recovery.png",
+                            "保存查询计划浏览器截图",
+                        )
 
                         assert not console_errors, console_errors
                         assert not page_errors, page_errors
@@ -329,5 +354,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception as error:
+        stage = error.stage if isinstance(error, SmokeFailure) else FAILURE_STAGE
+        failure_path = write_failure_log(OUTPUT_DIR, stage, error)
+        print(f"验收失败，阶段：{stage}；完整诊断：{failure_path}", file=sys.stderr)
+        raise
 PY
