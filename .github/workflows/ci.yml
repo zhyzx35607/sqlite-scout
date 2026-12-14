@@ -46,6 +46,8 @@ jobs:
         run: python scripts/smoke_sqlite_scout.py
       - name: 验证 CLI 查询结果 CSV 与 JSON 导出
         run: python scripts/smoke_query_export.py
+      - name: 验证具名查询保存、重启加载与执行
+        run: python scripts/smoke_saved_queries.py
       - name: 验证表浏览器真实流程
         run: python scripts/smoke_table_browser.py
       - name: 验证字段分布分析
