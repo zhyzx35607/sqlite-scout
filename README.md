@@ -307,6 +307,95 @@ python scripts/smoke_schema_reference_export.py
 sqlite-scout open examples/related_rows/shop.db
 ```
 
+## 一键生成 Markdown 与 Mermaid 结构报告
+
+`schema-report` 从已有 SQLite 文件生成可保存到项目文档中的结构报告，列出全部用户表、字段名、声明类型、可空性、主键（PK）顺序、默认值、索引及外键映射。索引包含名称、唯一性和字段；外键包含来源字段、目标表与字段，以及删除、更新动作。只读取数据库声明的关系，不会根据字段名猜测外键，也不会读取或导出表内记录。
+
+先按[安装与第一次运行](#安装与第一次运行)执行 `python -m pip install .`。下面整段命令可直接复制：它在 `$TMPDIR`（未设置时使用 `/tmp`）中新建独立目录，创建一个包含两张表、索引和外键的真实 SQLite 演示库，再通过正式 CLI 生成报告。创建演示库是示例准备步骤；之后的报告命令只读源库，不会插入记录或修改结构。
+
+```bash
+schema_report_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-schema-report.XXXXXX")"
+python - "$schema_report_dir/shop.sqlite" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as connection:
+    connection.executescript("""
+        CREATE TABLE customers (
+            customer_id INTEGER NOT NULL PRIMARY KEY,
+            email TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX idx_customers_email ON customers(email);
+        CREATE TABLE orders (
+            order_id INTEGER NOT NULL PRIMARY KEY,
+            customer_id INTEGER NOT NULL REFERENCES customers(customer_id)
+                ON DELETE RESTRICT ON UPDATE CASCADE,
+            total NUMERIC NOT NULL DEFAULT 0,
+            note TEXT
+        );
+        CREATE INDEX idx_orders_customer ON orders(customer_id);
+    """)
+PY
+
+# 默认将包含 Mermaid 代码块的 Markdown 报告写到标准输出。
+sqlite-scout schema-report "$schema_report_dir/shop.sqlite"
+
+# 保存完整 Markdown 报告和独立 Mermaid 文件。
+sqlite-scout schema-report "$schema_report_dir/shop.sqlite" \
+  --format markdown -o "$schema_report_dir/schema-report.md"
+sqlite-scout schema-report "$schema_report_dir/shop.sqlite" \
+  --format mermaid -o "$schema_report_dir/schema-report.mmd"
+```
+
+完整命令格式如下；`DATABASE` 替换为已有数据库路径，`PATH` 替换为报告文件路径：
+
+```text
+sqlite-scout schema-report DATABASE [--format markdown|mermaid] [-o PATH|-]
+```
+
+省略 `--format` 时使用 `markdown`；省略 `-o` 或指定 `-o -` 时输出正文到标准输出，方便管道或重定向。指定 `-o PATH` 时写入 UTF-8 文件，并提示报告的绝对路径。文件扩展名不会自动选择格式，生成 `.mmd` 时请显式指定 `--format mermaid`。
+
+Markdown 报告中 `orders` 的字段信息如下（节选）：
+
+```markdown
+## 表：orders
+
+### 字段
+
+| 名称 | 类型 | 约束 | 默认值 |
+| --- | --- | --- | --- |
+| order_id | INTEGER | 主键（第 1 列）、非空 | — |
+| customer_id | INTEGER | 非空 | — |
+| total | NUMERIC | 非空 | 0 |
+| note | TEXT | 可空 | — |
+```
+
+后续索引节会列出 `idx_orders_customer`，外键节会列出 `orders.customer_id → customers.customer_id`。完整 Markdown 报告还包含 `mermaid` 围栏代码块；独立 `.mmd` 文件则是以 `erDiagram` 开头的纯 Mermaid 文本，不带 Markdown 围栏。没有用户表的有效空库会明确提示空库；没有显式外键时仍列出所有表、字段和索引，并提示无外键关系，不会猜测或补建关系。
+
+### 在本地网页查看和下载
+
+网页启动沿用现有的 `open` 命令。保持上面的终端变量后执行：
+
+```bash
+sqlite-scout open "$schema_report_dir/shop.sqlite" \
+  --host 127.0.0.1 --port 8765 --no-browser
+```
+
+浏览器打开 `http://127.0.0.1:8765/schema-catalog/`，或从顶部导航进入“结构说明”，即可查看报告、搜索表名或字段名、复制字段信息与 Mermaid 源码。点击“下载 Markdown”从 `/schema-catalog/markdown` 下载 `.md` 报告；点击“下载 Mermaid”从 `/schema-catalog/mermaid` 下载 `.mmd` 文件。网页展示和复制 Mermaid 源码，不提供在线渲染，也不需要外部渲染服务。`--no-browser` 表示不自动打开浏览器，省略后会自动打开；端口被占用时改为 `--port 8766`，并把访问地址中的端口同步改为 `8766`。按 `Ctrl+C` 停止服务。
+
+### 异常处理与验证
+
+- **找不到数据库文件**：核对路径与文件名，路径含空格时使用引号，再指定真实存在的 SQLite 文件重新执行；报告命令不会为错误路径创建空数据库。
+- **文件损坏或不是 SQLite 数据库**：根据只读打开失败提示检查所选文件，换用有效数据库或从备份恢复后重试；报告命令不会修复、重建或改写损坏文件。
+- **拒绝覆盖源数据库**：`-o` 不能指向源库本身，也不能指向源库的符号链接或硬链接。将输出改为另一个 `.md` 或 `.mmd` 路径后重试，不要删除源数据库来绕过保护。
+
+从源码验证真实 CLI、网页下载和源库只读保护：
+
+```bash
+python scripts/smoke_schema_report.py
+python -m pytest
+```
+
 ## 比较两个 SQLite 数据库的表结构
 
 `schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性、生成列表达式和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示报告，也可以导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
@@ -705,11 +794,14 @@ sqlite-scout table-compare --help
 sqlite-scout table-data-diff --help
 sqlite-scout schema-compare --help
 sqlite-scout schema-diagram --help
+sqlite-scout schema-report --help
 sqlite-scout chart --help
 sqlite-scout catalog --help
 ```
 
 ## 从源码验证
+
+持续集成对所有目标分支的 PR（创建、更新、重新打开）、`main` 与 `ai/**` 分支推送及手动运行生效。完整 `unittest`、完整 `pytest`、结构报告与脱敏、真实 CLI/HTTP 端到端冒烟和结构图 Chromium 冒烟并行执行，每组限时 6 分钟；浏览器组只保留与结构报告直接相关的高信号流程，避免重复安装和低价值回归。最终 `smoke` 检查仅在所有分组均为 `success` 时通过，失败、超时或取消均不会被视为通过。本地复现请使用 Python 3.12，并逐条执行 `.github/workflows/ci.yml` 中对应分组的命令。
 
 仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能、CLI、字段分析和查询笔记的重启持久化：
 
@@ -724,12 +816,14 @@ python3 scripts/smoke_query_plan.py
 python3 scripts/smoke_query_plan_browser.py
 python3 scripts/smoke_query_export_browser.py
 python3 scripts/smoke_schema_reference_export.py
+python scripts/smoke_schema_report.py
 python3 scripts/smoke_schema_diagram_browser.py
 python3 scripts/smoke_table_compare.py
 python3 scripts/smoke_database_compare.py
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_diagram.py'
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_relationship_diagram.py'
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_catalog.py'
+python -m pytest
 ```
 
 ### 一键检查关联记录导航

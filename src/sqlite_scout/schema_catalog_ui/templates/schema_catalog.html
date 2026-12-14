@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SQLite Scout · 结构说明</title>
+  <title>SQLite Scout · 结构报告</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <style>
     .catalog-page { max-width: 1180px; margin: 0 auto; padding: 22px 25px 36px; }
@@ -26,6 +26,12 @@
     .copy-status { min-height: 1.5em; color: var(--muted); font-size: 12px; }
     .catalog-list { margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
     .catalog-relations { margin-top: 24px; }
+    .catalog-report { margin: 20px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
+    .catalog-report h2 { margin: 0 0 8px; font-size: 18px; }
+    .catalog-source { margin-top: 12px; }
+    .catalog-source summary { color: var(--blue); cursor: pointer; }
+    .catalog-source pre { max-height: 340px; margin: 10px 0 0; padding: 12px; overflow: auto; border-radius: 6px; background: #f6f8fa; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .catalog-source pre:focus-visible { outline: 2px solid var(--blue); }
     @media (max-width: 640px) { .catalog-page { padding: 14px; } .catalog-table { padding: 12px; overflow-x: auto; } }
   </style>
 </head>
@@ -46,10 +52,10 @@
       <div class="panel-heading">
         <div>
           <p class="eyebrow">数据库结构</p>
-          <h1>结构说明书</h1>
+          <h1>结构报告</h1>
           <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
         </div>
-        <span class="catalog-summary">{{ catalog.tables|length }} 张表 · {{ db_path }}</span>
+        <span class="catalog-summary">展示 {{ catalog.tables|length }} / 共 {{ report_table_count }} 张表 · {{ db_path }}</span>
       </div>
       <div class="catalog-toolbar">
         <form method="get" action="{{ url_for('schema_catalog.index') }}">
@@ -59,10 +65,30 @@
           <button type="submit">搜索</button>
           {% if query %}<a href="{{ url_for('schema_catalog.index') }}">清除</a>{% endif %}
         </form>
+        {% if not error %}
+        <a href="#structure-report">查看完整结构报告</a>
         <a href="{{ url_for('schema_catalog.markdown') }}">下载 Markdown</a>
+        <a href="{{ url_for('schema_catalog.mermaid') }}">下载 Mermaid（.mmd）</a>
+        {% endif %}
       </div>
       {% if error %}<p class="catalog-error" role="alert">{{ error }}</p>{% endif %}
-      {% if query and not catalog.tables %}<p class="catalog-empty">没有找到与“{{ query }}”匹配的表或字段。</p>{% endif %}
+      {% if not error %}
+      <section id="structure-report" class="catalog-report" aria-labelledby="structure-report-title">
+        <h2 id="structure-report-title">完整结构报告</h2>
+        <p class="catalog-summary">结构说明书包含字段、索引与外键。源码预览与下载始终包含完整数据库，搜索只筛选下方字段列表；无需联网或加载第三方资源。</p>
+        {% if not report_table_count %}<p class="catalog-summary">数据库中没有用户表，仍可预览和下载空结构报告。</p>
+        {% elif not report_has_relationships %}<p class="catalog-summary">数据库未声明外键，Mermaid 中各表作为独立实体展示，不推断字段间的关联。</p>{% endif %}
+        <details class="catalog-source" open>
+          <summary>Markdown 报告源码预览（含 Mermaid）</summary>
+          <pre id="markdown-preview" tabindex="0" aria-label="完整 Markdown 结构报告源码"><code>{{ markdown_source }}</code></pre>
+        </details>
+        <details class="catalog-source" open>
+          <summary>Mermaid 源码预览</summary>
+          <pre id="mermaid-preview" tabindex="0" aria-label="完整 Mermaid 结构图源码"><code>{{ mermaid_source }}</code></pre>
+        </details>
+      </section>
+      {% endif %}
+      {% if query and not catalog.tables and not error %}<p class="catalog-empty">没有找到与“{{ query }}”匹配的表或字段。</p>{% endif %}
       {% for table in catalog.tables %}
       <article class="catalog-table">
         <h2>{{ table.name }}</h2>
@@ -74,9 +100,9 @@
             <tr>
               <td><code>{{ column.name }}</code></td>
               <td>{{ column.type or '无类型' }}</td>
-              <td>{% if column.pk %}主键（第 {{ column.pk }} 列）{% endif %}{% if column.notnull %}{{ '、' if column.pk else '' }}非空{% endif %}{% if column.hidden %}{{ '、' if column.pk or column.notnull else '' }}生成/隐藏字段{% endif %}{% if not column.pk and not column.notnull and not column.hidden %}—{% endif %}</td>
+              <td>{% if column.pk %}主键（第 {{ column.pk }} 列）{% endif %}{{ '、' if column.pk else '' }}{{ '可空' if column.nullable else '非空' }}{% if column.hidden %}、生成/隐藏字段{% endif %}</td>
               <td>{{ column.default if column.default is not none else '—' }}</td>
-              <td><button type="button" class="copy-field" data-copy="字段：{{ table.name }}.{{ column.name }} | 类型：{{ column.type or '无类型' }} | {{ '主键：第 ' ~ column.pk ~ ' 列' if column.pk else '主键：否' }} | 非空约束：{{ '有' if column.notnull else '无' }} | 默认值：{{ column.default if column.default is not none else '—' }}{% if column.hidden %} | 生成/隐藏字段：是{% endif %}">复制字段信息</button></td>
+              <td><button type="button" class="copy-field" data-copy="字段：{{ table.name }}.{{ column.name }} | 类型：{{ column.type or '无类型' }} | {{ '主键：第 ' ~ column.pk ~ ' 列' if column.pk else '主键：否' }} | 可空：{{ '是' if column.nullable else '否' }} | 默认值：{{ column.default if column.default is not none else '—' }}{% if column.hidden %} | 生成/隐藏字段：是{% endif %}">复制字段信息</button></td>
             </tr>
             {% else %}<tr><td colspan="5">没有匹配字段。</td></tr>{% endfor %}
           </tbody>
@@ -97,8 +123,6 @@
         {% endfor %}</ul>
         {% else %}<p class="catalog-summary">无外键。</p>{% endif %}
       </article>
-      {% else %}
-        {% if not query and not error %}<p class="catalog-empty">数据库中没有用户表。</p>{% endif %}
       {% endfor %}
       {% if catalog.relationships %}
       <section class="catalog-relations" aria-labelledby="catalog-relations-title">
