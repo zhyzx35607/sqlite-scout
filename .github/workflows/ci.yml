@@ -116,6 +116,28 @@ jobs:
         run: python scripts/smoke_related_rows_browser.py --require-browser --output .tmp/related-rows-browser-operations.jsonl
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+      - name: 验证关联记录跳转、返回与源库只读
+        run: python scripts/smoke_related_records.py --require-browser
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+          TMPDIR: ${{ runner.temp }}/related-records
+      - name: 保存关联浏览器验收证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: related-record-navigation-evidence
+          path: ${{ runner.temp }}/related-records/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: 清理临时文件
         if: always()
-        run: python -c 'from pathlib import Path; import shutil; path = Path(".tmp"); shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else None'
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          import shutil
+
+          for path in (Path(".tmp"), Path(os.environ["RUNNER_TEMP"]) / "related-records"):
+              if path.is_dir() and not path.is_symlink():
+                  shutil.rmtree(path)
+          PY
