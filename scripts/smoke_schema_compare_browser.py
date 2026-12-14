@@ -167,8 +167,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="真实 SQLite 迁移前后结构比较的浏览器冒烟")
     parser.add_argument("--keep-artifacts", action="store_true", help="保留生成的数据库及网页日志")
     args = parser.parse_args()
-    temp_parent = ROOT / ".tmp"
-    temp_parent.mkdir(parents=True, exist_ok=True)
+    temp_parent = Path(tempfile.gettempdir())
     with tempfile.TemporaryDirectory(prefix="schema-compare-browser-", dir=temp_parent) as temporary_directory:
         scratch = Path(temporary_directory)
         before, after = create_demo(scratch / "migration")
@@ -184,7 +183,7 @@ def main() -> int:
         finally:
             stop_server(process)
         if args.keep_artifacts:
-            kept = ROOT / ".tmp" / "schema-compare-browser-last"
+            kept = temp_parent / "schema-compare-browser-last"
             if kept.exists():
                 import shutil
                 shutil.rmtree(kept)

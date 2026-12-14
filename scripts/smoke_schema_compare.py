@@ -29,6 +29,8 @@ def create_databases(directory: Path) -> tuple[Path, Path]:
             CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, active INTEGER, legacy_code CHAR(8));
             CREATE INDEX idx_customers_name ON customers(name);
             CREATE TABLE retired_orders (id INTEGER PRIMARY KEY);
+            CREATE TABLE stable_records (id INTEGER PRIMARY KEY, label TEXT NOT NULL, created_at TEXT);
+            CREATE UNIQUE INDEX idx_stable_records_label ON stable_records(label);
             """
         )
     with sqlite3.connect(after) as connection:
@@ -37,6 +39,8 @@ def create_databases(directory: Path) -> tuple[Path, Path]:
             CREATE TABLE customers (id INTEGER PRIMARY KEY, active INTEGER, name VARCHAR(80), email TEXT);
             CREATE UNIQUE INDEX idx_customers_email ON customers(email);
             CREATE TABLE new_orders (id INTEGER PRIMARY KEY, total DECIMAL(10, 2));
+            CREATE TABLE stable_records (id INTEGER PRIMARY KEY, label TEXT NOT NULL, created_at TEXT);
+            CREATE UNIQUE INDEX idx_stable_records_label ON stable_records(label);
             """
         )
     return before, after
@@ -89,7 +93,7 @@ def require(condition: bool, message: str) -> None:
 
 
 def main() -> int:
-    scratch = Path(tempfile.mkdtemp(prefix=".schema-compare-smoke-", dir=ROOT))
+    scratch = Path(tempfile.mkdtemp(prefix="sqlite-scout-schema-compare-smoke-"))
     environment = os.environ.copy()
     environment["TMPDIR"] = str(scratch)
     source_path = str(ROOT / "src")
@@ -110,15 +114,21 @@ def main() -> int:
             check=True,
         )
         require("new_orders" in cli.stdout and "retired_orders" in cli.stdout, "CLI 未列出新增和删除表")
+        require("表：新增 1，删除 1，结构变化 1，无变化 1" in cli.stdout,
+                "CLI 未准确统计新增、删除、变化和一致表")
+        require("stable_records" not in cli.stdout, "CLI 错误报告了一致表的结构变化")
         cli_csv = csv_path.read_text(encoding="utf-8-sig")
         for item in (
             "legacy_code", "email", "TEXT", "VARCHAR(80)",
             "idx_customers_name", "idx_customers_email",
         ):
             require(item in cli_csv, f"CLI CSV 缺少结构差异：{item}")
+        require("stable_records" not in cli_csv and "idx_stable_records_label" not in cli_csv,
+                "CLI CSV 错误导出了一致表或一致索引")
         html_text = html_path.read_text(encoding="utf-8")
         require("VARCHAR(80)" in html_text, "CLI HTML 未体现字段类型变化")
         require("字段顺序变化" in cli.stdout and "字段顺序变化" in html_text, "CLI/HTML 未体现字段顺序变化")
+        require("stable_records" not in html_text, "CLI HTML 错误报告了一致表的结构变化")
 
         port = free_port()
         base_url = f"http://127.0.0.1:{port}"
@@ -152,9 +162,22 @@ def main() -> int:
         result = json.loads(response.decode("utf-8"))
         tables = {table["name"]: table for table in result["tables"]}
         require("new_orders" in tables and "retired_orders" in tables, "网页结果未显示新增、删除的表")
+        stable_changes = tables.get("stable_records")
+        require(stable_changes is not None, "网页结果未返回两侧共有的一致表")
+        require(stable_changes["status"] == "无结构变化", "网页错误报告了一致表的结构变化")
+        require(not stable_changes["column_changes"] and not stable_changes["index_changes"]
+                and stable_changes["column_order_change"] is None,
+                "网页未确认一致表的字段和索引均一致")
         customer_changes = tables["customers"]
         require(any(item["name"] == "legacy_code" for item in customer_changes["column_changes"]),
                 "网页结果未显示删除字段")
+        require(any(item["name"] == "email" for item in customer_changes["column_changes"]),
+                "网页结果未显示新增字段")
+        require(
+            {item["name"] for item in customer_changes["column_changes"]}
+            == {"legacy_code", "email", "name"},
+            "网页错误报告了共同字段的结构变化",
+        )
         name_change = next(item for item in customer_changes["column_changes"] if item["name"] == "name")
         require(name_change["before"]["type"] == "TEXT" and name_change["after"]["type"] == "VARCHAR(80)",
                 "网页结果未显示字段类型变化")
@@ -174,6 +197,13 @@ def main() -> int:
             contents = catalog.decode("utf-8")
             require(status == 200 and expected in contents and absent not in contents,
                     f"{side} 结构目录没有使用相应上传文件")
+            status, _, stable_catalog = request(
+                f"{base_url}/schema-compare/catalog/{result['comparison_id']}/{side}?table=stable_records"
+            )
+            stable_contents = stable_catalog.decode("utf-8")
+            require(status == 200 and "stable_records" in stable_contents
+                    and "idx_stable_records_label" in stable_contents,
+                    f"{side} 结构目录没有保留一致表及其一致索引")
 
         status, report_headers, report = multipart_upload(before, after, "/schema-compare/api/report", base_url)
         require(status == 200 and b"new_orders" in report and b"VARCHAR(80)" in report,
