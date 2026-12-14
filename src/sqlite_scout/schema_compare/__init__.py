@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import html
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -255,6 +256,7 @@ def _identifier(name: str) -> str:
 def _table_columns(connection: sqlite3.Connection, table: str) -> list[dict[str, Any]]:
     # table_xinfo includes generated/hidden columns, which are part of the schema.
     rows = connection.execute(f"PRAGMA table_xinfo({_identifier(table)})").fetchall()
+    generated_expressions = _generated_column_expressions(connection, table)
     return [
         {
             "cid": int(row[0]),
@@ -264,9 +266,221 @@ def _table_columns(connection: sqlite3.Connection, table: str) -> list[dict[str,
             "default": row[4],
             "pk": int(row[5]),
             "hidden": int(row[6]) if len(row) > 6 else 0,
+            "generated_expression": generated_expressions.get(str(row[1])),
         }
         for row in rows
     ]
+
+
+def _generated_column_expressions(connection: sqlite3.Connection, table: str) -> dict[str, str]:
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    if not row or not row[0]:
+        return {}
+    sql = str(row[0])
+    opening = _find_sql_character(sql, "(")
+    if opening is None:
+        return {}
+    closing = _matching_parenthesis(sql, opening)
+    if closing is None:
+        return {}
+    expressions = {}
+    for definition in _split_definitions(sql[opening + 1:closing]):
+        column_name, remainder = _read_leading_identifier(definition)
+        if column_name is None:
+            continue
+        expression = _generated_expression(remainder)
+        if expression is not None:
+            expressions[column_name] = expression
+    return expressions
+
+
+def _find_sql_character(sql: str, target: str, start: int = 0) -> int | None:
+    index = start
+    while index < len(sql):
+        skipped = _skip_sql_literal_or_comment(sql, index)
+        if skipped != index:
+            index = skipped
+            continue
+        if sql[index] == target:
+            return index
+        index += 1
+    return None
+
+
+def _matching_parenthesis(sql: str, opening: int) -> int | None:
+    depth = 0
+    index = opening
+    while index < len(sql):
+        skipped = _skip_sql_literal_or_comment(sql, index)
+        if skipped != index:
+            index = skipped
+            continue
+        if sql[index] == "(":
+            depth += 1
+        elif sql[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _split_definitions(sql: str) -> list[str]:
+    definitions = []
+    depth = 0
+    start = 0
+    index = 0
+    while index < len(sql):
+        skipped = _skip_sql_literal_or_comment(sql, index)
+        if skipped != index:
+            index = skipped
+            continue
+        if sql[index] == "(":
+            depth += 1
+        elif sql[index] == ")":
+            depth -= 1
+        elif sql[index] == "," and depth == 0:
+            definitions.append(sql[start:index].strip())
+            start = index + 1
+        index += 1
+    definitions.append(sql[start:].strip())
+    return definitions
+
+
+def _read_leading_identifier(sql: str) -> tuple[str | None, str]:
+    index = _skip_sql_space_and_comments(sql, 0)
+    if index >= len(sql):
+        return None, ""
+    opening = sql[index]
+    if opening in {'"', "'", "`", "["}:
+        closing = "]" if opening == "[" else opening
+        end = index + 1
+        value = []
+        while end < len(sql):
+            if sql[end] == closing:
+                if closing != "]" and end + 1 < len(sql) and sql[end + 1] == closing:
+                    value.append(closing)
+                    end += 2
+                    continue
+                return "".join(value), sql[end + 1:]
+            value.append(sql[end])
+            end += 1
+        return None, ""
+    match = re.match(r"[^\s(),]+", sql[index:])
+    if not match:
+        return None, ""
+    identifier = match.group(0)
+    return identifier, sql[index + len(identifier):]
+
+
+def _generated_expression(definition: str) -> str | None:
+    depth = 0
+    index = 0
+    while index < len(definition):
+        skipped = _skip_sql_literal_or_comment(definition, index)
+        if skipped != index:
+            index = skipped
+            continue
+        if definition[index] == "(":
+            depth += 1
+            index += 1
+            continue
+        if definition[index] == ")":
+            depth -= 1
+            index += 1
+            continue
+        if depth == 0 and (definition[index].isalpha() or definition[index] == "_"):
+            match = re.match(r"[A-Za-z_][A-Za-z_0-9$]*", definition[index:])
+            token = match.group(0)
+            end = index + len(token)
+            if token.upper() == "AS":
+                expression_opening = _skip_sql_space_and_comments(definition, end)
+                if expression_opening < len(definition) and definition[expression_opening] == "(":
+                    expression_closing = _matching_parenthesis(definition, expression_opening)
+                    if expression_closing is not None:
+                        return definition[expression_opening + 1:expression_closing].strip()
+            index = end
+            continue
+        index += 1
+    return None
+
+
+def _skip_sql_space_and_comments(sql: str, start: int) -> int:
+    index = start
+    while index < len(sql):
+        if sql[index].isspace():
+            index += 1
+            continue
+        skipped = _skip_sql_comment(sql, index)
+        if skipped != index:
+            index = skipped
+            continue
+        break
+    return index
+
+
+def _skip_sql_literal_or_comment(sql: str, start: int) -> int:
+    skipped = _skip_sql_comment(sql, start)
+    if skipped != start:
+        return skipped
+    opening = sql[start]
+    if opening not in {"'", '"', "`", "["}:
+        return start
+    closing = "]" if opening == "[" else opening
+    index = start + 1
+    while index < len(sql):
+        if sql[index] == closing:
+            if closing != "]" and index + 1 < len(sql) and sql[index + 1] == closing:
+                index += 2
+                continue
+            return index + 1
+        index += 1
+    return len(sql)
+
+
+def _skip_sql_comment(sql: str, start: int) -> int:
+    if sql.startswith("--", start):
+        newline = sql.find("\n", start + 2)
+        return len(sql) if newline == -1 else newline + 1
+    if sql.startswith("/*", start):
+        closing = sql.find("*/", start + 2)
+        return len(sql) if closing == -1 else closing + 2
+    return start
+
+
+def _normalize_expression(expression: str) -> tuple[str, ...]:
+    tokens = []
+    index = 0
+    while index < len(expression):
+        if expression[index].isspace():
+            index += 1
+            continue
+        skipped = _skip_sql_comment(expression, index)
+        if skipped != index:
+            index = skipped
+            continue
+        if expression[index] in {'"', "'", "`", "["}:
+            end = _skip_sql_literal_or_comment(expression, index)
+            tokens.append(expression[index:end])
+            index = end
+            continue
+        if expression[index].isalnum() or expression[index] in "_$":
+            end = index + 1
+            while end < len(expression) and (expression[end].isalnum() or expression[end] in "_$."):
+                end += 1
+            tokens.append(expression[index:end].casefold())
+            index = end
+            continue
+        operator = next(
+            (candidate for candidate in ("->>", "||", "->", "<=", ">=", "!=", "<>", "==", "<<", ">>")
+             if expression.startswith(candidate, index)),
+            expression[index],
+        )
+        tokens.append(operator)
+        index += len(operator)
+    return tuple(tokens)
 
 
 def _table_indexes(connection: sqlite3.Connection, table: str) -> list[dict[str, Any]]:
@@ -330,7 +544,12 @@ def _compare_named_items(
 
 
 def _column_signature(column: dict[str, Any]) -> tuple[Any, ...]:
-    return tuple(column[key] for key in ("type", "notnull", "default", "pk", "hidden"))
+    return (
+        *(column[key] for key in ("type", "notnull", "default", "pk", "hidden")),
+        _normalize_expression(column["generated_expression"])
+        if column["generated_expression"] is not None
+        else None,
+    )
 
 
 def _index_signature(index: dict[str, Any]) -> tuple[Any, ...]:
@@ -363,6 +582,8 @@ def _column_text(column: dict[str, Any]) -> str:
         pieces.append(f"主键({column['pk']})")
     if column["hidden"]:
         pieces.append("生成/隐藏字段")
+    if column.get("generated_expression") is not None:
+        pieces.append(f"生成式 ({column['generated_expression']})")
     return "，".join(pieces)
 
 

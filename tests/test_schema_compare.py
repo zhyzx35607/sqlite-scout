@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from sqlite_scout.cli import main
+from sqlite_scout.schema_compare import compare_databases, format_report
 from sqlite_scout.web import create_app
 
 
@@ -42,9 +43,7 @@ def database_hash(path: Path) -> bytes:
 
 class SchemaCompareSmokeTests(unittest.TestCase):
     def test_cli_and_web_compare_real_schemas_and_export_reports(self) -> None:
-        with tempfile.TemporaryDirectory(
-            dir=Path(__file__).resolve().parents[1], prefix=".schema-compare-test-"
-        ) as temporary_directory:
+        with tempfile.TemporaryDirectory(prefix="sqlite-scout-schema-compare-test-") as temporary_directory:
             root = Path(temporary_directory)
             before, after = create_databases(root)
             before_hash, after_hash = database_hash(before), database_hash(after)
@@ -169,6 +168,31 @@ class SchemaCompareSmokeTests(unittest.TestCase):
 
             self.assertEqual(database_hash(before), before_hash)
             self.assertEqual(database_hash(after), after_hash)
+
+    def test_generated_column_expression_changes_are_reported(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sqlite-scout-generated-column-test-") as temporary_directory:
+            root = Path(temporary_directory)
+            before = root / "before.sqlite"
+            after = root / "after.sqlite"
+            with sqlite3.connect(before) as connection:
+                connection.execute(
+                    "CREATE TABLE orders (amount INTEGER, taxed INTEGER AS (amount * 2) STORED)"
+                )
+            with sqlite3.connect(after) as connection:
+                connection.execute(
+                    "CREATE TABLE orders (amount INTEGER, taxed INTEGER AS (amount * 3) STORED)"
+                )
+
+            result = compare_databases(before, after)
+            table = result["tables"][0]
+            self.assertEqual(table["status"], "字段变化")
+            changed_column = table["column_changes"][0]
+            self.assertEqual(changed_column["name"], "taxed")
+            self.assertEqual(changed_column["before"]["generated_expression"], "amount * 2")
+            self.assertEqual(changed_column["after"]["generated_expression"], "amount * 3")
+            report = format_report(result)
+            self.assertIn("生成式 (amount * 2)", report)
+            self.assertIn("生成式 (amount * 3)", report)
 
 
 if __name__ == "__main__":

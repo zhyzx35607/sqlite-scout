@@ -137,7 +137,7 @@ class _CatalogSnapshots:
 
 
 class _uploaded_pair:
-    """将用户选择的文件临时写在工作区，使用后清理。"""
+    """将用户选择的文件临时保存，使用后清理。"""
 
     def __enter__(self) -> tuple[Path, Path, str, str]:
         before_upload = request.files.get("before")
@@ -152,9 +152,7 @@ class _uploaded_pair:
 
         self.before_name = _safe_filename(before_upload.filename)
         self.after_name = _safe_filename(after_upload.filename)
-        self._directory = tempfile.TemporaryDirectory(
-            prefix=".sqlite-scout-schema-compare-", dir=Path.cwd()
-        )
+        self._directory = tempfile.TemporaryDirectory(prefix="sqlite-scout-schema-compare-")
         try:
             root = Path(self._directory.name)
             before_path = root / "before.sqlite"
@@ -182,13 +180,13 @@ def _attachment_header(filename: str) -> str:
 
 
 def write_html_to_bytes(result: dict[str, Any]) -> bytes:
-    with tempfile.TemporaryDirectory(prefix=".sqlite-scout-schema-report-", dir=Path.cwd()) as directory:
+    with tempfile.TemporaryDirectory(prefix="sqlite-scout-schema-report-") as directory:
         path = write_html(result, Path(directory) / "report.html")
         return path.read_bytes()
 
 
 def write_csv_to_bytes(result: dict[str, Any]) -> bytes:
-    with tempfile.TemporaryDirectory(prefix=".sqlite-scout-schema-report-", dir=Path.cwd()) as directory:
+    with tempfile.TemporaryDirectory(prefix="sqlite-scout-schema-report-") as directory:
         path = write_csv(result, Path(directory) / "report.csv")
         return path.read_bytes()
 

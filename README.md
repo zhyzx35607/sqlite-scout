@@ -275,26 +275,27 @@ sqlite-scout open examples/related_rows/shop.db
 
 ## 比较两个 SQLite 数据库的表结构
 
-`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示报告，也可以导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
+`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性、生成列表达式和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示报告，也可以导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
 
-先生成两份可重复使用的迁移前后示例文件。`orders` 表在迁移前含有 `legacy_note` 字段，在迁移后改为 `channel` 字段：
+先用示例脚本生成两份真实 SQLite 文件。`customers` 表包含字段和索引变更，`retired_notes` 表会被删除，`invoices` 表会被新增：
 
 ```bash
-python examples/snapshot_diff/create_demo.py
+demo_dir="${TMPDIR:-/tmp}/sqlite-scout-schema-compare"
+python examples/schema_compare/create_demo.py "$demo_dir"
 ```
 
 CLI 可直接查看差异并导出报告：
 
 ```bash
-sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db
-sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
-  --csv /tmp/schema-diff.csv --html /tmp/schema-diff.html
+sqlite-scout schema-compare "$demo_dir/before.sqlite" "$demo_dir/after.sqlite"
+sqlite-scout schema-compare "$demo_dir/before.sqlite" "$demo_dir/after.sqlite" \
+  --csv "$demo_dir/schema-diff.csv" --html "$demo_dir/schema-diff.html"
 ```
 
 网页比较可使用任意两份本地 SQLite 文件。启动本地服务后，从顶部导航进入“结构比较”，分别选择迁移前和迁移后的文件，再点击“比较结构”。页面按表展示差异，可通过“变化类型”筛选有变化的表、字段变化、索引变化、新增表、删除表、无变化表或全部表。展开表后可逐项查看字段和索引定义的前后值，表字段顺序变化也会单独列出。字段和索引差异行的前后值分别链接到对应上传文件的只读结构说明目录，表级也提供前后两份结构入口；目录定位到相应的表、字段或索引，供核对具体定义。页面始终使用本次选择的两份文件作为比较和详情来源，不依赖启动服务时打开的数据库。结果还可以下载 CSV 或 HTML 报告。
 
 ```bash
-sqlite-scout open examples/snapshot_diff/before.db
+sqlite-scout open "$demo_dir/before.sqlite"
 ```
 
 打开网页顶部的“结构比较”后，以上传文件选择框分别载入 `before.db` 和 `after.db`。本机服务只在比较期间临时保存上传文件，完成后立即清理；结构说明使用独立的内存结构快照，不保存表内数据。每个服务进程最多保留最近 16 次比较、30 分钟内的快照，服务重启或快照过期后请重新比较。比较以只读方式访问原文件。
@@ -305,7 +306,6 @@ sqlite-scout open examples/snapshot_diff/before.db
 python scripts/smoke_schema_compare.py
 PYTHONPATH=src python -m unittest discover -s tests -p 'test_schema_compare.py'
 python -m pip install playwright
-python -m playwright install chromium
 python scripts/smoke_schema_compare_browser.py
 ```
 
