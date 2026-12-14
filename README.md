@@ -614,6 +614,12 @@ sqlite-scout query-bookmark edit "客户名单" --name "客户列表" --note "�
 sqlite-scout query-bookmark delete "客户列表"
 ```
 
+可运行下面的真实 CLI 冒烟检查，使用临时数据库验证保存、重启加载、编辑、执行和删除：
+
+```bash
+python scripts/smoke_saved_queries.py
+```
+
 收藏保存在 SQLite Scout 的本机应用数据目录，不会写入正在查看的数据库。默认目录为 `$XDG_DATA_HOME/sqlite-scout`，未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/sqlite-scout`；设置 `SQLITE_SCOUT_DATA_DIR` 可指定其他存储目录。
 
 ## 保存常用参数查询
