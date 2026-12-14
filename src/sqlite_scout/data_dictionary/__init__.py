@@ -1,6 +1,7 @@
 """读取 SQLite 数据库结构并生成可搜索的 Markdown 数据字典。"""
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,15 @@ class SchemaCatalogError(RuntimeError):
 def build_catalog(connection: sqlite3.Connection, source: str = "") -> dict[str, Any]:
     """从已打开的 SQLite 连接读取表、字段、索引和外键。调用方负责管理连接。"""
     try:
+        table_options: dict[str, tuple[bool, bool]] = {}
+        try:
+            table_options = {
+                str(row[1]): (bool(row[4]), bool(row[5]))
+                for row in connection.execute("PRAGMA table_list").fetchall()
+                if str(row[0]) == "main" and str(row[2]) == "table"
+            }
+        except sqlite3.Error:
+            pass
         names = [
             str(row[0])
             for row in connection.execute(
@@ -61,6 +71,19 @@ def build_catalog(connection: sqlite3.Connection, source: str = "") -> dict[str,
                     }
                 )
             indexes.sort(key=lambda item: item["name"])
+
+            without_rowid, strict = table_options.get(name, (False, False))
+            primary_key_columns = [column for column in columns if column["pk"]]
+            rowid_primary_key = (
+                len(primary_key_columns) == 1
+                and primary_key_columns[0]["type"].strip().upper() == "INTEGER"
+                and not any(index["origin"] == "pk" for index in indexes)
+            )
+            for column in columns:
+                column["nullable"] = not (
+                    column["notnull"]
+                    or (column["pk"] and (without_rowid or strict or rowid_primary_key))
+                )
 
             grouped: dict[int, list[Any]] = {}
             for row in connection.execute(f"PRAGMA foreign_key_list({identifier})").fetchall():
@@ -176,7 +199,7 @@ def search_catalog(catalog: dict[str, Any], query: str) -> dict[str, Any]:
     return {**catalog, "tables": tables, "relationships": relationships, "query": query}
 
 
-def render_markdown(catalog: dict[str, Any]) -> str:
+def render_markdown(catalog: dict[str, Any], *, include_mermaid: bool = False) -> str:
     """生成包含字段、索引和表间关联的 Markdown 结构说明书。"""
     lines = ["# SQLite 数据库结构说明", ""]
     if catalog.get("source"):
@@ -184,6 +207,8 @@ def render_markdown(catalog: dict[str, Any]) -> str:
     if catalog.get("query"):
         lines.extend([f"搜索：`{_cell(catalog['query'])}`", ""])
     tables = catalog.get("tables", [])
+    if not tables:
+        lines.extend(["无用户表。", ""])
     for table in tables:
         lines.extend([f"## 表：{_heading(table['name'])}", "", "### 字段", ""])
         lines.extend([
@@ -195,8 +220,8 @@ def render_markdown(catalog: dict[str, Any]) -> str:
                 constraints = []
                 if column["pk"]:
                     constraints.append(f"主键（第 {column['pk']} 列）")
-                if column["notnull"]:
-                    constraints.append("非空")
+                nullable = column.get("nullable", not column["notnull"])
+                constraints.append("可空" if nullable else "非空")
                 if column["hidden"]:
                     constraints.append("生成/隐藏字段")
                 lines.append(
@@ -232,7 +257,152 @@ def render_markdown(catalog: dict[str, Any]) -> str:
             )
     else:
         lines.append("无外键关联。")
+    if include_mermaid:
+        lines.extend(["", "```mermaid", render_mermaid(catalog).rstrip("\n"), "```"])
     return "\n".join(lines) + "\n"
+
+
+def render_mermaid(catalog: dict[str, Any]) -> str:
+    """生成使用稳定 ASCII 标识符的 Mermaid ER 图。"""
+    tables = sorted(
+        catalog.get("tables", []), key=lambda table: (table["name"].casefold(), table["name"])
+    )
+    table_ids = {table["name"]: f"table_{position:04d}" for position, table in enumerate(tables, 1)}
+    table_ids_casefolded = {name.casefold(): table_id for name, table_id in table_ids.items()}
+    missing_targets = sorted(
+        {
+            foreign_key["to_table"]
+            for table in tables
+            for foreign_key in table.get("foreign_keys", [])
+            if foreign_key["to_table"].casefold() not in table_ids_casefolded
+        },
+        key=lambda name: (name.casefold(), name),
+    )
+    for position, name in enumerate(missing_targets, len(table_ids) + 1):
+        table_ids[name] = f"table_{position:04d}"
+
+    lines = ["erDiagram"]
+    if not tables:
+        lines.append("    %% no tables")
+    for table in tables:
+        table_id = table_ids[table["name"]]
+        columns = sorted(table.get("columns", []), key=lambda column: (column["cid"], column["name"]))
+        foreign_key_columns = {
+            pair["from"]
+            for foreign_key in table.get("foreign_keys", [])
+            for pair in foreign_key.get("columns", [])
+        }
+        unique_columns = {
+            column["name"]
+            for index in table.get("indexes", [])
+            if index.get("unique")
+            and not index.get("partial")
+            and len(index.get("columns", [])) == 1
+            for column in index["columns"]
+            if column.get("name")
+        }
+        lines.append(f"    {table_id}[\"{_mermaid_entity_label(table['name'])}\"] {{")
+        for position, column in enumerate(columns, 1):
+            column_name = _mermaid_attribute_word(column["name"], f"field_{position:04d}")
+            column_type = _mermaid_attribute_word(column["type"], "text")
+            markers = []
+            if column.get("pk"):
+                markers.append("PK")
+            if column["name"] in foreign_key_columns:
+                markers.append("FK")
+            if column["name"] in unique_columns and not column.get("pk"):
+                markers.append("UK")
+            suffix = f" {' '.join(markers)}" if markers else ""
+            lines.append(f"        {column_type} {column_name}{suffix}")
+        lines.append("    }")
+        lines.append(f"    %% {table_id}: {_comment_json({'name': table['name']})}")
+        for position, column in enumerate(columns, 1):
+            column_id = f"field_{position:04d}"
+            lines.append(
+                f"    %% {table_id}.{column_id}: "
+                f"{_comment_json({'name': column['name'], 'type': column['type']})}"
+            )
+    for name in missing_targets:
+        table_id = table_ids[name]
+        lines.extend(
+            [
+                f"    {table_id}[\"{_mermaid_entity_label(name)}\"] {{",
+                "    }",
+                f"    %% {table_id}: {_comment_json({'name': name, 'missing': True})}",
+            ]
+        )
+
+    relation_number = 0
+    relation_comments = []
+    for table in tables:
+        source_id = table_ids[table["name"]]
+        foreign_keys = sorted(
+            table.get("foreign_keys", []),
+            key=lambda foreign_key: (
+                foreign_key["to_table"].casefold(),
+                foreign_key["to_table"],
+                tuple((pair["from"], pair["to"]) for pair in foreign_key.get("columns", [])),
+                foreign_key.get("id", 0),
+            ),
+        )
+        for foreign_key in foreign_keys:
+            relation_number += 1
+            relation_id = f"fk_{relation_number:04d}"
+            target_id = table_ids_casefolded.get(foreign_key["to_table"].casefold())
+            if target_id is None:
+                target_id = table_ids[foreign_key["to_table"]]
+            lines.append(f"    {target_id} -- {source_id} : {relation_id}")
+            relation_comments.append(
+                f"    %% {relation_id}: "
+                f"{_comment_json({'from_table': table['name'], 'to_table': foreign_key['to_table'], 'columns': foreign_key.get('columns', []), 'on_delete': foreign_key.get('on_delete', ''), 'on_update': foreign_key.get('on_update', '')})}"
+            )
+    if relation_comments:
+        lines.extend(relation_comments)
+    elif tables:
+        lines.append("    %% no foreign keys")
+    return "\n".join(lines) + "\n"
+
+
+def _comment_json(value: Any) -> str:
+    return (
+        json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+    )
+
+
+def _mermaid_entity_label(value: str) -> str:
+    replacements = {
+        '"': "＂",
+        "\\": "＼",
+        "%": "％",
+        "&": "＆",
+        "<": "‹",
+        ">": "›",
+        "\n": "↵",
+        "\r": "↵",
+        "\t": "⇥",
+    }
+    return "".join(
+        replacements.get(character, character if character.isprintable() else "�")
+        for character in value
+    )
+
+
+def _mermaid_attribute_word(value: str, fallback: str) -> str:
+    allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_[]().,*"
+    token = "".join(
+        character
+        if character in allowed or ("\u00c0" <= character <= "\uffff" and character.isprintable())
+        else "_"
+        for character in value
+    ).strip("_")
+    if not token:
+        return fallback
+    if token[0].isdigit():
+        token = f"field_{token}"
+    return token
 
 
 def write_markdown(catalog: dict[str, Any], destination: str | Path) -> Path:
@@ -275,6 +445,7 @@ __all__ = [
     "build_catalog",
     "describe_database",
     "search_catalog",
+    "render_mermaid",
     "render_markdown",
     "write_markdown",
 ]

@@ -164,6 +164,21 @@ def build_parser() -> argparse.ArgumentParser:
     catalog.add_argument("--search", metavar="名称", help="按表名或字段名搜索，只显示匹配的表和字段")
     catalog.add_argument("--markdown", metavar="文件", help="将说明书导出为 Markdown；使用 - 可写入标准输出")
 
+    schema_report = subparsers.add_parser(
+        "schema-report",
+        help="只读生成 Markdown 结构报告或 Mermaid 关系图",
+        description="只读提取 SQLite 表、字段、主键、索引和外键，生成包含 Mermaid 关系图的 Markdown 报告或独立 Mermaid 文本。",
+    )
+    schema_report.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    schema_report.add_argument(
+        "--format", choices=("markdown", "mermaid"), default="markdown",
+        help="报告格式：markdown 或 mermaid（默认：markdown）",
+    )
+    schema_report.add_argument(
+        "-o", "--output", metavar="文件",
+        help="导出为 UTF-8 文件；省略或使用 - 时写入标准输出",
+    )
+
     notebook = subparsers.add_parser(
         "query-notebook",
         help="在本机保存、管理并运行只读命名参数查询",
@@ -362,6 +377,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _profile(args)
         if args.command in {"catalog", "schema-catalog", "data-dictionary", "dictionary"}:
             return _schema_catalog(args)
+        if args.command == "schema-report":
+            return _schema_report(args)
         if args.command == "query-notebook":
             return _query_notebook(args)
         if args.command == "query-bookmark":
@@ -703,6 +720,31 @@ def _schema_catalog(args: argparse.Namespace) -> int:
         raise ValueError("Markdown 导出路径不能覆盖源数据库文件")
     path = write_data_dictionary_markdown(catalog, destination)
     print(f"已导出 SQLite 数据字典：{path}")
+    return 0
+
+
+def _schema_report(args: argparse.Namespace) -> int:
+    from .data_dictionary import SchemaCatalogError, describe_database, render_markdown, render_mermaid
+
+    database = Path(args.database).expanduser().resolve()
+    catalog = describe_database(database)
+    document = (
+        render_markdown(catalog, include_mermaid=True)
+        if args.format == "markdown"
+        else render_mermaid(catalog)
+    )
+    if not args.output or args.output == "-":
+        print(document, end="" if document.endswith("\n") else "\n")
+        return 0
+
+    try:
+        destination = Path(args.output).expanduser().resolve()
+        _ensure_export_does_not_overwrite_database(database, destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(document, encoding="utf-8")
+    except OSError as exc:
+        raise SchemaCatalogError(f"导出数据库结构报告失败：{exc}") from exc
+    print(f"已导出 SQLite 数据库结构报告：{destination}")
     return 0
 
 

@@ -119,7 +119,7 @@ class DataDictionarySmokeTests(unittest.TestCase):
         )
         self.assertIn("INTEGER", order_id_payload)
         self.assertRegex(order_id_payload.casefold(), r"主键|primary.?key|pk")
-        self.assertIn("非空约束：", order_id_payload)
+        self.assertIn("可空：否", order_id_payload)
 
         default_page = create_app(DEFAULT_EXAMPLE_DATABASE).test_client().get("/schema-catalog/")
         default_buttons = _CopyButtons()
