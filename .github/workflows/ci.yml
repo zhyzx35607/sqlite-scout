@@ -68,6 +68,10 @@ jobs:
           python -m playwright install --with-deps chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+      - name: 验证字段统计与查询计划恢复
+        run: bash scripts/smoke_stats_plan_recovery.sh
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
       - name: 验证数据库结构图搜索、跳转与导出
         run: python scripts/smoke_schema_diagram_browser.py --require-browser
         env:
