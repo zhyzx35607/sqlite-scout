@@ -264,11 +264,41 @@ sqlite-scout data-dictionary examples/related_rows/shop.db --search customer
 sqlite-scout data-dictionary examples/related_rows/shop.db --markdown docs/database-schema.md
 ```
 
-Markdown 按表分节，字段表包含名称、声明类型、主键/非空约束和默认值；其后列出索引名称、唯一性及字段，并在文末汇总表间外键关系。`--search` 可按表名或字段名过滤输出，和 `--markdown` 一起使用时会导出筛选后的字典。旧命令 `catalog` 和 `schema-catalog` 仍可使用，例如：
+指定文件路径时，命令会打印 `已导出 SQLite 数据字典：<绝对路径>`，便于在脚本中确认生成位置。Markdown 按表分节，字段表包含名称、声明类型、主键/非空约束和默认值；其后列出索引名称、唯一性及字段，并在文末汇总表间外键关系。`--search` 可按表名或字段名过滤输出，和 `--markdown` 一起使用时会导出筛选后的字典；`--markdown -` 会把同样的内容写到标准输出。旧命令 `catalog` 和 `schema-catalog` 仍可使用，例如：
 
 ```bash
 sqlite-scout catalog examples/related_rows/shop.db --search customer
 sqlite-scout schema-catalog examples/related_rows/shop.db --markdown docs/database-schema.md
+```
+
+下面的示例可直接复制，使用临时目录创建一个真实数据库并导出结构说明：
+
+```bash
+schema_demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-schema-reference.XXXXXX")"
+python - "$schema_demo_dir/example.sqlite" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as connection:
+    connection.executescript("""
+        CREATE TABLE customers (customer_id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+        CREATE TABLE orders (
+            order_id INTEGER PRIMARY KEY,
+            customer_id INTEGER NOT NULL REFERENCES customers(customer_id),
+            total NUMERIC NOT NULL DEFAULT 0
+        );
+        CREATE INDEX idx_orders_customer ON orders(customer_id);
+    """)
+PY
+sqlite-scout data-dictionary "$schema_demo_dir/example.sqlite" \
+  --markdown "$schema_demo_dir/schema-reference.md"
+cat "$schema_demo_dir/schema-reference.md"
+```
+
+仓库还提供一条精简的真实端到端冒烟命令，会在 `$TMPDIR` 中创建临时数据库，调用正式 CLI，并核对表、字段类型、主键、外键、索引、输出路径及源库未被修改：
+
+```bash
+python scripts/smoke_schema_reference_export.py
 ```
 
 需要在网页中搜索或复制字段信息时，打开数据库后从顶部导航选择“结构说明”（`/schema-catalog/`）。搜索框会按表名或字段名过滤；点击字段旁的复制按钮可复制该字段的名称、类型、主键、非空约束和默认值。点击“下载 Markdown”可保存完整字典，下载地址为 `/schema-catalog/markdown`。也可以启动本地网页浏览同一个示例：
@@ -680,6 +710,7 @@ python3 scripts/smoke_query_charts.py
 python3 scripts/smoke_query_plan.py
 python3 scripts/smoke_query_plan_browser.py
 python3 scripts/smoke_query_export_browser.py
+python3 scripts/smoke_schema_reference_export.py
 python3 scripts/smoke_schema_diagram_browser.py
 python3 scripts/smoke_table_compare.py
 python3 scripts/smoke_database_compare.py
