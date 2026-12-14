@@ -169,9 +169,6 @@ def _count_related(
         from_clause = _identifier(table)
         where = " AND ".join(f"{_identifier(column)} = ?" for column, _ in predicates)
     else:
-        # SQLite foreign-key comparisons use the referenced (parent) column's
-        # affinity and collation. Keep that column on the left of each equality;
-        # comparing child.fk = ? can silently miss valid NOCASE/type-coerced refs.
         predicates = [(parent, record[parent]) for _child, parent in columns]
         if any(value is None for _, value in predicates):
             return 0
@@ -180,7 +177,7 @@ def _count_related(
         from_clause = f"{_identifier(table)} AS {child_alias}"
         joins = " AND ".join(
             f"{parent_alias}.{_identifier(parent_column)} = "
-            f"{child_alias}.{_identifier(child_column)}"
+            f"+{child_alias}.{_identifier(child_column)}"
             for child_column, parent_column in columns
         )
         parent_match = " AND ".join(
@@ -348,15 +345,13 @@ def related_payload(
     columns = [str(row[1]) for row in schema if int(row[6]) != 1]
     primary_key, rowid = record_key_fields(connection, related_table)
     parameters = [value for _, value in predicates]
-    if relationship["direction"] == "incoming":
-        # Match the FK's parent-side semantics for each component, including
-        # parent-column affinity and collation, while returning child rows.
+    if relationship["direction"] == "incoming" and relationship["source"] == "database":
         child_alias = _identifier("related_record")
         parent_alias = _identifier("referenced_record")
         relation_columns = relationship["columns"]
         joins = " AND ".join(
             f"{parent_alias}.{_identifier(pair['record_column'])} = "
-            f"{child_alias}.{_identifier(pair['related_column'])}"
+            f"+{child_alias}.{_identifier(pair['related_column'])}"
             for pair in relation_columns
         )
         parent_match = " AND ".join(
