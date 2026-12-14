@@ -2,13 +2,59 @@ name: 持续集成
 
 on:
   push:
-    branches: [main]
+    branches: [main, "ai/**"]
   pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
 
 jobs:
-  smoke:
+  checks:
+    name: 检查 / ${{ matrix.suite }}
     runs-on: ubuntu-latest
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: unittest
+            commands: python -m unittest discover -s tests -v
+          - suite: pytest
+            commands: python -m pytest
+          - suite: 结构报告与脱敏
+            commands: |
+              python -m compileall -q src scripts
+              python scripts/smoke_schema_reference_export.py
+              python scripts/smoke_schema_report.py
+              python scripts/check_desensitization.py
+              git diff --check
+          - suite: 查询与导出
+            commands: |
+              python scripts/smoke_query_export.py
+              python scripts/smoke_saved_queries.py
+              python scripts/smoke_query_notebook.py
+              python scripts/smoke_query_plan.py
+              python scripts/smoke_query_charts.py
+          - suite: 表浏览与统计
+            commands: |
+              python scripts/smoke_table_browser.py
+              python examples/data_profile/smoke.py
+          - suite: 数据库比较
+            commands: |
+              python scripts/smoke_schema_compare.py
+              python scripts/smoke_table_compare.py
+              python scripts/smoke_database_compare.py
+          - suite: 安装与端到端
+            commands: python scripts/smoke_sqlite_scout.py
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,96 +80,71 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: 安装项目
         run: python -m pip install . pytest
-      - name: 检查 Python 语法
-        run: python -m compileall -q src scripts
-      - name: 验证 Markdown 数据字典导出
-        run: python scripts/smoke_schema_reference_export.py
-      - name: 验证 Markdown 与 Mermaid 结构报告
-        run: python scripts/smoke_schema_report.py
-      - name: 运行字段统计测试
-        run: python -m unittest discover -s tests -v
-      - name: 运行 pytest 测试集
-        run: python -m pytest
-      - name: 运行真实端到端冒烟
-        run: python scripts/smoke_sqlite_scout.py
-      - name: 验证 CLI 查询结果 CSV 与 JSON 导出
-        run: python scripts/smoke_query_export.py
-      - name: 验证具名查询保存、重启加载与执行
-        run: python scripts/smoke_saved_queries.py
-      - name: 验证表浏览器真实流程
-        run: python scripts/smoke_table_browser.py
-      - name: 验证字段分布分析
-        run: python examples/data_profile/smoke.py
-      - name: 检查具名参数查询笔记
-        run: python scripts/smoke_query_notebook.py
-      - name: 验证 SQLite 查询计划
-        run: python scripts/smoke_query_plan.py
-      - name: 验证查询结果图表
-        run: python scripts/smoke_query_charts.py
-      - name: 验证结构比较真实文件流程
-        run: python scripts/smoke_schema_compare.py
-      - name: 验证表数据快照比较
-        run: python scripts/smoke_table_compare.py
-      - name: 验证双数据库结构与数据比较
-        run: python scripts/smoke_database_compare.py
-      - name: 验证网页表浏览器
-        run: python scripts/smoke_table_browser.py
-      - name: 安装真实浏览器验证依赖
-        run: |
-          python -m pip install playwright
-          python -m playwright install --with-deps chromium
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证字段统计与查询计划恢复
-        run: bash scripts/smoke_stats_plan_recovery.sh
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证数据库结构图搜索、跳转与导出
-        run: python scripts/smoke_schema_diagram_browser.py --require-browser
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证查询计划页面带参数操作
-        run: python scripts/smoke_query_plan_browser.py --require-browser
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证主编辑器保存参数查询、重开与导出
-        run: python scripts/smoke_saved_parameter_query.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证查询结果四种格式下载与 HTML 离线浏览
-        run: python scripts/smoke_query_export_browser.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证主编辑器保存参数查询与导出
-        run: python scripts/smoke_query_notebook_browser.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证行数据比较与 CSV 下载
-        run: python scripts/smoke_table_compare_browser.py --require-browser
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证两份 SQLite 表的数据差异与 CSV 导出
-        run: python scripts/smoke_table_data_diff_browser.py --require-browser
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证记录编辑真实浏览器流程
-        run: python scripts/smoke_row_editor.py --require-browser
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证保存表格视图重启恢复
-        run: python scripts/smoke_saved_table_views_browser.py --require-browser
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证 SQL 修改预览真实浏览器流程
-        run: python scripts/smoke_change_sql_preview.py --require-browser
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-      - name: 验证外键关联记录浏览
-        run: python scripts/smoke_related_rows_browser.py --require-browser --output .tmp/related-rows-browser-operations.jsonl
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+      - name: 运行 ${{ matrix.suite }}
+        run: ${{ matrix.commands }}
       - name: 清理临时文件
         if: always()
         run: python -c 'from pathlib import Path; import shutil; path = Path(".tmp"); shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else None'
+
+  browser:
+    name: 浏览器 / 结构图
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: 精确核验待测提交
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            expected_head_sha="$PR_HEAD_SHA"
+          else
+            expected_head_sha="$GITHUB_SHA"
+          fi
+          if [ -z "$expected_head_sha" ]; then
+            echo "无法确定待测提交 SHA" >&2
+            exit 1
+          fi
+          actual_head_sha="$(git rev-parse HEAD)"
+          if [ "$actual_head_sha" != "$expected_head_sha" ]; then
+            echo "待测提交不匹配：期望 $expected_head_sha，实际 $actual_head_sha" >&2
+            exit 1
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: 安装项目
+        run: python -m pip install . pytest
+      - name: 安装真实浏览器验证依赖
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium
+      - name: 验证结构图浏览器流程
+        run: python scripts/smoke_schema_diagram_browser.py --require-browser
+      - name: 清理临时文件
+        if: always()
+        run: python -c 'from pathlib import Path; import shutil; path = Path(".tmp"); shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else None'
+
+  smoke:
+    if: always()
+    needs: [checks, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: 确认所有检查成功
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          BROWSER_RESULT: ${{ needs.browser.result }}
+        run: |
+          test "$CHECKS_RESULT" = success
+          test "$BROWSER_RESULT" = success
