@@ -151,7 +151,41 @@ def stop_server(server: subprocess.Popen[bytes]) -> None:
             server.wait(timeout=5)
 
 
+def chromium_executable(chromium) -> Path:
+    expected = Path(chromium.executable_path).expanduser()
+    if expected.is_file():
+        return expected
+
+    cache_roots = []
+    configured_cache = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if configured_cache and configured_cache != "0":
+        cache_roots.append(Path(configured_cache).expanduser())
+    if len(expected.parents) >= 3:
+        cache_roots.append(expected.parents[2])
+
+    browser_layouts = (
+        "chromium-*/chrome-linux64/chrome",
+        "chromium-*/chrome-linux/chrome",
+        "chromium-*/chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+        "chromium-*/chrome-win/chrome.exe",
+        "chromium-*/chrome-win64/chrome.exe",
+    )
+    candidates = set()
+    for cache_root in cache_roots:
+        for layout in browser_layouts:
+            candidates.update(path for path in cache_root.glob(layout) if path.is_file())
+    if candidates:
+        return max(
+            candidates,
+            key=lambda path: int(path.parents[1].name.removeprefix("chromium-")),
+        )
+    raise RuntimeError(
+        f"Playwright Chromium 可执行文件不存在：{expected}；未在浏览器缓存中找到可用版本。"
+    )
+
+
 def main() -> int:
+    (OUTPUT_DIR / "failure.log").unlink(missing_ok=True)
     try:
         from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
@@ -252,7 +286,11 @@ def main() -> int:
                 wait_for_server(server, base_url, log_path)
                 with sync_playwright() as playwright:
                     try:
-                        browser = playwright.chromium.launch(headless=True)
+                        executable = chromium_executable(playwright.chromium)
+                        browser = playwright.chromium.launch(
+                            headless=True,
+                            executable_path=str(executable),
+                        )
                     except PlaywrightError as error:
                         raise RuntimeError(f"无法启动已安装的 Chromium：{error}") from error
                     try:
