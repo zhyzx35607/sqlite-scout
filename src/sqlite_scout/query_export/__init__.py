@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence, TextIO
 
@@ -108,7 +109,13 @@ def _write_table(handle: TextIO, columns: list[str], cursor: sqlite3.Cursor, out
                 handle.write(_markdown_row(row))
             row_count += 1
     if output_format == "json":
-        handle.write("]}\n")
+        metadata = {
+            "row_count": row_count,
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        handle.write("],\"metadata\":")
+        json.dump(metadata, handle, ensure_ascii=False)
+        handle.write("}\n")
     return row_count
 
 

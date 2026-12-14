@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tracemalloc
+from datetime import datetime, timezone
 
 from sqlite_scout.db import SQLiteReader
 from sqlite_scout.query_runner import QueryRunner
@@ -59,7 +60,15 @@ def check_small_export(path: Path, output_format: str) -> None:
         assert actual[1][3] == actual[2][3] == "", "CSV 的 NULL 和空字符串单元格应为空字段"
     elif output_format == "json":
         actual = json.loads(path.read_text(encoding="utf-8"))
-        assert actual == {"columns": SMALL_COLUMNS, "rows": SMALL_ROWS}, "JSON 内容或列顺序不匹配"
+        assert actual.get("columns") == SMALL_COLUMNS and actual.get("rows") == SMALL_ROWS, (
+            "JSON 内容或列顺序不匹配"
+        )
+        metadata = actual.get("metadata", {})
+        assert metadata.get("row_count") == len(SMALL_ROWS), "JSON 元信息行数不匹配"
+        generated_at = datetime.fromisoformat(metadata["generated_at"])
+        assert generated_at.tzinfo is not None and generated_at.utcoffset() == timezone.utc.utcoffset(generated_at), (
+            "JSON 生成时间不是 UTC"
+        )
         assert actual["rows"][0][3] is None and actual["rows"][1][3] == ""
     else:
         expected = [
@@ -170,6 +179,14 @@ def check_large_file(
     )
     assert head == expected_first, f"{output_format} 文件头或首行不匹配"
     assert tail.endswith(expected_last), f"{output_format} 文件尾或末行不匹配"
+    if output_format == "json":
+        metadata_marker = b']],"metadata":{"row_count": 100000, "generated_at": "'
+        assert metadata_marker in tail, "JSON 末尾缺少导出行数或生成时间元信息"
+        generated_at_text = tail.rsplit(metadata_marker, 1)[1].split(b'"', 1)[0].decode("ascii")
+        generated_at = datetime.fromisoformat(generated_at_text)
+        assert generated_at.tzinfo is not None and generated_at.utcoffset() == timezone.utc.utcoffset(generated_at), (
+            "JSON 生成时间不是 UTC"
+        )
     return file_size
 
 
@@ -197,7 +214,7 @@ def run_large_exports(database: Path) -> None:
                 last = payload + b",100000\r\n"
             elif output_format == "json":
                 first = '{"columns":["内容", "编号"],"rows":[["'.encode("utf-8") + payload + b'", 1]'
-                last = b'["' + payload + b'", 100000]]}\n'
+                last = b'}}\n'
             else:
                 first = "| 内容 | 编号 |\n| --- | --- |\n| ".encode("utf-8") + payload + b" | 1 |\n"
                 last = b"| " + payload + b" | 100000 |\n"

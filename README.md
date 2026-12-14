@@ -403,9 +403,52 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
 
 也可点击“下载 CSV”“下载 JSON”或“下载 Markdown”。四种格式都在下载前显示完整行数、导出列、文件名和下载位置。预览和下载会分别以只读方式执行最近一次成功运行的查询，未运行的编辑器草稿不会改变导出内容；如果数据库发生变化，下载的行数和内容可能与预览不同。
 
-导出时逐行写入，不会把全部结果留在内存中。CSV 使用带 UTF-8 BOM 的文件，便于电子表格识别中文；CSV 中 SQL `NULL` 写为空单元格。JSON 使用 `{"columns": [...], "rows": [...]}` 结构，并将 SQL `NULL` 写为 `null`。Markdown 生成表格，SQL `NULL` 显示为 `NULL`，同时转义单元格中的管道符、换行和 HTML 特殊字符。
+导出时逐行写入，不会把全部结果留在内存中。CSV 使用带 UTF-8 BOM 的文件，便于电子表格识别中文；CSV 中 SQL `NULL` 写为空单元格。JSON 包含 `columns`、`rows` 和 `metadata`：SQL `NULL` 写为 `null`，`metadata.row_count` 记录实际导出的数据行数，`metadata.generated_at` 记录生成时间。即使查询没有匹配行，CSV 仍保留列名表头，JSON 仍保留列名并输出空数组 `"rows": []`，元信息中的行数为 `0`。Markdown 生成表格，SQL `NULL` 显示为 `NULL`，同时转义单元格中的管道符、换行和 HTML 特殊字符。
 
 ### 从命令行导出查询结果
+
+下面的示例不依赖仓库中的示例数据库：它在临时目录创建 SQLite 文件，通过 `:max_id` 绑定参数执行只读查询，并将 CSV、JSON 写入明确的文件路径。先确保已按“安装与第一次运行”安装项目，然后整段复制到终端运行：
+
+```bash
+set -eu
+demo_dir="$(mktemp -d)"
+database="$demo_dir/contacts.sqlite"
+
+python3 - "$database" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as connection:
+    connection.execute("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, city TEXT)")
+    connection.executemany(
+        "INSERT INTO contacts (name, city) VALUES (?, ?)",
+        [("林小雨", "上海"), ("周宁", "南京"), ("陈可", "杭州")],
+    )
+PY
+
+sql='SELECT id, name, city FROM contacts WHERE id <= :max_id ORDER BY id'
+sqlite-scout query "$database" "$sql" --param max_id=2 \
+  --export "$demo_dir/contacts.csv" --format csv
+sqlite-scout query "$database" "$sql" --param max_id=2 \
+  --export "$demo_dir/contacts.json" --format json
+
+printf 'CSV：%s\nJSON：%s\n' "$demo_dir/contacts.csv" "$demo_dir/contacts.json"
+```
+
+`--param max_id=2` 将整数值绑定到 SQL 中的 `:max_id`，而不是拼接进 SQL 文本。导出的文件在打印出的临时目录中；CSV 含列名表头和两行数据，JSON 形如：
+
+```json
+{
+  "columns": ["id", "name", "city"],
+  "rows": [[1, "林小雨", "上海"], [2, "周宁", "南京"]],
+  "metadata": {
+    "row_count": 2,
+    "generated_at": "生成时的 UTC 时间"
+  }
+}
+```
+
+将参数改为 `--param max_id=0` 时，查询仍有三列，但结果为空：CSV 只有 `id,name,city` 表头；JSON 的 `columns` 仍列出三列、`rows` 为 `[]`，且 `metadata.row_count` 为 `0`。`generated_at` 是运行时生成的 UTC 时间，因此每次执行的值会不同。
 
 使用 `--export 文件` 导出完整结果。以下示例先生成订单库，再导出离线数据页和其他三种格式：
 
