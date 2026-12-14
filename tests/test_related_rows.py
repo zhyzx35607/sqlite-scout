@@ -94,6 +94,27 @@ class RelatedRowsTests(unittest.TestCase):
             self.assertEqual(related.status_code, 200, related.get_json())
             self.assertEqual(related.get_json()["rows"], [{"child_id": 1, "parent_id": {"base64": "AAEC"}}])
 
+            child_detail = client.get(
+                "/api/record/children",
+                query_string={"key": json.dumps({"child_id": 1})},
+            )
+            self.assertEqual(child_detail.status_code, 200, child_detail.get_json())
+            parent_relation = next(
+                item
+                for item in child_detail.get_json()["relationships"]
+                if item["direction"] == "outgoing"
+            )
+            related_parent = client.get(
+                "/api/related/children",
+                query_string={
+                    "key": json.dumps(child_detail.get_json()["record_key"]),
+                    "relation": parent_relation["id"],
+                },
+            )
+
+            self.assertEqual(related_parent.status_code, 200, related_parent.get_json())
+            self.assertEqual(related_parent.get_json()["record_keys"], [encoded_key])
+
     def test_incoming_foreign_key_uses_parent_collation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "collation.sqlite3"

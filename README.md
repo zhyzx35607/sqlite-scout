@@ -147,32 +147,36 @@ sqlite-scout summarize examples/group_summary/orders.db orders \
 
 SQLite Scout 使用数据库中声明的外键展示关联入口。浏览表格时，点击外键单元格即可打开对应记录；单列和复合外键都受支持。记录详情会分别列出本记录引用的目标记录，以及引用本记录的表和匹配记录数。点击任一关系入口可打开按外键映射筛选的关联记录表，再打开其中一行即可继续浏览。返回后，原表格的筛选条件、排序、页码和位置会恢复。
 
-外键中任一字段为空时，不会匹配到目标记录。数据库中存在但未匹配目标的外键值会显示为空关联，反向引用数量为 0。关联列表可以分页，并可展开查看实际查询条件。整个浏览过程使用只读数据库连接。
+外键中任一字段为空时，表格中的该单元格不提供关联入口，记录详情中的相应关系显示 0 条记录。外键值非空但目标记录不存在时，仍可打开关联列表，页面显示“没有匹配的关联记录”。没有其他记录引用当前记录时，反向关系也会显示 0 条记录。关联列表可以分页，并可展开查看实际查询条件。整个浏览过程使用只读数据库连接；只有另外进入记录编辑并确认，才会写入数据库。
 
 数据库没有声明外键时，记录详情会明确提示没有已发现的关联关系；不会根据相同或相似的字段名自动推测。需要浏览未声明的关系时，可在“手动配置关联”中选择另一张表，再逐组指定当前记录字段与关联表字段的对应关系；复合字段映射也可以保存。页面会标记关系来自“数据库外键”还是“本机手动配置”。手动配置保存在数据库旁的独立 `<数据库文件名>.sqlite-scout.json` 文件中，源数据库仍以只读方式打开。
 
-生成客户、订单和订单明细示例数据库并立即打开网页：
+在仓库根目录生成临时的客户、订单和订单明细示例数据库，再打开网页；需先按前文安装项目：
 
 ```bash
-python3 examples/related_rows/create_demo.py && sqlite-scout open examples/related_rows/shop.db
+demo_root="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-related-demo.XXXXXX")"
+python3 examples/related_rows/create_demo.py --output "$demo_root/shop.db"
+sqlite-scout open "$demo_root/shop.db"
 ```
 
-示例库包含客户、订单、订单明细和未声明外键的旧系统订单。`orders` 使用指向 `customers` 复合主键的复合外键。订单 5001 关联客户林晓（上海）和 2 条明细，该客户还有 2 条订单。完整往返流程如下：
+示例库包含客户、订单、订单明细和未声明外键的旧系统订单。`orders` 使用指向 `customers` 复合主键的复合外键。订单 5001 关联客户林晓（客户编号 101、上海）和 2 条明细；该客户共有 2 条订单，分别是 5001 和 5002。完整往返流程如下：
 
-1. 在 `orders` 表找到订单 5001，点击该行的“查看”打开订单详情。
+1. 在表列表选择 `orders`，找到订单 5001，点击该行的“查看”打开订单详情。可先设置表格筛选与排序，随后检查返回时是否恢复。
 2. 在“关联记录”中打开“当前记录引用”的 `customers` 关系，关联列表中会定位到客户 101、林晓（上海）。点击该行“查看”进入客户详情；映射会显示 `customer_id → customer_id` 和 `customer_region → region`。
-3. 点击“返回关联记录列表”，再点击“返回记录详情”回到订单 5001。随后打开“引用当前记录”的 `order_items` 关系，即可查看该订单的两条明细：轻量帆布包和木纹保温杯。
+3. 在客户详情中打开“引用当前记录”的 `orders` 关系，确认列表包含订单 5001 和 5002。也可以点其中一行的“查看”进入订单详情，再点“返回关联记录列表”回到这份订单列表。
+4. 从这份订单列表点击“返回记录详情”回到客户详情，再点“返回关联记录列表”回到客户列表，最后点“返回记录详情”回到最初的订单 5001。
+5. 打开订单 5001 中“引用当前记录”的 `order_items` 关系，确认两条明细为轻量帆布包和木纹保温杯。逐层返回订单详情，再点“返回表数据”，检查原表格的筛选、排序和页码仍然保留。
 
-订单 5998 用于检查空外键，订单 5999 用于检查外键值没有对应客户时的空关联。成都客户用于检查没有引用记录时数量为 0。
+订单 5998 用于检查空外键；订单 5999 用于检查外键值没有对应客户时的空关联。成都客户用于检查没有引用记录时数量为 0。`legacy_orders` 用于检查无声明外键时的提示；即使它的字段名与客户表相似，也不会自动出现猜测出来的关系。
 
-演示库可随时重新生成，生成器帮助使用简体中文：
+生成器帮助使用简体中文。退出服务后，可在同一终端重新生成临时演示库；注意 `--output` 会覆盖指定路径的已有数据库，请勿指向自己的数据库：
 
 ```bash
 python3 examples/related_rows/create_demo.py --help
-python3 examples/related_rows/create_demo.py
+python3 examples/related_rows/create_demo.py --output "$demo_root/shop.db"
 ```
 
-手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留。完整页面操作步骤与本轮浏览器实测记录见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。
+手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留；使用上述临时路径时，手动配置文件也位于同一临时目录。历史页面操作与浏览器验收记录见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。关联记录导航的自动检查入口见[从源码验证](#从源码验证)。
 
 ## 在记录详情中直接编辑单条记录
 
@@ -684,6 +688,22 @@ PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_relationship_diagr
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_catalog.py'
 ```
 
+### 一键检查关联记录导航
+
+如需复制即跑地检查本轮关联浏览流程，可使用 `uv` 直接运行专用 smoke。它会在临时目录创建 SQLite fixture，在临时端口通过正式 `sqlite-scout open` CLI 启动本机服务，再用 HTTP 检查页面入口、复合外键、双向关联、关联列表分页、订单明细回看、部分或全部为空的外键、悬空外键、错误响应，以及浏览前后数据库哈希和只读完整性。该脚本不需要 Playwright 或 Chromium；脚本生成的数据库和服务日志会随临时目录清理。
+
+为避免把 uv 缓存、项目环境和 smoke fixture 写入仓库，可将它们统一放到 `TMPDIR`：
+
+```bash
+smoke_root="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-related-navigation.XXXXXX")"
+export TMPDIR="$smoke_root"
+export UV_CACHE_DIR="$TMPDIR/uv-cache"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/project-env"
+uv run python scripts/smoke_related_record_navigation.py
+```
+
+首次运行需要 `uv` 能够解析并安装 `pyproject.toml` 中声明的项目依赖；如果依赖下载失败，先检查网络或 uv 缓存，再重试。成功时终端会报告正式 CLI、复合/单列外键、双向导航、分页、空值和悬空外键检查通过，并打印临时数据库的 SHA-256。该 smoke 使用 HTTP 接口验证服务端导航状态，不等同于真实 Chromium 点击验收。
+
 结构图浏览器冒烟会创建真实 SQLite 文件，实际操作结构图、搜索、缩放、字段详情、表数据与 SQL 编辑器跳转及文件导出，并检查没有外键的独立表。安装 Playwright 和 Chromium 后运行：
 
 ```bash
@@ -748,6 +768,9 @@ python scripts/smoke_query_notebook_browser.py
 - **网页无法打开或端口已占用：** 确认终端中的服务仍在运行，并检查启动时显示的本机地址；查看 `sqlite-scout open --help` 获取主机和端口选项，换用空闲端口后重试。
 - **数据库无法读取或提示锁定：** 确认文件路径存在且当前用户有读取权限；关闭其他正在写入该文件的程序。需要编辑数据时，先备份数据库并使用网页中的明确编辑流程。
 - **真实浏览器冒烟无法启动：** 安装 Playwright 和 Chromium 后，运行对应脚本；例如 `python -m pip install playwright`、`python -m playwright install chromium`，再执行 `python scripts/smoke_change_sql_preview.py --require-browser`。`--require-browser` 会在浏览器缺失时使测试失败，不会静默跳过。
+- **关联记录导航 smoke 无法启动：** 确认 `uv` 在 `PATH` 中且 Python 满足项目的 `>=3.10` 要求；首次运行需要下载或读取 `Flask` 等项目依赖。按上面的命令设置 `UV_CACHE_DIR` 和 `UV_PROJECT_ENVIRONMENT` 后重试，检查 `${TMPDIR}/uv-cache` 与服务日志；该脚本本身不需要 Playwright 或 Chromium。
+- **关联列表显示 0 条记录：** 先区分空外键、部分为空的复合外键和非空但找不到目标的悬空外键；前两者都不会得到匹配目标，悬空外键仍可打开关联列表并显示“没有匹配的关联记录”。反向关系显示 0 条时，检查是否确实没有其他行引用当前记录。
+- **无外键关系入口：** SQLite Scout 只读取数据库声明的外键，不会按同名字段猜测关系；为旧系统表使用“手动配置关联”后，检查数据库旁的 `<数据库文件名>.sqlite-scout.json` 是否可读，并重新打开数据库。
 
 ## 开发约定
 

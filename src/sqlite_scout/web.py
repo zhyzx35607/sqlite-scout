@@ -1150,6 +1150,15 @@ def create_app(db_path: str | Path) -> Flask:
                 {column: _json_value(value) for column, value in row.items()}
                 for row in payload["rows"]
             ]
+            payload["record_keys"] = [
+                {
+                    column: _json_value(value)
+                    for column, value in record_key.items()
+                }
+                if record_key is not None
+                else None
+                for record_key in payload.get("record_keys", [])
+            ]
             if payload.get("query"):
                 payload["query"]["parameters"] = [
                     _json_value(value) for value in payload["query"].get("parameters", [])
