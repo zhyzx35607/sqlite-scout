@@ -45,8 +45,9 @@ def export_query(
     parameters: Mapping[str, Any] | None = None,
     title: str = "查询结果",
     selected_columns: Sequence[int] | None = None,
+    include_header: bool = True,
 ) -> int:
-    """将完整查询结果流式写入文件，成功后替换目标并返回行数。"""
+    """将完整查询结果流式写入文件，include_header 仅控制 CSV 表头。"""
     output_format = format.casefold()
     if output_format not in {"csv", "json", "markdown", "html"}:
         raise ValueError("导出格式必须是 csv、json、markdown 或 html")
@@ -73,7 +74,9 @@ def export_query(
                     handle, columns, cursor, title=title, selected_columns=selected_columns
                 )
             else:
-                row_count = _write_table(handle, columns, cursor, output_format)
+                row_count = _write_table(
+                    handle, columns, cursor, output_format, include_header=include_header
+                )
 
         os.replace(temporary_path, path)
         temporary_path = None
@@ -84,10 +87,18 @@ def export_query(
             temporary_path.unlink(missing_ok=True)
 
 
-def _write_table(handle: TextIO, columns: list[str], cursor: sqlite3.Cursor, output_format: str) -> int:
+def _write_table(
+    handle: TextIO,
+    columns: list[str],
+    cursor: sqlite3.Cursor,
+    output_format: str,
+    *,
+    include_header: bool = True,
+) -> int:
     if output_format == "csv":
         writer = csv.writer(handle)
-        writer.writerow(columns)
+        if include_header:
+            writer.writerow(columns)
     elif output_format == "json":
         handle.write('{"columns":')
         json.dump(columns, handle, ensure_ascii=False)

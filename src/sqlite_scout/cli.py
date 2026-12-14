@@ -90,6 +90,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--format", choices=("csv", "json", "markdown", "md", "html"), default=None, metavar="格式",
         help="导出格式：csv、json、markdown 或 html；未指定时按文件扩展名判断，默认 csv",
     )
+    header_options = query.add_mutually_exclusive_group()
+    header_options.add_argument(
+        "--header", dest="include_header", action="store_true", default=None,
+        help="CSV 导出包含列名表头（默认）",
+    )
+    header_options.add_argument(
+        "--no-header", dest="include_header", action="store_false", default=None,
+        help="CSV 导出不包含列名表头",
+    )
     query.add_argument("--title", metavar="标题", help="离线 HTML 数据页标题（默认：查询结果）")
     query.add_argument(
         "--export-columns", metavar="列名列表",
@@ -715,6 +724,7 @@ def _query(args: argparse.Namespace) -> int:
             or args.page_size is not None
             or args.max_rows is not None
             or args.format not in (None, "csv")
+            or args.include_header is not None
             or args.export_columns is not None
             or args.title is not None
             or args.explain
@@ -754,6 +764,8 @@ def _query(args: argparse.Namespace) -> int:
     if args.format not in (None, "csv") and args.output is None:
         raise ValueError("--format 只能与 --export 或 --csv 一起使用")
     output_format = _query_export_format(args.format, args.output)
+    if args.include_header is not None and (args.output is None or output_format != "csv"):
+        raise ValueError("--header 和 --no-header 仅用于 CSV 文件导出")
     if output_format != "html" and (args.title is not None or args.export_columns is not None):
         raise ValueError("--title 和 --export-columns 仅用于导出离线 HTML 数据页")
     if args.page_size is not None and args.max_rows is not None:
@@ -839,6 +851,7 @@ def _query(args: argparse.Namespace) -> int:
                 row_count = runner.export(
                     statement, args.output, format=output_format, parameters=parameters,
                     title=args.title or "查询结果", selected_columns=selected_columns,
+                    include_header=args.include_header is not False,
                 )
                 elapsed_ms = (time.perf_counter() - started) * 1000
             else:

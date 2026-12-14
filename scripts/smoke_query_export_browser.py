@@ -235,6 +235,7 @@ def main() -> int:
                                     configure_html_export(page, title)
                                 destination = scratch / f"{upper_limit}-query.{suffix}"
                                 save_download(page, destination)
+                                expect(page.locator("#query-export-status")).to_contain_text(f"已导出 {len(rows)} 行")
                                 if output_format != "html":
                                     check_download(destination, rows, output_format)
                             if rows:

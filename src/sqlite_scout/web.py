@@ -1408,11 +1408,29 @@ def create_app(db_path: str | Path) -> Flask:
         body = request.get_json(silent=True) if request.is_json else (
             request.args if request.method == "GET" else request.form
         )
+        download_token = body.get("download_token") if isinstance(body, Mapping) else None
+        valid_download_token = (
+            download_token
+            if isinstance(download_token, str) and re.fullmatch(r"[0-9a-f]{32}", download_token)
+            else None
+        )
+
+        def receipt(response: Response, value: str) -> Response:
+            if valid_download_token:
+                response.set_cookie(
+                    f"sqlite_scout_query_export_{valid_download_token}",
+                    value,
+                    max_age=600, secure=request.is_secure, samesite="Strict",
+                )
+            return response
+
         try:
             sql, parameters = _query_export_request(body)
             if not sql:
                 raise ValueError("请输入 SQL 查询。")
             filename = _export_filename(body.get("filename"), output_format)
+            if download_token is not None and valid_download_token is None:
+                raise ValueError("下载标识格式无效。")
             selected_columns = None
             if "selected_columns" in body:
                 if output_format != "html":
@@ -1429,6 +1447,7 @@ def create_app(db_path: str | Path) -> Flask:
                 database, sql, parameters, output_format, filename,
                 title=body.get("title", "查询结果"), selected_columns=selected_columns,
             )
+            receipt(response, response.headers["X-SQLite-Scout-Row-Count"])
             query_history.record(sql, database, parameters)
             return response
         except QueryError as exc:
@@ -1436,9 +1455,12 @@ def create_app(db_path: str | Path) -> Flask:
             if exc.location:
                 payload["location"] = exc.location
                 payload.update(exc.location)
-            return jsonify(payload), 400
+            return receipt(jsonify(payload), "error"), 400
         except (TypeError, ValueError, sqlite3.Error) as exc:
-            return jsonify({"error": str(exc)}), 400
+            return receipt(jsonify({"error": str(exc)}), "error"), 400
+        except Exception:
+            app.logger.exception("查询导出失败")
+            return receipt(jsonify({"error": "导出失败，请重试。"}), "error"), 500
 
     @app.errorhandler(404)
     def not_found(_error: Any) -> tuple[Response, int]:
