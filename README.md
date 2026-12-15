@@ -119,6 +119,22 @@ sqlite-scout open examples/data_profile/orders.sqlite
 python examples/data_profile/smoke.py
 ```
 
+### 检查重复值
+
+网页中的“字段分析”用于查看字段总体统计；要检查指定字段的重复值并查看对应记录样例，请使用 CLI 的 `duplicate-values` 命令：
+
+命令行示例：
+
+```bash
+sqlite-scout duplicate-values examples/data_profile/orders.sqlite --table orders --column region
+sqlite-scout duplicate-values examples/data_profile/orders.sqlite --table orders --column region \
+  --sample-limit 10 --csv "${TMPDIR:-/tmp}/duplicate-regions.csv"
+```
+
+结果会列出每个重复值的出现次数和记录样例；默认每组最多显示 5 条样例，可用 `--sample-limit` 调整。`--field` 是 `--column` 的兼容别名。空表会显示“表为空，没有重复值。”，非空但没有重复值时会显示“没有重复值。”。CSV 包含重复值、出现次数及 JSON 格式的记录样例。命令使用只读连接，不会修改源数据库，也不会允许 CSV 覆盖源数据库。
+
+比较遵循 SQLite `BINARY` 文本比较规则，所以 `A` 与 `a` 分开计数；重复的 `NULL` 也作为一个重复值组返回。空字符串作为普通值参与比较。
+
 ## 分组汇总
 
 在表详情中打开“分组汇总”，选择一个或两个分组字段，再选择记录数、指定字段的非空计数、合计或平均值。结果可按列排序、复制生成的只读 SQL，并下载完整汇总 CSV。分组字段的 `NULL` 会作为独立分组显示；记录数统计全部行，非空计数、合计和平均值按 SQLite 规则忽略聚合字段中的 `NULL`。

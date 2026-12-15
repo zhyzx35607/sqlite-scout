@@ -65,6 +65,7 @@
           <div class="table-heading-actions">
             <a id="open-relationship-diagram" class="summary-open" href="/schema-diagram/{% if selected_table %}?table={{ selected_table|urlencode }}{% endif %}">结构图</a>
             <button id="open-profile" class="summary-open" type="button" hidden>字段分析</button>
+            <button id="open-duplicate-values" class="summary-open" type="button" hidden>重复值</button>
             <button id="open-group-summary" class="summary-open" type="button">分组汇总</button>
             <div id="pager" class="pager hidden">
               <button id="prev-page" type="button" aria-label="上一页">‹</button>
@@ -164,6 +165,31 @@
               <tbody><tr><td class="empty" colspan="9">选择字段分析以生成概览。</td></tr></tbody>
             </table>
           </div>
+        </section>
+        <section id="duplicate-values-panel" class="duplicate-values-panel hidden" aria-labelledby="duplicate-values-title">
+          <div class="duplicate-values-heading">
+            <div>
+              <h2 id="duplicate-values-title">重复值</h2>
+              <p>选择字段查找出现次数超过一次的值，并查看每组的记录样例。</p>
+            </div>
+            <button id="close-duplicate-values" class="back-button" type="button">收起</button>
+          </div>
+          <div class="duplicate-values-controls">
+            <label>表<select id="duplicate-values-table"></select></label>
+            <label>字段<select id="duplicate-values-column" disabled></select></label>
+            <label>每组样例数<input id="duplicate-values-sample-limit" type="number" min="1" step="1" value="5"></label>
+            <div class="duplicate-values-actions">
+              <button id="run-duplicate-values" class="primary" type="button">查找重复值</button>
+            </div>
+          </div>
+          <div id="duplicate-values-summary" class="duplicate-values-summary">选择表和字段后查找重复值。</div>
+          <div id="duplicate-values-results" class="duplicate-values-results">
+            <div class="result-placeholder">选择表和字段后生成重复值结果。</div>
+          </div>
+          <details id="duplicate-values-sql-wrap" class="duplicate-values-sql hidden">
+            <summary>查看对应 SQL</summary>
+            <pre id="duplicate-values-sql"></pre>
+          </details>
         </section>
         <div class="data-wrap">
           <table id="data-table" class="data-table">
