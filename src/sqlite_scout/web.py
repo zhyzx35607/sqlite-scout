@@ -38,6 +38,7 @@ from .query_bookmarks import QueryBookmarkStore
 from .relationship_diagram import _name_key
 from .saved_table_views import SavedTableViewsStore
 from .data_profile import profile_table
+from .duplicate_values import find_duplicate_values
 from .schema_diagram import build_diagram
 from .schema_diagram.render import render_html as render_schema_diagram_html
 from .schema_diagram.render import render_svg as render_schema_diagram_svg
@@ -563,6 +564,42 @@ def _group_summary_sql(database: Path, body: Any) -> tuple[str, Any]:
         return run_group_summary(connection, table, group_by, metrics)
 
 
+def _duplicate_values_request(table: str, arguments: Mapping[str, str]) -> tuple[str, str, int]:
+    table = table or arguments.get("table", "")
+    column = arguments.get("column") or arguments.get("field", "")
+    sample_limit_text = (
+        arguments.get("sample_limit")
+        or arguments.get("max_samples")
+        or arguments.get("samples")
+        or arguments.get("limit")
+    )
+    if sample_limit_text is None:
+        sample_limit = 5
+    else:
+        try:
+            sample_limit = int(sample_limit_text)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("样例数量必须是大于等于 1 的整数") from exc
+    return table, column, sample_limit
+
+
+def _duplicate_values_payload(result: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        **result,
+        "duplicates": [
+            {
+                **duplicate,
+                "value": _json_value(duplicate.get("value")),
+                "sample_rows": [
+                    [_json_value(value) for value in row]
+                    for row in duplicate.get("sample_rows", [])
+                ],
+            }
+            for duplicate in result.get("duplicates", [])
+        ],
+    }
+
+
 def create_app(db_path: str | Path) -> Flask:
     """创建绑定到 ``db_path`` 的只读网页应用。"""
 
@@ -873,6 +910,19 @@ def create_app(db_path: str | Path) -> Flask:
         except (KeyError, ValueError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
+
+    @app.get("/api/duplicate-values")
+    @app.get("/api/duplicate-values/<path:table>")
+    @app.get("/api/duplicates")
+    @app.get("/api/duplicates/<path:table>")
+    def duplicate_values_api(table: str = "") -> Response:
+        try:
+            table, column, sample_limit = _duplicate_values_request(table, request.args)
+            with _connect(database) as connection:
+                payload = find_duplicate_values(connection, table, column, sample_limit)
+            return jsonify(_duplicate_values_payload(payload))
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.get("/profile.csv")
     def profile_csv() -> Response:

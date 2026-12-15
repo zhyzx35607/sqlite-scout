@@ -22,6 +22,7 @@ from .group_summary import run_group_summary
 from .query_notebook import QueryNotebookStore
 from .query_bookmarks import QueryBookmarkStore
 from .data_profile import profile_table
+from .duplicate_values import find_duplicate_values
 
 DEFAULT_PORT = 8765
 
@@ -152,6 +153,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--csv",
         metavar="文件",
         help="导出每字段一行的 UTF-8 CSV，包含空值、唯一值、范围和常见值统计",
+    )
+
+    duplicate_values = subparsers.add_parser(
+        "duplicate-values",
+        aliases=["duplicates", "duplicate_values", "duplicate", "重复值"],
+        help="查找 SQLite 表指定字段的重复值及记录样例",
+        description="按指定表和字段统计重复值，并展示每个重复值的出现次数及记录样例。数据库以只读方式打开。",
+    )
+    duplicate_values.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    duplicate_values.add_argument("--table", required=True, metavar="表", help="要检查的表名")
+    duplicate_values.add_argument(
+        "--column", "--field", dest="column", required=True, metavar="字段",
+        help="要检查的字段名（--field 为兼容别名）",
+    )
+    duplicate_values.add_argument(
+        "--sample-limit", "--max-samples", "--samples", "--limit",
+        dest="sample_limit", type=int, default=5, metavar="数量",
+        help="每个重复值最多显示的记录样例数（默认：5）",
+    )
+    duplicate_values.add_argument(
+        "--csv", "--output", dest="csv", metavar="文件",
+        help="导出重复值、出现次数和记录样例的 UTF-8 CSV",
     )
 
     catalog = subparsers.add_parser(
@@ -375,6 +398,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _chart(args)
         if args.command == "profile":
             return _profile(args)
+        if args.command in {"duplicate-values", "duplicates", "duplicate_values", "duplicate", "重复值"}:
+            return _duplicate_values(args)
         if args.command in {"catalog", "schema-catalog", "data-dictionary", "dictionary"}:
             return _schema_catalog(args)
         if args.command == "schema-report":
@@ -1070,6 +1095,93 @@ def _profile_value(value: object) -> str:
     if isinstance(value, bytes):
         return value.hex()
     return str(value)
+
+
+def _duplicate_values(args: argparse.Namespace) -> int:
+    with SQLiteReader(args.database) as reader:
+        csv_path = Path(args.csv).expanduser().resolve() if args.csv else None
+        if csv_path is not None and (
+            csv_path == reader.path
+            or (csv_path.exists() and os.path.samefile(csv_path, reader.path))
+        ):
+            raise ValueError("重复值 CSV 导出路径不能覆盖源数据库文件")
+        result = find_duplicate_values(
+            reader.connection,
+            args.table,
+            args.column,
+            sample_limit=args.sample_limit,
+        )
+
+    columns = [str(column) for column in result["columns"]]
+    rows = []
+    csv_rows = []
+    for duplicate in result["duplicates"]:
+        sample_records = [
+            dict(zip(columns, sample_row))
+            for sample_row in duplicate["sample_rows"]
+        ]
+        sample_text = json.dumps(
+            sample_records,
+            ensure_ascii=False,
+            default=_duplicate_json_value,
+        )
+        value = duplicate["value"]
+        rows.append(
+            [
+                result["table"],
+                result["column"],
+                _duplicate_display(value),
+                duplicate["count"],
+                sample_text,
+            ]
+        )
+        csv_rows.append(
+            [
+                result["table"],
+                result["column"],
+                _duplicate_display(value),
+                duplicate["count"],
+                sample_text,
+            ]
+        )
+
+    print(f"表：{result['table']}，字段：{result['column']}")
+    if not rows:
+        if result["message"].startswith("表为空"):
+            print("表为空，没有重复值。")
+        else:
+            print("没有重复值。")
+    else:
+        print(
+            format_table(
+                QueryResult(
+                    ["表", "字段", "重复值", "出现次数", "记录样例"],
+                    rows,
+                )
+            )
+        )
+
+    if csv_path is not None:
+        result_to_csv(
+            QueryResult(["表", "字段", "重复值", "出现次数", "记录样例"], csv_rows),
+            csv_path,
+        )
+        print(f"已导出重复值 CSV：{csv_path}")
+    return 0
+
+
+def _duplicate_display(value: object) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bytes):
+        return value.hex()
+    return str(value)
+
+
+def _duplicate_json_value(value: object) -> object:
+    if isinstance(value, bytes):
+        return value.hex()
+    raise TypeError(f"无法导出值：{value!r}")
 
 
 def _query_notebook(args: argparse.Namespace) -> int:

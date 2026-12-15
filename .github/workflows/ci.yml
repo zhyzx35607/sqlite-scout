@@ -48,6 +48,7 @@ jobs:
             commands: |
               python scripts/smoke_table_browser.py
               python examples/data_profile/smoke.py
+              python scripts/smoke_duplicate_values.py
           - suite: 数据库比较
             commands: |
               python scripts/smoke_schema_compare.py

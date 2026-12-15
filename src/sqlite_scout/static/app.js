@@ -11,6 +11,14 @@
   const queryPanel = $("#query-panel");
   const groupSummaryPanel = $("#group-summary-panel");
   const profilePanel = $("#profile-panel");
+  const duplicateValuesPanel = $("#duplicate-values-panel");
+  const duplicateValuesTable = $("#duplicate-values-table");
+  const duplicateValuesColumn = $("#duplicate-values-column");
+  const duplicateValuesSampleLimit = $("#duplicate-values-sample-limit");
+  const duplicateValuesResults = $("#duplicate-values-results");
+  const duplicateValuesSummary = $("#duplicate-values-summary");
+  const duplicateValuesSqlWrap = $("#duplicate-values-sql-wrap");
+  const duplicateValuesSql = $("#duplicate-values-sql");
   const summaryGroup1 = $("#summary-group-1");
   const summaryGroup2 = $("#summary-group-2");
   const summaryMeasures = $("#summary-measures");
@@ -67,6 +75,8 @@
   let latestGroupSummarySql = "";
   let latestGroupSummaryPayload = null;
   let summarySort = { column: -1, direction: 1 };
+  let latestDuplicateValuesRequest = 0;
+  let latestDuplicateColumnsRequest = 0;
 
   const escapeHtml = (value) => {
     const node = document.createElement("span");
@@ -329,6 +339,126 @@
     });
     const noMatch = $("#profile-no-match");
     if (noMatch) noMatch.classList.toggle("hidden", visible > 0 || !needle);
+  };
+
+  const duplicateValuesPlaceholder = (message = "选择表和字段后生成重复值结果。") => {
+    duplicateValuesResults.innerHTML = `<div class="result-placeholder">${escapeHtml(message)}</div>`;
+  };
+
+  const renderDuplicateValues = (payload) => {
+    const columns = Array.isArray(payload.columns) ? payload.columns : [];
+    const duplicates = Array.isArray(payload.duplicates) ? payload.duplicates : [];
+    if (duplicates.length) {
+      duplicateValuesSummary.textContent = `发现 ${payload.duplicate_count || duplicates.length} 个重复值组，共涉及 ${payload.duplicate_row_count || 0} 行。`;
+      duplicateValuesResults.innerHTML = duplicates.map((duplicate) => {
+        const sampleRows = Array.isArray(duplicate.sample_rows) ? duplicate.sample_rows : [];
+        const header = columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("");
+        const rows = sampleRows.length
+          ? sampleRows.map((row) => `<tr>${columns.map((column, index) => `<td>${escapeHtml(valueText(row[index]))}</td>`).join("")}</tr>`).join("")
+          : `<tr><td class="empty" colspan="${Math.max(columns.length, 1)}">没有可展示的样例记录。</td></tr>`;
+        return `<section class="duplicate-value-group">
+          <div class="duplicate-value-heading"><strong>重复值：${escapeHtml(valueText(duplicate.value))}</strong><span>出现 ${escapeHtml(duplicate.count)} 次</span></div>
+          <div class="data-wrap"><table class="data-table duplicate-sample-table"><thead><tr>${header}</tr></thead><tbody>${rows}</tbody></table></div>
+        </section>`;
+      }).join("");
+    } else {
+      duplicateValuesSummary.textContent = payload.message || "未发现重复值。";
+      duplicateValuesPlaceholder(payload.message || "未发现重复值。");
+    }
+    duplicateValuesSql.textContent = payload.sql || "";
+    duplicateValuesSqlWrap.classList.toggle("hidden", !payload.sql);
+  };
+
+  const resetDuplicateValues = () => {
+    latestDuplicateValuesRequest += 1;
+    latestDuplicateColumnsRequest += 1;
+    duplicateValuesPanel.classList.add("hidden");
+    duplicateValuesSummary.textContent = "选择表和字段后查找重复值。";
+    duplicateValuesPlaceholder();
+    duplicateValuesSql.textContent = "";
+    duplicateValuesSqlWrap.classList.add("hidden");
+    duplicateValuesColumn.innerHTML = "";
+    duplicateValuesColumn.disabled = true;
+  };
+
+  const populateDuplicateValueTables = (selectedTable = activeTable) => {
+    const tables = [...document.querySelectorAll(".table-item")];
+    duplicateValuesTable.innerHTML = tables.map((button) =>
+      `<option value="${escapeAttribute(button.dataset.table)}">${escapeHtml(button.dataset.table)}${button.dataset.tableType === "view" ? "（视图）" : ""}</option>`
+    ).join("");
+    duplicateValuesTable.value = tables.some((button) => button.dataset.table === selectedTable) ? selectedTable : (tables[0]?.dataset.table || "");
+    duplicateValuesTable.disabled = !tables.length;
+  };
+
+  const loadDuplicateValueColumns = async (table, preferredColumn = "") => {
+    const requestId = ++latestDuplicateColumnsRequest;
+    duplicateValuesColumn.disabled = true;
+    duplicateValuesColumn.innerHTML = '<option value="">正在读取字段…</option>';
+    duplicateValuesPlaceholder("正在读取字段…");
+    try {
+      const response = await fetch(`/api/table/${encodeURIComponent(table)}?page=1&page_size=1`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "读取字段失败");
+      if (requestId !== latestDuplicateColumnsRequest) return;
+      const columns = payload.columns || (payload.fields || []).map((field) => field.name);
+      duplicateValuesColumn.innerHTML = columns.map((column) => `<option value="${escapeAttribute(column)}">${escapeHtml(column)}</option>`).join("");
+      duplicateValuesColumn.disabled = !columns.length;
+      if (preferredColumn && columns.includes(preferredColumn)) duplicateValuesColumn.value = preferredColumn;
+      duplicateValuesSummary.textContent = columns.length ? "选择字段后查找重复值。" : "该表没有可分析的字段。";
+      duplicateValuesPlaceholder(columns.length ? "选择字段后生成重复值结果。" : "该表没有可分析的字段。");
+    } catch (error) {
+      if (requestId !== latestDuplicateColumnsRequest) return;
+      duplicateValuesColumn.innerHTML = "";
+      duplicateValuesColumn.disabled = true;
+      duplicateValuesSummary.textContent = "读取字段失败。";
+      duplicateValuesPlaceholder("读取字段失败。");
+      showNotice(error.message, "error");
+    }
+  };
+
+  const openDuplicateValues = async () => {
+    if (!activeTable || $("#open-duplicate-values").hidden) return;
+    duplicateValuesPanel.classList.remove("hidden");
+    populateDuplicateValueTables(activeTable);
+    await loadDuplicateValueColumns(duplicateValuesTable.value);
+    duplicateValuesPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const runDuplicateValues = async () => {
+    const table = duplicateValuesTable.value;
+    const column = duplicateValuesColumn.value;
+    const sampleLimit = Number(duplicateValuesSampleLimit.value);
+    if (!table || !column) {
+      showNotice("请选择表和字段。", "error");
+      return;
+    }
+    if (!Number.isInteger(sampleLimit) || sampleLimit < 1) {
+      showNotice("每组样例数必须是大于等于 1 的整数。", "error");
+      duplicateValuesSampleLimit.focus();
+      return;
+    }
+    const requestId = ++latestDuplicateValuesRequest;
+    $("#run-duplicate-values").disabled = true;
+    duplicateValuesSummary.textContent = "正在查找重复值…";
+    duplicateValuesPlaceholder("正在查找重复值…");
+    duplicateValuesSqlWrap.classList.add("hidden");
+    showNotice("正在查找重复值…");
+    try {
+      const params = new URLSearchParams({ table, column, sample_limit: String(sampleLimit) });
+      const response = await fetch(`/api/duplicate-values?${params}`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "重复值查询失败");
+      if (requestId !== latestDuplicateValuesRequest) return;
+      renderDuplicateValues(payload);
+      showNotice(payload.message || "重复值查询已完成。", "success");
+    } catch (error) {
+      if (requestId !== latestDuplicateValuesRequest) return;
+      duplicateValuesSummary.textContent = "重复值查询失败。";
+      duplicateValuesPlaceholder("重复值查询失败。");
+      showNotice(error.message, "error");
+    } finally {
+      if (requestId === latestDuplicateValuesRequest) $("#run-duplicate-values").disabled = false;
+    }
   };
 
   const markSummaryDirty = () => {
