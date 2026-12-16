@@ -18,11 +18,14 @@ from urllib.request import urlopen
 from smoke_query_plan import (
     CREATE_INDEX,
     DEMO,
+    INVALID_SQL,
     JOIN_PARAMETERS,
     JOIN_SQL,
     PARAMETERS,
     ROOT,
     SQL,
+    assert_database_unchanged,
+    database_snapshot,
     direct_plan,
 )
 
@@ -122,16 +125,30 @@ def verify_indexed_plan(page, expected: list[tuple[int, int, int, str]]) -> None
     verify_copy_matches_plan(page, SQL)
 
 
+def verify_syntax_error(page) -> None:
+    page.locator("#sql-editor").fill(INVALID_SQL)
+    page.locator('#query-parameter-fields [data-query-parameter="customer_id"]').fill("37")
+    page.locator("#show-query-plan").click()
+    error = page.locator("#query-error")
+    error.wait_for(state="visible")
+    assert "syntax" in error.inner_text().lower(), error.inner_text()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-browser", action="store_true", help="Playwright 或 Chromium 不可用时返回失败")
+    parser.add_argument(
+        "--screenshot",
+        type=Path,
+        help="成功索引计划截图路径（默认保存到 TMPDIR/sqlite-scout-query-plan.png）",
+    )
     args = parser.parse_args()
     try:
         from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
     except ImportError as error:
         if args.require_browser:
-            raise RuntimeError("缺少 Playwright，请安装 playwright 并运行 `python -m playwright install chromium`") from error
+            raise RuntimeError("缺少 Playwright，请先运行 `python -m pip install playwright`") from error
         print("跳过：缺少 Playwright，请用 --require-browser 将浏览器依赖缺失视为失败。")
         return 0
 
@@ -139,6 +156,10 @@ def main() -> int:
     environment["PYTHONPATH"] = os.pathsep.join(
         part for part in (str(ROOT / "src"), environment.get("PYTHONPATH", "")) if part
     )
+    screenshot_path = args.screenshot or Path(
+        os.environ.get("TMPDIR") or tempfile.gettempdir()
+    ) / "sqlite-scout-query-plan.png"
+    screenshot_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix="smoke-query-plan-browser-", dir=os.environ.get("TMPDIR") or None
     ) as scratch_name:
@@ -188,16 +209,32 @@ def main() -> int:
                         page = context.new_page()
                         console_errors: list[str] = []
                         page_errors: list[str] = []
+                        client_errors: list[tuple[int, str]] = []
                         server_errors: list[tuple[int, str]] = []
+
+                        def record_console_error(message) -> None:
+                            location = message.location
+                            browser_http_error = (
+                                location.get("lineNumber") == 0
+                                and location.get("url", "").endswith("/api/query-plan")
+                            )
+                            if message.type == "error" and not browser_http_error:
+                                console_errors.append(message.text)
+
                         page.on(
                             "console",
-                            lambda message: console_errors.append(message.text) if message.type == "error" else None,
+                            record_console_error,
                         )
                         page.on("pageerror", lambda error: page_errors.append(str(error)))
                         page.on(
                             "response",
-                            lambda response: server_errors.append((response.status, response.url))
-                            if response.status >= 500 else None,
+                            lambda response: (
+                                client_errors.append((response.status, response.url))
+                                if 400 <= response.status < 500
+                                else server_errors.append((response.status, response.url))
+                                if response.status >= 500
+                                else None
+                            ),
                         )
                         page.goto(base_url, wait_until="networkidle")
                         join_plan = direct_plan(database, JOIN_SQL, JOIN_PARAMETERS)
@@ -206,9 +243,23 @@ def main() -> int:
                             row[3] == "SEARCH customers USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
                             for row in join_plan
                         ), join_plan
-                        verify_join_plan(page, join_plan, query_results=True)
-                        verify_join_plan(page, join_plan, query_results=False)
+                        assert_database_unchanged(
+                            database,
+                            "浏览器运行命名参数查询",
+                            lambda: verify_join_plan(page, join_plan, query_results=True),
+                        )
+                        assert_database_unchanged(
+                            database,
+                            "浏览器读取无索引计划",
+                            lambda: verify_join_plan(page, join_plan, query_results=False),
+                        )
+                        assert_database_unchanged(
+                            database,
+                            "浏览器报告语法错误",
+                            lambda: verify_syntax_error(page),
+                        )
 
+                        data_before_index = database_snapshot(database)[1]
                         subprocess.run(
                             [sys.executable, str(CREATE_INDEX), "--database", str(database)],
                             cwd=ROOT,
@@ -217,11 +268,18 @@ def main() -> int:
                             capture_output=True,
                             text=True,
                         )
+                        assert database_snapshot(database)[1] == data_before_index, "显式创建索引意外修改了业务数据"
                         indexed_plan = direct_plan(database, SQL, PARAMETERS)
                         assert any("USING INDEX idx_orders_customer_id" in row[3] for row in indexed_plan), indexed_plan
-                        verify_indexed_plan(page, indexed_plan)
+                        assert_database_unchanged(
+                            database,
+                            "浏览器读取有索引计划",
+                            lambda: verify_indexed_plan(page, indexed_plan),
+                        )
+                        page.screenshot(path=str(screenshot_path), full_page=True)
                         assert not console_errors, console_errors
                         assert not page_errors, page_errors
+                        assert client_errors == [(400, base_url + "/api/query-plan")], client_errors
                         assert not server_errors, server_errors
                         context.close()
                     finally:
@@ -237,8 +295,9 @@ def main() -> int:
 
     print(
         f"通过：Chromium {browser_version} 实际操作查询结果页和 SQL 编辑器；"
-        "表扫描、索引、左连接顺序与 SQLite 原始计划一致，复制文本与页面计划逐字一致。"
+        "表扫描、索引、左连接、语法错误与 SQLite 原始计划一致，复制文本与页面计划逐字一致。"
     )
+    print(f"截图：{screenshot_path}")
     return 0
 
 

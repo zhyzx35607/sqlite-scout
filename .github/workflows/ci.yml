@@ -136,6 +136,8 @@ jobs:
         run: python scripts/smoke_saved_parameter_query.py
       - name: 验证结构图浏览器流程
         run: python scripts/smoke_schema_diagram_browser.py --require-browser
+      - name: 验证查询计划浏览器流程
+        run: python scripts/smoke_query_plan_browser.py --require-browser
       - name: 清理临时文件
         if: always()
         run: python -c 'from pathlib import Path; import shutil; path = Path(".tmp"); shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else None'
