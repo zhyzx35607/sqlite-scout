@@ -19,6 +19,32 @@ SQL = "SELECT order_id, customer_name, total_amount FROM orders WHERE customer_i
 
 
 class QueryPlanCliSmokeTests(unittest.TestCase):
+    def test_explain_only_displays_plan_without_query_results(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = create_database(Path(directory) / "orders.sqlite")
+            environment = os.environ.copy()
+            source_path = str(ROOT / "src")
+            environment["PYTHONPATH"] = os.pathsep.join(
+                part for part in (source_path, environment.get("PYTHONPATH", "")) if part
+            )
+
+            completed = subprocess.run(
+                [
+                    sys.executable, "-m", "sqlite_scout", "query", str(database), SQL,
+                    "--param", "customer_id=37", "--explain-only",
+                ],
+                cwd=ROOT,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            self.assertIn("查询计划：", completed.stdout)
+            self.assertIn("：SCAN orders", completed.stdout)
+            self.assertNotIn("order_id | customer_name | total_amount", completed.stdout)
+            self.assertNotIn("第 1 页", completed.stdout)
+
     def test_parameterized_plan_changes_after_explicit_index_creation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = create_database(Path(directory) / "orders.sqlite")

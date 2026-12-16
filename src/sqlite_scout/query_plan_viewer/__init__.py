@@ -11,7 +11,7 @@ from ..query_notebook import validate_parameters
 
 _SCAN_TARGET = re.compile(r"^(SCAN|SEARCH)\s+(.+)$", re.IGNORECASE)
 _INDEX_USAGE = re.compile(
-    r"^(.+?)\s+USING\s+(?:(AUTOMATIC)\s+)?(?:(PARTIAL)\s+)?(?:(COVERING)\s+)?INDEX"
+    r"^(.+)\s+USING\s+(?:(AUTOMATIC)\s+)?(?:(PARTIAL)\s+)?(?:(COVERING)\s+)?INDEX"
     r"(?:\s+(.+?))?(?:\s+\([^()]*\))?$",
     re.IGNORECASE,
 )

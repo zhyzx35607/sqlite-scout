@@ -73,9 +73,12 @@ def build_parser() -> argparse.ArgumentParser:
     open_cmd.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
     open_cmd.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
 
-    query = subparsers.add_parser("query", help="在终端执行只读 SQL、查看历史或导出结果")
+    query = subparsers.add_parser("query", help="在终端执行只读 SQL、查看计划、历史或导出结果")
     query.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
-    query.add_argument("sql", metavar="只读SQL", nargs="*", help="只读 SQL（SELECT、WITH、PRAGMA、EXPLAIN 或 VALUES）；省略时进入 SQL 输入提示")
+    query.add_argument(
+        "sql", metavar="SQL", nargs="*",
+        help="SQL（默认仅允许只读语句；配合 --explain-only 可分析写入语句而不执行）",
+    )
     query.add_argument("--page", metavar="页码", type=int, default=1, help="查看结果页码（默认：1）")
     query.add_argument("--page-size", metavar="每页行数", type=int, help="每页读取行数（默认：50）")
     query.add_argument("--max-rows", metavar="最大行数", type=int, help="兼容旧用法，设置每页行数")
@@ -113,6 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--table", metavar="表名", help="从表名生成基础 SELECT 查询")
     query.add_argument("--columns", metavar="字段,字段", help="指定基础查询字段，默认选择全部字段")
     query.add_argument("--explain", action="store_true", help="执行查询前显示 SQLite 查询计划、全表扫描和索引使用情况")
+    query.add_argument("--explain-only", action="store_true", help="只显示 SQLite 查询计划，不运行查询或记录历史")
 
     bookmarks = subparsers.add_parser("query-bookmark", help="列出、编辑或删除收藏查询")
     bookmark_commands = bookmarks.add_subparsers(dest="bookmark_command", required=True)
@@ -795,6 +799,7 @@ def _query(args: argparse.Namespace) -> int:
             or args.export_columns is not None
             or args.title is not None
             or args.explain
+            or args.explain_only
             or args.param
         ):
             raise ValueError("--history 不能与 SQL、查询来源或导出选项同时使用")
@@ -828,6 +833,10 @@ def _query(args: argparse.Namespace) -> int:
         raise ValueError("--table 的表名不能为空")
     if args.output is not None and not args.output.strip():
         raise ValueError("导出文件路径不能为空")
+    if args.explain_only and args.output is not None:
+        raise ValueError("--explain-only 不能与查询结果导出同时使用")
+    if args.explain_only and args.save_as is not None:
+        raise ValueError("--explain-only 不能与 --save-as 同时使用")
     if args.format not in (None, "csv") and args.output is None:
         raise ValueError("--format 只能与 --export 或 --csv 一起使用")
     output_format = _query_export_format(args.format, args.output)
@@ -885,7 +894,7 @@ def _query(args: argparse.Namespace) -> int:
     try:
         with SQLiteReader(args.database) as reader:
             runner = QueryRunner(reader)
-            if args.explain:
+            if args.explain or args.explain_only:
                 from .query_plan_viewer import explain_query_plan, format_query_plan
 
                 explain_prefix = re.match(
@@ -896,6 +905,8 @@ def _query(args: argparse.Namespace) -> int:
                 print("查询计划：")
                 print(format_query_plan(plan))
                 print()
+                if args.explain_only:
+                    return 0
 
             if args.output is not None:
                 preview = runner.export_preview(statement, parameters=parameters)
