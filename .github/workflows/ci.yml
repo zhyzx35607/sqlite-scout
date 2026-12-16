@@ -134,6 +134,8 @@ jobs:
           python -m playwright install chromium
       - name: 验证主编辑器保存参数查询
         run: python scripts/smoke_saved_parameter_query.py
+      - name: 验证主编辑器查询错误恢复流程
+        run: python scripts/smoke_query_error_recovery.py --require-browser
       - name: 验证结构图浏览器流程
         run: python scripts/smoke_schema_diagram_browser.py --require-browser
       - name: 验证查询计划浏览器流程

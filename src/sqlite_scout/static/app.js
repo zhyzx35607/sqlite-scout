@@ -26,6 +26,7 @@
   const notice = $("#notice");
   const editor = $("#sql-editor");
   const queryResult = $("#query-result");
+  const queryResultStatus = $("#query-result-status");
   const queryExportPreview = $("#query-export-preview");
   const queryExportForm = $("#query-export-form");
   const queryExportColumns = $("#query-export-columns");
@@ -58,6 +59,7 @@
   let latestRelatedPageRequest = 0;
   let latestSql = "";
   let latestQueryParameters = {};
+  let lastSuccessfulQuery = null;
   let latestQueryResultRevision = 0;
   let latestQueryExportRequest = 0;
   let pendingQueryExport = null;
@@ -1820,7 +1822,7 @@
       if (request !== latestQueryPlanRequest) return;
       if (!response.ok) {
         clearQueryPlan();
-        showQueryError(payload);
+        showQueryError(payload, { kind: "plan", sql, parameters: { ...parameters } });
         throw new Error(payload.error || "读取查询计划失败");
       }
       renderQueryPlan(payload, sql);
@@ -1840,30 +1842,107 @@
     queryError.replaceChildren();
   };
 
-  const showQueryError = (payload) => {
-    const message = typeof payload === "string" ? payload : payload.error || "查询失败";
-    const location = typeof payload === "object" && payload ? payload.location : null;
-    const line = Number(location?.line || payload.line || 0);
-    const column = Number(location?.column || payload.column || 0);
+  const normalizeSqlLineEndings = (sql) => {
+    const characters = [];
+    const normalizedToOriginalOffsets = [0];
+    for (let index = 0; index < sql.length; index += 1) {
+      if (sql[index] === "\r") {
+        if (sql[index + 1] === "\n") index += 1;
+        characters.push("\n");
+      } else {
+        characters.push(sql[index]);
+      }
+      normalizedToOriginalOffsets.push(index + 1);
+    }
+    return { sql: characters.join(""), normalizedToOriginalOffsets };
+  };
+
+  const appendQueryAttemptDetails = (parent, summaryText, attempt) => {
+    if (!attempt) return;
+    const details = document.createElement("details");
+    details.className = "query-attempt-details";
+    const summary = document.createElement("summary");
+    summary.textContent = summaryText;
+    const sql = document.createElement("pre");
+    sql.textContent = attempt.sql;
+    details.append(summary, sql);
+    if (Object.keys(attempt.parameters || {}).length) {
+      const parameters = document.createElement("pre");
+      parameters.textContent = JSON.stringify(attempt.parameters, null, 2);
+      details.append(parameters);
+    }
+    parent.append(details);
+  };
+
+  const updateQueryResultStatus = (state) => {
+    queryResultStatus.replaceChildren();
+    const heading = document.createElement("strong");
+    if (state === "running") {
+      heading.textContent = lastSuccessfulQuery
+        ? "正在执行新查询；下方暂时仍是上一次成功结果。"
+        : "正在执行查询；目前还没有成功结果。";
+    } else {
+      heading.textContent = lastSuccessfulQuery
+        ? "最近一次查询执行失败；下方保留的是上一次成功结果，并非本次结果。"
+        : "最近一次查询执行失败；目前没有可显示的成功结果。";
+    }
+    queryResultStatus.append(heading);
+    if (lastSuccessfulQuery) {
+      appendQueryAttemptDetails(queryResultStatus, "查看上一次成功查询的 SQL 与参数", lastSuccessfulQuery);
+    }
+    queryResultStatus.classList.remove("hidden");
+  };
+
+  const showQueryError = (payload, attempt = null) => {
+    const message = typeof payload === "string" ? payload : payload?.error || "查询失败";
+    const position = typeof payload === "object" && payload
+      ? payload.location && typeof payload.location === "object" ? payload.location : payload
+      : null;
+    const line = Number.isInteger(position?.line) && position.line > 0 ? position.line : 0;
+    const column = Number.isInteger(position?.column) && position.column > 0 ? position.column : 0;
     queryError.replaceChildren();
+    const content = document.createElement("div");
+    content.className = "query-error-content";
+    const heading = document.createElement("strong");
+    heading.textContent = attempt?.kind === "plan" ? "查询计划读取失败" : "最近一次查询执行失败";
     const detail = document.createElement("span");
-    detail.textContent = line > 0 && column > 0
-      ? `${message}（第 ${line} 行，第 ${column} 列）`
+    detail.textContent = line && column
+      ? `${message}（后端报告第 ${line} 行，第 ${column} 列）`
       : message;
-    queryError.append(detail);
+    content.append(heading, detail);
+    queryError.append(content);
     if (line > 0 && column > 0) {
+      const attemptSql = typeof attempt?.sql === "string" ? attempt.sql : "";
+      const normalizedAttempt = normalizeSqlLineEndings(attemptSql).sql;
+      const sqlLines = attemptSql ? normalizedAttempt.split("\n") : [];
+      const targetLine = sqlLines[line - 1];
+      const targetCodePoints = targetLine === undefined ? [] : Array.from(targetLine);
+      const canLocate = targetLine !== undefined && column - 1 <= targetCodePoints.length;
       const jump = document.createElement("button");
       jump.type = "button";
-      jump.textContent = "定位到错误";
+      jump.textContent = canLocate ? "定位到后端报告的位置" : "位置超出失败 SQL 范围";
+      jump.disabled = !canLocate;
       jump.addEventListener("click", () => {
-        const lines = editor.value.split("\n");
-        const offset = lines.slice(0, line - 1).reduce((total, value) => total + value.length + 1, 0)
-          + Math.max(0, Math.min(column - 1, (lines[line - 1] || "").length));
+        const editorOffsetMap = normalizeSqlLineEndings(editor.value);
+        if (!canLocate || !attemptSql || editorOffsetMap.sql.trim() !== normalizedAttempt) {
+          jump.disabled = true;
+          jump.textContent = "编辑器已变化，位置仅对应失败时的 SQL";
+          return;
+        }
+        const startOffset = editorOffsetMap.sql.indexOf(normalizedAttempt);
+        if (startOffset < 0) return;
+        const lineOffset = targetCodePoints.slice(0, column - 1).join("").length;
+        const normalizedOffset = startOffset
+          + sqlLines.slice(0, line - 1).reduce((total, value) => total + value.length + 1, 0)
+          + lineOffset;
+        const offset = editorOffsetMap.normalizedToOriginalOffsets[normalizedOffset];
+        if (!Number.isInteger(offset)) return;
         editor.focus();
         editor.setSelectionRange(offset, offset);
       });
       queryError.append(jump);
     }
+    appendQueryAttemptDetails(content, "查看失败时提交的 SQL 与参数", attempt);
     queryError.classList.remove("hidden");
   };
 
@@ -1872,7 +1951,11 @@
     const sql = (requestedSql == null ? editor.value : requestedSql).trim();
     const parameters = requestedParameters == null ? collectQueryParameters() : requestedParameters;
     if (!sql) {
-      showNotice("请输入 SQL 查询。", "error");
+      const message = "请输入 SQL 查询。";
+      const attempt = { sql, parameters: { ...parameters }, kind: "query" };
+      showQueryError({ error: message }, attempt);
+      updateQueryResultStatus("failed");
+      showNotice(message, "error");
       return;
     }
     clearQueryError();
@@ -1882,12 +1965,16 @@
         .map((input) => input.dataset.queryParameter);
       if (missingParameters.length) {
         const message = `请填写查询参数：${missingParameters.join(", ")}`;
-        showQueryError({ error: message });
+        const attempt = { sql, parameters: { ...parameters }, kind: "query" };
+        showQueryError({ error: message }, attempt);
+        updateQueryResultStatus("failed");
         queryParameterFields.querySelector("[data-query-parameter]")?.focus();
         showNotice(message, "error");
         return;
       }
     }
+    const attempt = { sql, parameters: { ...parameters }, kind: "query" };
+    updateQueryResultStatus("running");
     showNotice("正在执行只读查询…");
     try {
       const response = await fetch("/api/query", {
@@ -1898,21 +1985,31 @@
       const payload = await response.json();
       if (request !== latestQueryRequest) return;
       if (!response.ok) {
-        showQueryError(payload);
-        throw new Error(payload.error || "查询失败");
+        const message = payload.error || "查询失败";
+        showQueryError(payload, attempt);
+        updateQueryResultStatus("failed");
+        showNotice(message, "error");
+        return;
       }
       latestSql = payload.sql || sql;
       latestQueryParameters = { ...parameters };
+      lastSuccessfulQuery = { sql: latestSql, parameters: { ...parameters } };
       latestQueryResultRevision += 1;
       ["#download-csv", "#download-json", "#download-markdown", "#download-html"].forEach((selector) => {
         $(selector).disabled = false;
       });
       closeQueryExportPreview();
       renderQuery(payload);
+      queryResultStatus.replaceChildren();
+      queryResultStatus.classList.add("hidden");
       showNotice("查询完成。", "success");
       void loadQueryHistory();
     } catch (error) {
-      if (request === latestQueryRequest) showNotice(error.message, "error");
+      if (request === latestQueryRequest) {
+        showQueryError({ error: error.message || "查询失败" }, attempt);
+        updateQueryResultStatus("failed");
+        showNotice(error.message || "查询失败", "error");
+      }
     }
   };
 
