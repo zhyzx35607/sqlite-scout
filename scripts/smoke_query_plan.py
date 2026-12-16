@@ -11,9 +11,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from typing import TypeVar
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +32,8 @@ JOIN_SQL = (
     "WHERE orders.customer_id >= :minimum_customer_id"
 )
 JOIN_PARAMETERS = {"minimum_customer_id": 37}
+INVALID_SQL = "SELECT FROM orders WHERE customer_id = :customer_id"
+Result = TypeVar("Result")
 
 
 def free_port() -> int:
@@ -67,13 +71,55 @@ def direct_plan(
     sql: str = SQL,
     parameters: dict | None = None,
 ) -> list[tuple[int, int, int, str]]:
-    with sqlite3.connect(database) as connection:
+    with sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True) as connection:
         return [
             (int(row[0]), int(row[1]), int(row[2]), str(row[3]))
             for row in connection.execute(
                 f"EXPLAIN QUERY PLAN {sql}", PARAMETERS if parameters is None else parameters
             ).fetchall()
         ]
+
+
+def database_snapshot(
+    database: Path,
+) -> tuple[tuple[tuple[object, ...], ...], tuple[tuple[str, tuple[tuple[object, ...], ...]], ...]]:
+    with sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True) as connection:
+        schema = tuple(
+            tuple(row)
+            for row in connection.execute(
+                "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name"
+            )
+        )
+        tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        data = []
+        for table in sorted(tables):
+            quoted_table = table.replace('"', '""')
+            rows = connection.execute(f'SELECT * FROM "{quoted_table}"')
+            data.append((table, tuple(sorted((tuple(row) for row in rows), key=repr))))
+    return schema, data
+
+
+def assert_database_unchanged(database: Path, label: str, action: Callable[[], Result]) -> Result:
+    before = database_snapshot(database)
+    result = action()
+    after = database_snapshot(database)
+    assert after == before, f"{label}前后数据库表结构或业务数据发生变化"
+    return result
+
+
+def cli_query(database: Path, sql: str = SQL) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable, "-m", "sqlite_scout", "query", str(database), sql,
+            "--param", "customer_id=37", "--explain",
+        ],
+        cwd=ROOT,
+        env=os.environ | {"PYTHONPATH": os.pathsep.join(
+            part for part in (str(ROOT / "src"), os.environ.get("PYTHONPATH", "")) if part
+        )},
+        capture_output=True,
+        text=True,
+    )
 
 
 def assert_web_plan(
@@ -144,20 +190,37 @@ def main() -> int:
                 status, page = request(base_url + "/")
                 assert status == 200 and 'id="show-query-plan"' in page.decode("utf-8"), "网页未提供查询计划入口"
 
-                before_rows = direct_plan(database)
+                before_rows = assert_database_unchanged(
+                    database, "读取无索引基准计划", lambda: direct_plan(database)
+                )
                 assert any(detail == "SCAN orders" for _, _, _, detail in before_rows), before_rows
-                before = assert_web_plan(base_url, before_rows)
+                before = assert_database_unchanged(
+                    database, "网页读取无索引计划", lambda: assert_web_plan(base_url, before_rows)
+                )
                 assert before["summary"]["full_scan"] is True
                 assert "orders" in before["summary"]["scanned_tables"]
 
-                join_rows = direct_plan(database, JOIN_SQL, JOIN_PARAMETERS)
+                cli_scan = assert_database_unchanged(
+                    database, "CLI 读取无索引计划", lambda: cli_query(database)
+                )
+                assert cli_scan.returncode == 0, cli_scan.stderr
+                assert "SCAN orders" in cli_scan.stdout and "全表扫描：orders" in cli_scan.stdout
+                assert "客户037" in cli_scan.stdout
+
+                join_rows = assert_database_unchanged(
+                    database,
+                    "读取命名参数连接计划",
+                    lambda: direct_plan(database, JOIN_SQL, JOIN_PARAMETERS),
+                )
                 assert any(detail == "SCAN orders" for _, _, _, detail in join_rows), join_rows
                 assert any(
                     detail == "SEARCH customers USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
                     for _, _, _, detail in join_rows
                 ), join_rows
-                join_payload = assert_web_plan(
-                    base_url, join_rows, JOIN_SQL, JOIN_PARAMETERS
+                join_payload = assert_database_unchanged(
+                    database,
+                    "网页读取命名参数连接计划",
+                    lambda: assert_web_plan(base_url, join_rows, JOIN_SQL, JOIN_PARAMETERS),
                 )
                 order_step = next(step for step in join_payload["steps"] if step.get("table") == "orders")
                 customer_step = next(step for step in join_payload["steps"] if step.get("table") == "customers")
@@ -166,9 +229,25 @@ def main() -> int:
                 assert customer_step["join_type"] == "LEFT JOIN" and customer_step["join_order"] == 2
                 assert join_payload["summary"]["joins"][0]["tables"] == ["orders", "customers"]
 
-                # 计划分析只读；索引由用户明确运行示例脚本创建。
-                after_analysis = direct_plan(database)
-                assert after_analysis == before_rows, "查看计划时数据库内容或计划发生了意外变化"
+                web_error = assert_database_unchanged(
+                    database,
+                    "网页报告语法错误",
+                    lambda: request(
+                        base_url + "/api/query-plan",
+                        payload={"sql": INVALID_SQL, "parameters": PARAMETERS},
+                    ),
+                )
+                assert web_error[0] == 400, web_error
+                assert "syntax" in json.loads(web_error[1].decode("utf-8"))["error"].lower()
+
+                cli_error = assert_database_unchanged(
+                    database, "CLI 报告语法错误", lambda: cli_query(database, INVALID_SQL)
+                )
+                assert cli_error.returncode != 0, cli_error.stdout
+                assert "syntax" in (cli_error.stdout + cli_error.stderr).lower()
+
+                # 索引仅由此显式示例脚本创建；计划入口本身始终保持只读。
+                data_before_index = database_snapshot(database)[1]
                 subprocess.run(
                     [sys.executable, str(CREATE_INDEX), "--database", str(database)],
                     cwd=ROOT,
@@ -177,29 +256,28 @@ def main() -> int:
                     capture_output=True,
                     text=True,
                 )
+                assert database_snapshot(database)[1] == data_before_index, "显式创建索引意外修改了业务数据"
 
-                after_rows = direct_plan(database)
+                after_rows = assert_database_unchanged(
+                    database, "读取有索引基准计划", lambda: direct_plan(database)
+                )
                 indexed_detail = next(
                     (detail for _, _, _, detail in after_rows if "USING INDEX idx_orders_customer_id" in detail),
                     None,
                 )
                 assert indexed_detail and indexed_detail.startswith("SEARCH orders "), after_rows
-                after = assert_web_plan(base_url, after_rows)
+                after = assert_database_unchanged(
+                    database, "网页读取有索引计划", lambda: assert_web_plan(base_url, after_rows)
+                )
                 assert after["summary"]["uses_index"] is True
                 assert "idx_orders_customer_id" in after["summary"]["indexes"]
 
-                cli = subprocess.run(
-                    [
-                        sys.executable, "-m", "sqlite_scout", "query", str(database), SQL,
-                        "--param", "customer_id=37", "--explain",
-                    ],
-                    cwd=ROOT,
-                    env=environment,
-                    check=True,
-                    capture_output=True,
-                    text=True,
+                cli = assert_database_unchanged(
+                    database, "CLI 读取有索引计划", lambda: cli_query(database)
                 )
+                assert cli.returncode == 0, cli.stderr
                 assert "使用索引：idx_orders_customer_id" in cli.stdout
+                assert "SEARCH orders USING INDEX idx_orders_customer_id" in cli.stdout
                 assert "客户037" in cli.stdout
             finally:
                 if server.poll() is None:
@@ -210,7 +288,8 @@ def main() -> int:
                         server.kill()
                         server.wait(timeout=5)
 
-    print("SQLite 查询计划网页与 CLI 冒烟验证通过。")
+    print("通过：真实 CLI 与网页入口覆盖无索引、有索引、命名参数和语法错误计划。")
+    print("只读证据：每次计划/错误分析调用前后，SQLite 表结构与业务数据快照完全一致。")
     return 0
 
 
