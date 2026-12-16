@@ -336,7 +336,9 @@ def main() -> int:
     except ImportError as error:
         raise RuntimeError("缺少 Playwright；请运行 `python3 -m pip install playwright`。") from error
 
-    scratch = Path(tempfile.mkdtemp(prefix="saved-parameter-query-smoke-", dir=tempfile.gettempdir()))
+    scratch = Path(
+        tempfile.mkdtemp(prefix="saved-parameter-query-smoke-", dir=tempfile.gettempdir())
+    ).resolve()
     artifacts = (
         arguments.artifacts_dir.resolve()
         if arguments.artifacts_dir
