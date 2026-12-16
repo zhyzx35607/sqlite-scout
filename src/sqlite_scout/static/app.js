@@ -1895,6 +1895,11 @@
 
   const showQueryError = (payload, attempt = null) => {
     const message = typeof payload === "string" ? payload : payload?.error || "查询失败";
+    if (attempt?.kind === "validation") {
+      queryError.textContent = message;
+      queryError.classList.remove("hidden");
+      return;
+    }
     const position = typeof payload === "object" && payload
       ? payload.location && typeof payload.location === "object" ? payload.location : payload
       : null;
@@ -1952,9 +1957,8 @@
     const parameters = requestedParameters == null ? collectQueryParameters() : requestedParameters;
     if (!sql) {
       const message = "请输入 SQL 查询。";
-      const attempt = { sql, parameters: { ...parameters }, kind: "query" };
+      const attempt = { sql, parameters: { ...parameters }, kind: "validation" };
       showQueryError({ error: message }, attempt);
-      updateQueryResultStatus("failed");
       showNotice(message, "error");
       return;
     }
@@ -1965,9 +1969,8 @@
         .map((input) => input.dataset.queryParameter);
       if (missingParameters.length) {
         const message = `请填写查询参数：${missingParameters.join(", ")}`;
-        const attempt = { sql, parameters: { ...parameters }, kind: "query" };
+        const attempt = { sql, parameters: { ...parameters }, kind: "validation" };
         showQueryError({ error: message }, attempt);
-        updateQueryResultStatus("failed");
         queryParameterFields.querySelector("[data-query-parameter]")?.focus();
         showNotice(message, "error");
         return;
