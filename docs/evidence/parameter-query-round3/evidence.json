@@ -1,0 +1,273 @@
+{
+  "schema_version": 1,
+  "result": "passed",
+  "saved_query_reopened_after_service_restart": true,
+  "parameter_binding": {
+    "parameter": "customer_keyword",
+    "contains_chinese_and_single_quote": true,
+    "expected_order_ids": [
+      "5004",
+      "5005"
+    ],
+    "other_customers_excluded": true
+  },
+  "missing_parameter": {
+    "ui_blocks_execution": true,
+    "api_http_status_when_parameter_is_omitted": 400,
+    "message": "请填写查询参数：customer_keyword"
+  },
+  "saved_query": {
+    "http_status": 201,
+    "name": "指定客户日期范围订单",
+    "sql": "SELECT orders.order_id, customers.customer_name, orders.order_date, orders.total_amount FROM orders JOIN customers USING (customer_id) WHERE customers.customer_name LIKE '%' || :customer_keyword || '%' AND orders.order_date >= :start_date AND orders.order_date <= :end_date ORDER BY orders.order_date, orders.order_id",
+    "save_request_parameter_descriptions": {
+      "customer_keyword": "客户名称关键词",
+      "start_date": "起始日期",
+      "end_date": "截止日期"
+    },
+    "parameter_names": [
+      "customer_keyword",
+      "start_date",
+      "end_date"
+    ],
+    "parameter_descriptions": {
+      "customer_keyword": "客户名称关键词",
+      "start_date": "起始日期",
+      "end_date": "截止日期"
+    },
+    "reloaded_after_service_restart": {
+      "http_status": 200,
+      "name": "指定客户日期范围订单",
+      "sql": "SELECT orders.order_id, customers.customer_name, orders.order_date, orders.total_amount FROM orders JOIN customers USING (customer_id) WHERE customers.customer_name LIKE '%' || :customer_keyword || '%' AND orders.order_date >= :start_date AND orders.order_date <= :end_date ORDER BY orders.order_date, orders.order_id",
+      "parameter_names": [
+        "customer_keyword",
+        "start_date",
+        "end_date"
+      ],
+      "parameter_descriptions": {
+        "customer_keyword": "客户名称关键词",
+        "end_date": "截止日期",
+        "start_date": "起始日期"
+      }
+    }
+  },
+  "query_execution": {
+    "http_status": 200,
+    "sql": "SELECT orders.order_id, customers.customer_name, orders.order_date, orders.total_amount FROM orders JOIN customers USING (customer_id) WHERE customers.customer_name LIKE '%' || :customer_keyword || '%' AND orders.order_date >= :start_date AND orders.order_date <= :end_date ORDER BY orders.order_date, orders.order_id",
+    "bound_parameters": {
+      "customer_keyword": "周宁' OR 1=1 --",
+      "start_date": "2025-03-01",
+      "end_date": "2025-03-31"
+    },
+    "rows": [
+      [
+        "5004",
+        "周宁' OR 1=1 --",
+        "2025-03-12",
+        "349"
+      ],
+      [
+        "5005",
+        "周宁' OR 1=1 --",
+        "2025-03-26",
+        "89"
+      ]
+    ],
+    "csv_matches_expected": true
+  },
+  "browser_errors_or_http_5xx": [],
+  "server_log_contains_parameter_value": false,
+  "input_database": {
+    "filename": "orders.sqlite",
+    "location": "system TMPDIR; removed when the smoke test exits",
+    "sha256_before": "fc3a4df97fde932259b66f63cc760282162e22d2f59fd8699850f33a26e5c79e",
+    "sha256_after": "fc3a4df97fde932259b66f63cc760282162e22d2f59fd8699850f33a26e5c79e",
+    "unchanged": true,
+    "integrity_check_before": "ok",
+    "integrity_check_after": "ok",
+    "schema_before": [
+      [
+        "table",
+        "customers",
+        "customers",
+        "CREATE TABLE customers (customer_id INTEGER PRIMARY KEY, customer_name TEXT NOT NULL)"
+      ],
+      [
+        "table",
+        "orders",
+        "orders",
+        "CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, order_date TEXT NOT NULL, total_amount REAL NOT NULL)"
+      ]
+    ],
+    "schema_after": [
+      [
+        "table",
+        "customers",
+        "customers",
+        "CREATE TABLE customers (customer_id INTEGER PRIMARY KEY, customer_name TEXT NOT NULL)"
+      ],
+      [
+        "table",
+        "orders",
+        "orders",
+        "CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, order_date TEXT NOT NULL, total_amount REAL NOT NULL)"
+      ]
+    ],
+    "schema_unchanged": true,
+    "business_data_before": {
+      "customers": {
+        "columns": [
+          "customer_id",
+          "customer_name"
+        ],
+        "rows": [
+          [
+            101,
+            "林晓"
+          ],
+          [
+            102,
+            "周宁' OR 1=1 --"
+          ],
+          [
+            103,
+            "周宁"
+          ]
+        ]
+      },
+      "orders": {
+        "columns": [
+          "order_id",
+          "customer_id",
+          "order_date",
+          "total_amount"
+        ],
+        "rows": [
+          [
+            5001,
+            101,
+            "2025-03-10",
+            178.0
+          ],
+          [
+            5002,
+            101,
+            "2025-03-18",
+            528.0
+          ],
+          [
+            5003,
+            101,
+            "2025-04-02",
+            219.0
+          ],
+          [
+            5004,
+            102,
+            "2025-03-12",
+            349.0
+          ],
+          [
+            5005,
+            102,
+            "2025-03-26",
+            89.0
+          ],
+          [
+            5006,
+            102,
+            "2025-04-02",
+            599.0
+          ],
+          [
+            5007,
+            103,
+            "2025-03-22",
+            129.0
+          ]
+        ]
+      }
+    },
+    "business_data_after": {
+      "customers": {
+        "columns": [
+          "customer_id",
+          "customer_name"
+        ],
+        "rows": [
+          [
+            101,
+            "林晓"
+          ],
+          [
+            102,
+            "周宁' OR 1=1 --"
+          ],
+          [
+            103,
+            "周宁"
+          ]
+        ]
+      },
+      "orders": {
+        "columns": [
+          "order_id",
+          "customer_id",
+          "order_date",
+          "total_amount"
+        ],
+        "rows": [
+          [
+            5001,
+            101,
+            "2025-03-10",
+            178.0
+          ],
+          [
+            5002,
+            101,
+            "2025-03-18",
+            528.0
+          ],
+          [
+            5003,
+            101,
+            "2025-04-02",
+            219.0
+          ],
+          [
+            5004,
+            102,
+            "2025-03-12",
+            349.0
+          ],
+          [
+            5005,
+            102,
+            "2025-03-26",
+            89.0
+          ],
+          [
+            5006,
+            102,
+            "2025-04-02",
+            599.0
+          ],
+          [
+            5007,
+            103,
+            "2025-03-22",
+            129.0
+          ]
+        ]
+      }
+    },
+    "business_data_unchanged": true
+  },
+  "artifacts": [
+    "missing-parameter-error.png",
+    "saved-query-results.png",
+    "orders.csv",
+    "evidence.json"
+  ]
+}

@@ -9,3 +9,5 @@ examples/query_notebook/orders.sqlite
 examples/related_rows/*.db
 .tmp/
 .sqlite-scout-smoke-*/
+.config/google-chrome-for-testing/Crash Reports/
+.local/share/pki/nssdb/
