@@ -161,10 +161,25 @@ def save_query(page) -> str:
     ) as save_response:
         page.locator("#save-query-bookmark").click()
     assert save_response.value.status == 201, "主编辑器未能保存参数查询"
-    return str(save_response.value.json()["query"]["id"])
+    request_payload = save_response.value.request.post_data_json
+    assert request_payload == {
+        "name": QUERY_NAME,
+        "sql": SQL,
+        "parameter_descriptions": PARAMETER_DESCRIPTIONS,
+    }, f"保存请求中的查询定义不正确：{request_payload}"
+    query = save_response.value.json().get("query", {})
+    assert query.get("name") == QUERY_NAME, f"保存响应中的查询名称不正确：{query}"
+    assert query.get("sql") == SQL, f"保存响应中的 SQL 不正确：{query}"
+    assert query.get("parameter_names") == list(PARAMETER_DESCRIPTIONS), (
+        f"保存响应中的参数列表不正确：{query}"
+    )
+    assert query.get("parameter_descriptions") == PARAMETER_DESCRIPTIONS, (
+        f"保存响应中的参数说明不正确：{query}"
+    )
+    return str(query["id"])
 
 
-def reopen_query(page, bookmark_id: str) -> None:
+def reopen_query(page, bookmark_id: str) -> dict[str, object]:
     page.locator("#sql-editor").fill("SELECT 1")
     page.locator("#query-bookmark-select").select_option(value=bookmark_id)
     with page.expect_response(
@@ -173,6 +188,15 @@ def reopen_query(page, bookmark_id: str) -> None:
     ) as open_response:
         page.locator("#run-query-bookmark").click()
     assert open_response.value.status == 200, "重启后无法读取已保存查询"
+    query = open_response.value.json().get("query", {})
+    assert query.get("name") == QUERY_NAME, f"重启后 GET 返回的查询名称不正确：{query}"
+    assert query.get("sql") == SQL, f"重启后 GET 返回的 SQL 不正确：{query}"
+    assert query.get("parameter_names") == list(PARAMETER_DESCRIPTIONS), (
+        f"重启后 GET 返回的参数列表不正确：{query}"
+    )
+    assert query.get("parameter_descriptions") == PARAMETER_DESCRIPTIONS, (
+        f"重启后 GET 返回的参数说明不正确：{query}"
+    )
     page.wait_for_function("sql => document.querySelector('#sql-editor').value === sql", arg=SQL)
     page.wait_for_function(
         "() => document.querySelectorAll('#query-parameter-fields [data-query-parameter]').length === 3"
@@ -181,6 +205,7 @@ def reopen_query(page, bookmark_id: str) -> None:
     for parameter, description in PARAMETER_DESCRIPTIONS.items():
         actual = page.locator(f'[data-parameter-description="{parameter}"]').input_value()
         assert actual == description, f"重开后参数 {parameter} 的说明未恢复"
+    return query
 
 
 def monitor_browser(page, browser_errors: list[str]) -> None:
@@ -234,7 +259,7 @@ def verify_missing_parameter(page, base_url: str, screenshot_path: Path) -> dict
     }
 
 
-def run_and_export(page, csv_path: Path, screenshot_path: Path) -> None:
+def run_and_export(page, csv_path: Path, screenshot_path: Path) -> dict[str, object]:
     for parameter, value in EXPECTED_PARAMETERS.items():
         page.locator(f'[data-query-parameter="{parameter}"]').fill(value)
     with page.expect_response(
@@ -243,6 +268,11 @@ def run_and_export(page, csv_path: Path, screenshot_path: Path) -> None:
     ) as query_response:
         page.locator("#run-query").click()
     assert query_response.value.status == 200, "主编辑器参数查询执行失败"
+    request_payload = query_response.value.request.post_data_json
+    assert request_payload["sql"] == SQL, f"执行请求中的 SQL 不正确：{request_payload}"
+    assert request_payload["parameters"] == EXPECTED_PARAMETERS, (
+        f"执行请求中的绑定参数不正确：{request_payload}"
+    )
     page.wait_for_function(
         "() => document.querySelectorAll('#query-result-table tbody tr').length === 2"
     )
@@ -310,12 +340,54 @@ def run_and_export(page, csv_path: Path, screenshot_path: Path) -> None:
     with csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
         actual_csv = list(csv.reader(csv_file))
     assert actual_csv == EXPECTED_CSV, f"参数查询 CSV 内容不正确：{actual_csv}"
+    return {
+        "http_status": query_response.value.status,
+        "sql": request_payload["sql"],
+        "bound_parameters": request_payload["parameters"],
+        "rows": rows,
+        "csv_matches_expected": actual_csv == EXPECTED_CSV,
+    }
 
 
 def database_integrity(path: Path) -> str:
     uri = f"file:{path.as_posix()}?mode=ro"
     with sqlite3.connect(uri, uri=True) as connection:
         return str(connection.execute("PRAGMA integrity_check").fetchone()[0])
+
+
+def database_snapshot(path: Path) -> dict[str, object]:
+    uri = f"file:{path.as_posix()}?mode=ro"
+    with sqlite3.connect(uri, uri=True) as connection:
+        schema = [
+            list(row)
+            for row in connection.execute(
+                "SELECT type, name, tbl_name, sql FROM sqlite_master "
+                "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+            )
+        ]
+        table_names = [
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            )
+        ]
+        business_data: dict[str, object] = {}
+        for table_name in table_names:
+            quoted_table = '"' + table_name.replace('"', '""') + '"'
+            columns = connection.execute(f"PRAGMA table_info({quoted_table})").fetchall()
+            column_names = [column[1] for column in columns]
+            primary_key = [column[1] for column in sorted(columns, key=lambda row: row[5]) if column[5]]
+            ordering = primary_key or ["rowid"]
+            order_clause = ", ".join('"' + name.replace('"', '""') + '"' for name in ordering)
+            rows = connection.execute(
+                f"SELECT * FROM {quoted_table} ORDER BY {order_clause}"
+            ).fetchall()
+            business_data[table_name] = {
+                "columns": column_names,
+                "rows": [list(row) for row in rows],
+            }
+    return {"schema": schema, "business_data": business_data}
 
 
 def parse_args() -> argparse.Namespace:
@@ -360,6 +432,7 @@ def main() -> int:
         database_sha256_before = hashlib.sha256(database.read_bytes()).hexdigest()
         integrity_before = database_integrity(database)
         assert integrity_before == "ok", f"输入 SQLite 库初始完整性检查失败：{integrity_before}"
+        database_snapshot_before = database_snapshot(database)
         port = free_port()
         base_url = f"http://127.0.0.1:{port}"
         process = start_server(database, port, data_dir, log_path)
@@ -398,9 +471,9 @@ def main() -> int:
                 ".some(option => option.value === id)",
                 arg=bookmark_id,
             )
-            reopen_query(page, bookmark_id)
+            reloaded_query = reopen_query(page, bookmark_id)
             missing_parameter = verify_missing_parameter(page, base_url, missing_screenshot)
-            run_and_export(page, csv_path, results_screenshot)
+            query_execution = run_and_export(page, csv_path, results_screenshot)
             browser.close()
             browser = None
 
@@ -408,8 +481,12 @@ def main() -> int:
         process = None
         database_sha256_after = hashlib.sha256(database.read_bytes()).hexdigest()
         integrity_after = database_integrity(database)
+        database_snapshot_after = database_snapshot(database)
         assert database_sha256_after == database_sha256_before, "参数查询或导出修改了输入 SQLite 库"
         assert integrity_after == "ok", f"输入 SQLite 库最终完整性检查失败：{integrity_after}"
+        assert database_snapshot_after == database_snapshot_before, (
+            "参数查询或导出修改了输入 SQLite 库结构或业务数据"
+        )
         server_log = log_path.read_text(encoding="utf-8", errors="replace")
         parameter_values = [*EXPECTED_PARAMETERS.values(), *DISTRACTOR_PARAMETERS.values()]
         server_log_contains_parameter_value = any(value in server_log for value in parameter_values)
@@ -426,6 +503,22 @@ def main() -> int:
                 "other_customers_excluded": True,
             },
             "missing_parameter": missing_parameter,
+            "saved_query": {
+                "http_status": 201,
+                "name": QUERY_NAME,
+                "sql": SQL,
+                "save_request_parameter_descriptions": PARAMETER_DESCRIPTIONS,
+                "parameter_names": list(PARAMETER_DESCRIPTIONS),
+                "parameter_descriptions": PARAMETER_DESCRIPTIONS,
+                "reloaded_after_service_restart": {
+                    "http_status": 200,
+                    "name": reloaded_query["name"],
+                    "sql": reloaded_query["sql"],
+                    "parameter_names": reloaded_query["parameter_names"],
+                    "parameter_descriptions": reloaded_query["parameter_descriptions"],
+                },
+            },
+            "query_execution": query_execution,
             "browser_errors_or_http_5xx": browser_errors,
             "server_log_contains_parameter_value": server_log_contains_parameter_value,
             "input_database": {
@@ -436,6 +529,15 @@ def main() -> int:
                 "unchanged": database_sha256_before == database_sha256_after,
                 "integrity_check_before": integrity_before,
                 "integrity_check_after": integrity_after,
+                "schema_before": database_snapshot_before["schema"],
+                "schema_after": database_snapshot_after["schema"],
+                "schema_unchanged": database_snapshot_before["schema"] == database_snapshot_after["schema"],
+                "business_data_before": database_snapshot_before["business_data"],
+                "business_data_after": database_snapshot_after["business_data"],
+                "business_data_unchanged": (
+                    database_snapshot_before["business_data"]
+                    == database_snapshot_after["business_data"]
+                ),
             },
             "artifacts": [
                 missing_screenshot.name,
