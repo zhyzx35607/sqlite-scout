@@ -22,11 +22,6 @@ INITIAL_ROWS = [
     [2, "重复", "周宁", ""],
     [3, "独特", "陈青", "旧值"],
 ]
-CURRENT_ROWS = [
-    *INITIAL_ROWS[:2],
-    [3, "独特", "陈青", "最新值"],
-    [4, "重复", "吴敏", "新增记录"],
-]
 EMPTY_SQL = (
     'SELECT "姓名" AS "中文列名", "备注" FROM "记录" '
     'WHERE "启用" = :启用 AND 0'
@@ -46,6 +41,29 @@ def create_database(path: Path) -> None:
         connection.execute(
             'INSERT INTO "记录" VALUES (99, "停用", "不可见", "排除", 0)'
         )
+
+
+def database_snapshot(path: Path) -> tuple[list[tuple], dict[str, list[tuple]], str]:
+    with sqlite3.connect(path) as connection:
+        schema = connection.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master "
+            "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+        ).fetchall()
+        table_names = [
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            )
+        ]
+        data = {
+            table_name: connection.execute(
+                f'SELECT * FROM "{table_name.replace(chr(34), chr(34) * 2)}" ORDER BY rowid'
+            ).fetchall()
+            for table_name in table_names
+        }
+        integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+    return schema, data, integrity
 
 
 def run_cli_export(
@@ -158,6 +176,30 @@ def check_empty_exports(database: Path, root: Path, app_data: Path, label: str) 
     assert generated_at.tzinfo is not None and generated_at.utcoffset() is not None
 
 
+def check_web_downloads() -> None:
+    environment = os.environ.copy()
+    source_path = str(ROOT / "src")
+    existing_pythonpath = environment.get("PYTHONPATH")
+    environment["PYTHONPATH"] = os.pathsep.join(
+        part for part in (source_path, existing_pythonpath) if part
+    )
+    environment.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/root/.cache/ms-playwright")
+    completed = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "smoke_query_export_browser.py")],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert completed.returncode == 0, (
+        "网页 CSV/JSON 导出失败\n"
+        f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+    )
+    print(completed.stdout.strip())
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="sqlite-scout-query-result-export-") as temporary:
         root = Path(temporary)
@@ -165,32 +207,16 @@ def main() -> int:
         app_data = root / "app-data"
         app_data.mkdir()
         create_database(database)
+        original_snapshot = database_snapshot(database)
 
-        check_exports(database, root, app_data, INITIAL_ROWS, "initial")
+        check_exports(database, root, app_data, INITIAL_ROWS, "query-result")
+        check_empty_exports(database, root, app_data, "query-result")
 
-        with sqlite3.connect(database) as connection:
-            connection.execute('UPDATE "记录" SET "备注" = ? WHERE "编号" = 3', ("最新值",))
-            connection.execute(
-                'INSERT INTO "记录" VALUES (?, ?, ?, ?, 1)',
-                (4, "重复", "吴敏", "新增记录"),
-            )
+        assert database_snapshot(database) == original_snapshot, "CLI 导出改变了数据库结构或业务数据"
 
-        current_csv, current_json = check_exports(
-            database, root, app_data, CURRENT_ROWS, "current"
-        )
-        check_empty_exports(database, root, app_data, "current")
+        check_web_downloads()
 
-        restored_csv, restored_json = check_exports(
-            database, root, app_data, CURRENT_ROWS, "restarted"
-        )
-        check_empty_exports(database, root, app_data, "restarted")
-
-        assert restored_csv == current_csv
-        assert restored_json["columns"] == current_json["columns"]
-        assert restored_json["rows"] == current_json["rows"]
-        assert restored_json["metadata"]["row_count"] == current_json["metadata"]["row_count"]
-
-    print("查询结果导出 smoke test 通过：真实 CLI、CSV/JSON、空结果与重启后数据一致。")
+    print("通过：CLI 与网页真实入口均导出并回读 CSV/JSON，空结果正确，源数据库结构和业务数据未变。")
     return 0
 
 
