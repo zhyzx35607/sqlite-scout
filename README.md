@@ -801,13 +801,13 @@ sqlite-scout open "$demo_dir/orders.sqlite"
 PYTHONPATH=src python -m unittest discover -s tests -p 'test_parameter_query_api.py'
 ```
 
-也可运行真实浏览器冒烟：脚本会创建临时 SQLite 数据库，按 `sqlite-scout open` 的真实入口启动网页服务，保存查询后重启服务，再打开查询、填写参数、重新执行并下载 CSV，最后逐格核对导出内容。需要已安装 Playwright 和 Chromium；在已安装这些依赖的 Python 环境中运行：
+也可运行真实浏览器冒烟：脚本会创建临时 SQLite 数据库，按 `sqlite-scout open` 的真实入口启动网页服务，通过主编辑器保存 SQL 和参数说明，重启服务后重新打开查询，检查恢复的定义及参数输入，再填写绑定值、执行查询并下载 CSV，最后逐格核对预期结果。它还核对保存/读取请求、绑定参数、SQLite 完整性、结构和业务数据前后快照。需要已安装 Playwright 和 Chromium；在已安装这些依赖的 Python 环境中运行：
 
 ```bash
-python scripts/smoke_saved_parameter_query.py
+python scripts/smoke_saved_parameters_ci_recovery.py
 ```
 
-冒烟通过时会输出保存查询在服务重启后恢复、中文含引号关键词安全绑定、缺参提示、历史重放和 CSV 校验结果。要保留截图和输入库校验 JSON，可指定 `--artifacts-dir /tmp/sqlite-scout-saved-parameter-query`。
+CI 和本地复现都以 `scripts/smoke_saved_parameters_ci_recovery.py` 为入口；该恢复入口将原有真实 Chromium 流程交给 `scripts/smoke_saved_parameter_query.py` 执行，不绕过页面交互，也不改用 API-only 测试。参数值是在打开已保存定义后填写，历史重放另行验证参数值恢复。冒烟通过时会报告保存/重载请求、参数绑定、预期行、缺参提示、历史重放、CSV 逐格结果及输入库结构和业务数据未变。要保留截图、CSV 和机器可读 JSON，可指定 `--artifacts-dir /tmp/sqlite-scout-saved-parameter-query`。
 
 本次主编辑器真实 Chromium 浏览器验收、重启恢复断言和 CSV 逐格结果见[保存参数查询验收记录](docs/parameter-query-acceptance.md)。
 
