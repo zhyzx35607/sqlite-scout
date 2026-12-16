@@ -323,7 +323,7 @@ def verify_cli_help(scout: Path, environment: dict[str, str]) -> None:
         (["--help"], ("用法：", "选项：")),
         (["demo", "--help"], ("数据库", "主机地址", "端口")),
         (["open", "--help"], ("数据库", "主机地址", "端口")),
-        (["query", "--help"], ("数据库", "只读SQL", "最大行数")),
+        (["query", "--help"], ("数据库", "SQL", "最大行数")),
         (["filter", "--help"], ("数据库", "表名", "页码", "每页行数")),
         (["diff", "--help"], ("变化前数据库", "变化后数据库")),
     )

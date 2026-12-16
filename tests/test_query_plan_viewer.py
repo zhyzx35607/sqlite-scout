@@ -32,6 +32,18 @@ class QueryPlanViewerTests(unittest.TestCase):
         self.assertEqual(sort["detail"], "USE TEMP B-TREE FOR ORDER BY")
         self.assertEqual(sort["explanation"], "使用临时 B 树排序结果")
 
+    def test_explaining_mutating_statement_does_not_change_business_rows(self):
+        connection = sqlite3.connect(":memory:")
+        connection.executescript(
+            "CREATE TABLE accounts(balance INTEGER);"
+            "INSERT INTO accounts VALUES (100);"
+        )
+
+        plan = explain_query_plan(connection, "UPDATE accounts SET balance = :balance", {"balance": 0})
+
+        self.assertEqual(connection.execute("SELECT balance FROM accounts").fetchall(), [(100,)])
+        self.assertTrue(any(step["detail"] == "SCAN accounts" for step in plan))
+
     def test_query_plan_tree_follows_sqlite_parent_ids(self):
         connection = sqlite3.connect(":memory:")
         connection.executescript("CREATE TABLE values_table(value INTEGER); INSERT INTO values_table VALUES (1);")
@@ -55,6 +67,7 @@ class QueryPlanViewerTests(unittest.TestCase):
         connection = sqlite3.connect(":memory:")
         connection.execute('CREATE TABLE "x USING INDEX" (value INTEGER)')
         connection.execute('CREATE TABLE "x VIRTUAL TABLE suffix" (value INTEGER)')
+        connection.execute('CREATE INDEX idx_keyword_table_value ON "x USING INDEX" (value)')
 
         for table in ("x USING INDEX", "x VIRTUAL TABLE suffix"):
             with self.subTest(table=table):
@@ -62,6 +75,14 @@ class QueryPlanViewerTests(unittest.TestCase):
                 self.assertEqual(step["table"], table)
                 self.assertFalse(step["uses_index"])
                 self.assertTrue(step["full_scan"])
+
+        indexed_step = explain_query_plan(
+            connection, 'SELECT * FROM "x USING INDEX" WHERE value = :value', {"value": 1}
+        )[0]
+        self.assertEqual(indexed_step["table"], "x USING INDEX")
+        self.assertEqual(indexed_step["index"], "idx_keyword_table_value")
+        self.assertTrue(indexed_step["uses_index"])
+        self.assertFalse(indexed_step["full_scan"])
 
     def test_left_join_reports_table_scan_primary_key_lookup_and_join_order(self):
         connection = sqlite3.connect(":memory:")
