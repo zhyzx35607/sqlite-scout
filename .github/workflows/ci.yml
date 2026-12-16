@@ -41,6 +41,7 @@ jobs:
           - suite: 查询与导出
             commands: |
               python scripts/smoke_query_export.py
+              python scripts/smoke_query_csv_export.py
               python scripts/smoke_saved_queries.py
               python scripts/smoke_query_notebook.py
               python scripts/smoke_query_plan.py

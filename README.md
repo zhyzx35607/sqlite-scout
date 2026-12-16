@@ -554,6 +554,14 @@ ORDER BY order_date, order_id;
 
 保存后，在生成的参数输入项中填写 `customer_keyword` 为 `林`、`start_date` 为 `2025-03-01`、`end_date` 为 `2025-04-30`，点“运行查询”会返回林晓的 3 笔订单。按 `Ctrl+C` 关闭服务，再次运行 `sqlite-scout open "$demo_dir/orders.sqlite"`；在“已保存查询”列表选择“客户日期范围内的订单”，点“打开查询”。重新打开查询不会恢复参数值，需重新填写关键词 `周`、起始日期 `2025-03-01` 和截止日期 `2025-04-30`，再点“运行查询”，会返回周宁的 2 笔订单。查询定义保存在 SQLite Scout 的本机数据目录，不写入样例数据库；参数值通过 SQLite 绑定传入。要在另一数据库运行时，先打开该数据库，再从列表打开查询并填写参数。修改名称或 SQL 后可保存更改，也可删除查询。
 
+### 下载 SQL 查询结果 CSV
+
+1. 运行 `sqlite-scout open 数据库路径` 打开网页，从顶部“查询计划”进入“执行查询并导出结果”区域。
+2. 在 SQL 编辑器输入只读查询，点击“运行查询”；成功后点击“下载 CSV”。
+3. 核对预览中的 SQL、参数和完整结果行数，再点击“确认下载”。
+
+下载会重新执行最近一次成功的查询，导出完整结果而非当前页；SQL 自带的 `WHERE`、`LIMIT` 仍然生效。CSV 首行是结果列名，即使结果为空也会保留表头。
+
 ### 导出并分享离线数据页
 
 1. 在“SQL 查询”中运行查询，点击“导出离线 HTML”。核对最近一次成功运行的 SQL、参数和**完整结果行数**，填写数据页标题，勾选要分享的列，再点击“确认下载”。分页不限制导出行数，SQL 自带的 `WHERE`、`LIMIT` 仍然生效。
@@ -564,7 +572,7 @@ ORDER BY order_date, order_id;
 
 也可点击“下载 CSV”“下载 JSON”或“下载 Markdown”。四种格式都在下载前显示完整行数、导出列、文件名和下载位置。预览和下载会分别以只读方式执行最近一次成功运行的查询，未运行的编辑器草稿不会改变导出内容。这里保留的是 SQL 和参数，不是冻结的数据库快照；如果数据库发生变化，下载的行数和内容可能与预览不同。
 
-导出时逐行写入，不会把全部结果留在内存中。CSV 使用带 UTF-8 BOM 的文件，便于电子表格识别中文；CSV 中 SQL `NULL` 写为空单元格。JSON 包含 `columns`、`rows` 和 `metadata`：SQL `NULL` 写为 `null`，`metadata.row_count` 记录实际导出的数据行数，`metadata.generated_at` 记录生成时间。即使查询没有匹配行，CSV 仍保留列名表头，JSON 仍保留列名并输出空数组 `"rows": []`，元信息中的行数为 `0`。Markdown 生成表格，SQL `NULL` 显示为 `NULL`，同时转义单元格中的管道符、换行和 HTML 特殊字符。
+导出时逐行写入，不会把全部结果留在内存中。CSV 使用带 UTF-8 BOM 的文件，便于电子表格识别中文；逗号、双引号和换行会按 CSV 规则正确引用或转义，BLOB 写为十六进制文本。SQL `NULL` 和空字符串都写为空单元格，无法仅凭 CSV 区分。JSON 包含 `columns`、`rows` 和 `metadata`：SQL `NULL` 写为 `null`，`metadata.row_count` 记录实际导出的数据行数，`metadata.generated_at` 记录生成时间。即使查询没有匹配行，CSV 仍保留列名表头，JSON 仍保留列名并输出空数组 `"rows": []`，元信息中的行数为 `0`。Markdown 生成表格，SQL `NULL` 显示为 `NULL`，同时转义单元格中的管道符、换行和 HTML 特殊字符。
 
 ### 从命令行导出查询结果
 
@@ -615,6 +623,19 @@ printf 'CSV（含表头）：%s\nCSV（无表头）：%s\nJSON：%s\n' \
 将参数改为 `--param max_id=0` 时，查询仍有三列，但结果为空：含表头的 CSV 只有 `id,name,city` 表头；JSON 的 `columns` 仍列出三列、`rows` 为 `[]`，且 `metadata.row_count` 为 `0`。`generated_at` 是运行时生成的 UTC 时间，因此每次执行的值会不同。
 
 CSV 默认包含列名表头，`--header` 可显式保留表头，`--no-header` 只写数据行；空结果配合 `--no-header` 时不写列名或数据行。两个开关互斥，且仅适用于 CSV 文件导出，不能用于终端查询结果或其他导出格式。
+
+回读上述 CSV 时，用 `encoding="utf-8-sig"` 去除 BOM，并以 `newline=""` 打开文件交给 `csv.reader`，保留中文、引号和多行字段；不要直接按逗号或物理行拆分：
+
+```bash
+python3 - "$demo_dir/contacts.csv" <<'PY'
+import csv
+import sys
+
+with open(sys.argv[1], encoding="utf-8-sig", newline="") as handle:
+    rows = list(csv.reader(handle))
+print(rows)
+PY
+```
 
 使用 `--export 文件` 导出完整结果。以下示例先生成订单库，再导出离线数据页和其他三种格式：
 
@@ -852,6 +873,7 @@ python3 scripts/smoke_query_charts.py
 python3 scripts/smoke_query_plan.py
 python3 scripts/smoke_query_plan_browser.py
 python3 scripts/smoke_query_export_browser.py
+python3 scripts/smoke_query_csv_export.py
 python3 scripts/smoke_schema_reference_export.py
 python scripts/smoke_schema_report.py
 python3 scripts/smoke_schema_diagram_browser.py

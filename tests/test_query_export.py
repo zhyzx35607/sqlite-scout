@@ -36,6 +36,41 @@ def make_database(path: Path) -> None:
 
 
 class QueryExportTests(unittest.TestCase):
+    def test_csv_default_header_round_trips_special_characters_and_empty_values(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "special-characters.sqlite"
+            with sqlite3.connect(database) as connection:
+                connection.execute(
+                    "CREATE TABLE samples (comma_text TEXT, quote_text TEXT, lf_text TEXT, "
+                    "crlf_text TEXT, empty_text TEXT, null_text TEXT)"
+                )
+                connection.execute(
+                    "INSERT INTO samples VALUES (?, ?, ?, ?, ?, ?)",
+                    ("上海,杭州", '她说"你好"', "第一行\n第二行", "第一行\r\n第二行", "", None),
+                )
+
+            sql = (
+                'SELECT comma_text AS "含逗号", quote_text AS "含引号", lf_text AS "换行", '
+                'crlf_text AS "回车换行", empty_text AS "空字符串", null_text AS "空值" '
+                "FROM samples"
+            )
+            expected_rows = [
+                ["含逗号", "含引号", "换行", "回车换行", "空字符串", "空值"],
+                ["上海,杭州", '她说"你好"', "第一行\n第二行", "第一行\r\n第二行", "", ""],
+            ]
+            destination = root / "special-characters.csv"
+            with SQLiteReader(database) as reader:
+                self.assertEqual(QueryRunner(reader).export(sql, destination, format="csv"), 1)
+            with destination.open(encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(list(csv.reader(handle)), expected_rows)
+
+            client = create_app(database).test_client()
+            with client.post("/query.csv", json={"sql": sql}) as response:
+                self.assertEqual(response.status_code, 200, response.get_json())
+                document = response.get_data().decode("utf-8-sig")
+                self.assertEqual(list(csv.reader(io.StringIO(document, newline=""))), expected_rows)
+
     def test_csv_header_option_preserves_all_rows_and_empty_results(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
