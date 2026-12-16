@@ -1,0 +1,685 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 3b57dba..901dbd5 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -4,6 +4,7 @@ on:
+   push:
+     branches: [main, "ai/**"]
+   pull_request:
++    branches: [main]
+   workflow_dispatch:
+ 
+ permissions:
+@@ -130,6 +131,8 @@ jobs:
+         run: |
+           python -m pip install playwright
+           python -m playwright install chromium
++      - name: 验证主编辑器保存参数查询
++        run: python scripts/smoke_saved_parameter_query.py
+       - name: 验证结构图浏览器流程
+         run: python scripts/smoke_schema_diagram_browser.py --require-browser
+       - name: 清理临时文件
+diff --git a/README.md b/README.md
+index 31a1c7f..6b15998 100644
+--- a/README.md
++++ b/README.md
+@@ -736,16 +736,17 @@ python scripts/smoke_saved_queries.py
+ 
+ ## 保存常用参数查询
+ 
+-主编辑器和独立的“查询笔记”页面都可以保存重复运行的只读参数查询，并共用查询定义。主编辑器适合在当前打开的数据库中填写参数、分页查看结果并导出；“查询笔记”还可集中创建、编辑、复制、删除及用 CLI 运行查询。参数使用 SQLite 的 `:参数名` 写法，网页会为每个参数生成输入项，并将输入值作为绑定参数传给 SQLite；参数值不会拼接进 SQL 文本。
++主编辑器和独立的“查询笔记”页面都可以保存重复运行的只读参数查询，并共用查询定义。主编辑器适合在当前打开的数据库中填写参数、分页查看结果并导出；“查询笔记”还可集中创建、编辑、复制、删除及用 CLI 运行查询。参数使用 SQLite 的 `:参数名` 写法，网页会为每个参数生成输入项，缺值时按名称提示，并将输入值作为绑定参数传给 SQLite；参数值不会拼接进 SQL 文本。例如可用 `:customer_keyword` 按中文客户名称关键词筛选，再用 `:start_date` 和 `:end_date` 限定日期范围。
+ 
+-生成并打开客户订单示例数据库：
++创建并打开临时客户订单示例数据库。生成脚本会覆盖输出路径上的文件，因此这里使用独立的临时目录：
+ 
+ ```bash
+-python examples/query_notebook/create_demo.py
+-sqlite-scout open examples/query_notebook/orders.sqlite
++demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-query-notebook.XXXXXX")"
++python examples/query_notebook/create_demo.py --output "$demo_dir/orders.sqlite"
++sqlite-scout open "$demo_dir/orders.sqlite"
+ ```
+ 
+-在网页顶部导航选择“SQL 查询”，点击“新建查询”，将 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql) 粘贴到编辑器。编辑器下方会按 `:customer_id`、`:start_date`、`:end_date` 生成参数输入和参数说明；填写“客户编号”“起始日期”“截止日期”，输入名称“客户日期范围内的订单”，点击“保存查询”。下次使用时，从“已保存查询”选择该名称并点击“打开查询”，填写参数后点击“运行查询”。设置客户编号 `101`、起止日期 `2025-03-01` 和 `2025-04-30`，会返回订单 `5001`、`5002`、`5003`；改为 `102` 会返回订单 `5004`、`5005`。运行成功后可翻页，或下载完整查询结果为 CSV、JSON、Markdown、离线 HTML；导出不受当前结果分页影响。关闭并重新运行 `sqlite-scout open` 后，已保存的查询仍可再次打开。
++在网页顶部导航选择“SQL 查询”，点击“新建查询”，将 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql) 粘贴到编辑器。编辑器下方会按 `:customer_keyword`、`:start_date`、`:end_date` 生成参数输入和参数说明；填写“客户名称关键词”“起始日期”“截止日期”，输入名称“客户日期范围内的订单”，点击“保存查询”。下次使用时，从“已保存查询”选择该名称并点击“打开查询”，填写参数后点击“运行查询”。设置关键词 `林`、起止日期 `2025-03-01` 和 `2025-04-30`，会返回林晓的订单 `5001`、`5002`、`5003`；改为 `周` 会返回周宁的订单 `5004`、`5005`、`5006`。运行成功后可翻页，或下载完整查询结果为 CSV、JSON、Markdown、离线 HTML；导出不受当前结果分页影响。关闭并重新运行 `sqlite-scout open` 后，已保存的查询仍可再次打开。
+ 
+ 以下回归测试可复制执行，验证主编辑器参数绑定、分页及 CSV/JSON 导出接口：
+ 
+@@ -757,15 +758,15 @@ PYTHONPATH=src python -m unittest discover -s tests -p 'test_parameter_query_api
+ 
+ ```bash
+ PATH="$TMPDIR/venv/bin:$PATH" \
+-PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/ms-playwright" \
++PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
+ "$TMPDIR/venv/bin/python" scripts/smoke_saved_parameter_query.py
+ ```
+ 
+-冒烟通过时会输出：`通过：参数查询经服务重启后可恢复；历史参数可重放并正确导出 CSV。`
++冒烟通过时会输出保存查询在服务重启后恢复、中文含引号关键词安全绑定、缺参提示、历史重放和 CSV 校验结果。要保留截图和输入库校验 JSON，可指定 `--artifacts-dir "$TMPDIR/saved-parameter-query"`。
+ 
+-本次主编辑器真实 Chromium 浏览器验收、重启恢复断言和 CSV 逐格结果见[保存参数查询验收记录](docs/saved-query-acceptance.md)。
++本次主编辑器真实 Chromium 浏览器验收、重启恢复断言和 CSV 逐格结果见[保存参数查询验收记录](docs/parameter-query-acceptance.md)。
+ 
+-打开网页导航中的“查询笔记”（`/query-notebook/`），新建“客户日期范围内的订单”，粘贴 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql)，并为 `customer_id`、`start_date`、`end_date` 分别填写客户编号、起始日期和截止日期的中文说明。将日期设为 `2025-03-01` 至 `2025-04-30`，客户编号 `101` 会返回林晓的 3 笔订单（5001、5002、5003）；改为 `102` 会返回周宁的 2 笔订单（5004、5005）。日期使用统一的 `YYYY-MM-DD` 格式，按 SQLite 文本顺序比较。关闭网页服务并重新运行 `sqlite-scout open` 后，这条查询仍会保留；网页结果支持分页、复制 SQL 和下载完整 CSV。
++打开网页导航中的“查询笔记”（`/query-notebook/`），新建“客户日期范围内的订单”，粘贴 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql)，并为 `customer_keyword`、`start_date`、`end_date` 分别填写客户名称关键词、起始日期和截止日期的中文说明。将日期设为 `2025-03-01` 至 `2025-04-30`，关键词 `林` 会返回林晓的 3 笔订单（5001、5002、5003）；改为 `周` 会返回周宁的 3 笔订单（5004、5005、5006）。日期使用统一的 `YYYY-MM-DD` 格式，按 SQLite 文本顺序比较。关闭网页服务并重新运行 `sqlite-scout open` 后，这条查询仍会保留；网页结果支持分页、复制 SQL 和下载完整 CSV。
+ 
+ 查询笔记保存在 SQLite Scout 自己的本地数据中，不会写入示例数据库或正在查看的数据库。默认位置为用户数据目录；也可通过 `SQLITE_SCOUT_DATA_DIR` 指定存储目录。CLI 与网页共享查询定义和只读参数化执行实现。CLI 支持创建、编辑、复制、删除、列出和运行已保存查询；创建和编辑时可以重复使用 `--description 参数名=中文说明` 保存参数说明：
+ 
+@@ -773,24 +774,24 @@ PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/ms-playwright" \
+ sqlite-scout query-notebook create --name "客户订单" \
+   --sql 'SELECT order_id, customer_id, customer_name, order_date, status, total_amount
+ FROM orders JOIN customers USING (customer_id)
+-WHERE orders.customer_id = :customer_id
++WHERE customers.customer_name LIKE '%' || :customer_keyword || '%'
+   AND order_date >= :start_date
+   AND order_date <= :end_date
+ ORDER BY order_date, order_id' \
+-  --description customer_id=客户编号 \
++  --description customer_keyword=客户名称关键词 \
+   --description start_date=起始日期 \
+   --description end_date=截止日期
+ sqlite-scout query-notebook list
+-sqlite-scout query-notebook run examples/query_notebook/orders.sqlite "客户订单" \
+-  --param customer_id=102 \
++sqlite-scout query-notebook run "$demo_dir/orders.sqlite" "客户订单" \
++  --param customer_keyword=周 \
+   --param start_date=2025-03-01 \
+-  --param end_date=2025-03-31 \
+-  --csv /tmp/zhou-orders.csv
++  --param end_date=2025-04-30 \
++  --csv "$demo_dir/zhou-orders.csv"
+ 
+ # 查询名称或编号均可用于后续管理操作。
+ sqlite-scout query-notebook edit "客户订单" --name "客户订单（已调整）" \
+-  --sql "SELECT order_id FROM orders WHERE customer_id = :customer_id ORDER BY order_id" \
+-  --description customer_id=客户编号
++  --sql "SELECT order_id FROM orders JOIN customers USING (customer_id) WHERE customer_name LIKE '%' || :customer_keyword || '%' ORDER BY order_id" \
++  --description customer_keyword=客户名称关键词
+ sqlite-scout query-notebook copy QUERY_ID
+ sqlite-scout query-notebook delete QUERY_ID
+ ```
+@@ -817,7 +818,7 @@ sqlite-scout catalog --help
+ 
+ ## 从源码验证
+ 
+-持续集成对所有目标分支的 PR（创建、更新、重新打开）、`main` 与 `ai/**` 分支推送及手动运行生效。完整 `unittest`、完整 `pytest`、结构报告与脱敏、真实 CLI/HTTP 端到端冒烟和结构图 Chromium 冒烟并行执行，每组限时 6 分钟；浏览器组只保留与结构报告直接相关的高信号流程，避免重复安装和低价值回归。最终 `smoke` 检查仅在所有分组均为 `success` 时通过，失败、超时或取消均不会被视为通过。本地复现请使用 Python 3.12，并逐条执行 `.github/workflows/ci.yml` 中对应分组的命令。
++持续集成在目标分支为 `main` 的 PR（创建、更新、重新打开）、推送到 `main` 及手动运行时生效。完整 `unittest`、完整 `pytest`、结构报告与脱敏、真实 CLI/HTTP 端到端冒烟，以及保存参数查询和结构图的 Chromium 冒烟并行执行，每组限时 6 分钟。最终 `smoke` 检查仅在所有分组均为 `success` 时通过，失败、超时或取消均不会被视为通过。本地复现请使用 Python 3.12，并逐条执行 `.github/workflows/ci.yml` 中对应分组的命令。
+ 
+ 仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能、CLI、字段分析和查询笔记的重启持久化：
+ 
+diff --git a/docs/parameter-query-acceptance.md b/docs/parameter-query-acceptance.md
+new file mode 100644
+index 0000000..69463b6
+--- /dev/null
++++ b/docs/parameter-query-acceptance.md
+@@ -0,0 +1,62 @@
++# 参数查询绑定安全与只读验收记录
++
++验收日期：2026-12-16
++
++验收范围：保存常用参数查询、服务重启后重开、参数绑定重跑及只读性。以下截图、CSV、JSON 均由本次真实 Chromium smoke 运行生成。
++
++## 运行方式
++
++需要 Python 3.10 或更高版本、项目依赖、Playwright，以及与 Playwright 兼容的 Chromium。运行环境应预先提供浏览器，并通过 `PLAYWRIGHT_BROWSERS_PATH` 指向浏览器目录；脚本不会下载浏览器。
++
++```bash
++python -m pip install . playwright
++PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
++  python scripts/smoke_saved_parameter_query.py \
++  --artifacts-dir docs/evidence/parameter-query-round2
++```
++
++该脚本在系统临时目录创建 SQLite 测试库和服务数据目录，通过 Chromium 操作主查询编辑器。它保存具名参数查询、重启服务后重新打开查询，检查 SQL 和中文参数说明恢复；以日期范围和包含中文、单引号、SQL 注入式文本的关键词重跑，确认输入按 SQLite 绑定参数处理且其他客户未混入结果。脚本还检查缺参提示、历史查询重放、CSV 逐格结果、日志和输入库只读性。测试数据库、应用数据目录和日志退出时清理；指定的证据目录保留。
++
++## 验收结果
++
++- 日期范围为 `2025-03-01` 至 `2025-03-31`（含首尾）；关键词为合成测试值 `周宁' OR 1=1 --`，参数名为 `customer_keyword`，绑定查询只返回订单 `5004`、`5005`。
++- 服务重启后重新打开保存查询成功；未填写 `customer_keyword` 时界面阻止执行，API 返回 HTTP 400，并显示“请填写查询参数：customer_keyword”。
++- 输入库 `orders.sqlite` 前后 SHA-256 均为 `fc3a4df97fde932259b66f63cc760282162e22d2f59fd8699850f33a26e5c79e`；前后只读 `PRAGMA integrity_check` 均为 `ok`。
++- 浏览器控制台错误、页面错误及 HTTP 5xx 均为零；普通服务日志不含上述测试关键词值。
++- 成功运行产物： [缺参提示截图](evidence/parameter-query-round2/missing-parameter-error.png)、[重启后重跑结果截图](evidence/parameter-query-round2/saved-query-results.png)、[逐格校验的 CSV](evidence/parameter-query-round2/orders.csv)、[机器可读验收结果](evidence/parameter-query-round2/evidence.json)。
++
++运行结果：`通过：服务重启后可打开保存查询；中文引号参数安全绑定，缺参提示、历史重放和 CSV 均正确。`
++
++## 差异与验证
++
++完整源文件差异见 [source-diff.patch](evidence/parameter-query-round2/source-diff.patch)，基线为 `7431393`（`main`）。该补丁覆盖 README、工作流、验收文档、示例、冒烟脚本、网页脚本和测试；截图及运行数据作为独立验收产物链接在上节。
++
++- CI 的 `push` 触发包含 `main` 和 `ai/**`，保留既有 PR `main` 触发；浏览器 job 增加保存参数查询 smoke。其余既有矩阵命令、检查和断言均保留。
++- `tests/test_parameter_query_api.py` 新增缺少具名参数时 HTTP 400 和具体参数名提示的断言；`tests/test_query_notebook_cli.py` 新增模块入口创建、列出、绑定执行保存查询及帮助文本断言。两个文件的既有测试和断言均未删除或改写。
++- 已按当前 `.github/workflows/ci.yml` 本地执行所有 checks 矩阵命令和 browser job 命令，全部通过；脱敏扫描及 `git diff --check` 通过。详细命令如下：
++
++```text
++python -m unittest discover -s tests -v
++python -m pytest
++python -m compileall -q src scripts
++python scripts/smoke_schema_reference_export.py
++python scripts/smoke_schema_report.py
++python scripts/check_desensitization.py
++git diff --check
++python scripts/smoke_query_export.py
++python scripts/smoke_saved_queries.py
++python scripts/smoke_query_notebook.py
++python scripts/smoke_query_plan.py
++python scripts/smoke_query_charts.py
++python scripts/smoke_table_browser.py
++python examples/data_profile/smoke.py
++python scripts/smoke_duplicate_values.py
++python scripts/smoke_schema_compare.py
++python scripts/smoke_table_compare.py
++python scripts/smoke_database_compare.py
++python scripts/smoke_sqlite_scout.py
++python scripts/smoke_saved_parameter_query.py
++python scripts/smoke_schema_diagram_browser.py --require-browser
++```
++
++前置“双单放行”状态：无法从当前仓库的提交记录或验收文档核验，本记录不将其表述为已放行；请由流程责任方补充确认。
+diff --git a/examples/query_notebook/README.md b/examples/query_notebook/README.md
+index 0a1addc..5fdcf21 100644
+--- a/examples/query_notebook/README.md
++++ b/examples/query_notebook/README.md
+@@ -42,18 +42,18 @@ sqlite-scout open examples/query_notebook/orders.sqlite
+ 
+ | 参数 | 说明 |
+ | --- | --- |
+-| `customer_id` | 客户编号，例如 `101` 或 `102` |
++| `customer_keyword` | 客户名称关键词，例如 `林` 或 `周` |
+ | `start_date` | 起始日期，格式为 `YYYY-MM-DD` |
+ | `end_date` | 截止日期，格式为 `YYYY-MM-DD` |
+ 
+-保存后将日期范围设为 `2025-03-01` 至 `2025-04-30`。客户编号 `101` 返回林晓的 3 笔订单（5001、5002、5003），改为 `102` 返回周宁的 2 笔订单（5004、5005）。日期按 SQLite 文本顺序比较，因此示例统一使用 `YYYY-MM-DD` 格式。结果支持分页、复制 SQL 和下载完整 CSV。
++保存后将日期范围设为 `2025-03-01` 至 `2025-04-30`。关键词 `林` 返回林晓的 3 笔订单（5001、5002、5003），改为 `周` 返回周宁的 3 笔订单（5004、5005、5006）。关键词和日期都作为 SQLite 绑定参数传入；日期按 SQLite 文本顺序比较，因此示例统一使用 `YYYY-MM-DD` 格式。结果支持分页、复制 SQL 和下载完整 CSV。
+ 
+ 按 `Ctrl+C` 关闭网页服务，再次运行 `sqlite-scout open examples/query_notebook/orders.sqlite`，已保存的查询仍会出现在查询笔记列表中。查询定义保存在 SQLite Scout 的本地数据目录，不会写入 `orders.sqlite`。CLI 也能列出并运行同一条查询。先从列表中复制查询 ID，再用另一个客户编号运行并导出 CSV：
+ 
+ ```bash
+ sqlite-scout query-notebook list
+ sqlite-scout query-notebook run examples/query_notebook/orders.sqlite QUERY_ID \
+-  --param customer_id=102 \
++  --param customer_keyword=周 \
+   --param start_date=2025-03-01 \
+   --param end_date=2025-04-30 \
+   --csv /tmp/zhou-orders.csv
+diff --git a/examples/query_notebook/customer_orders.sql b/examples/query_notebook/customer_orders.sql
+index f1304d8..600327f 100644
+--- a/examples/query_notebook/customer_orders.sql
++++ b/examples/query_notebook/customer_orders.sql
+@@ -1,7 +1,7 @@
+ SELECT order_id, customer_id, customer_name, order_date, status, total_amount
+ FROM orders
+ JOIN customers USING (customer_id)
+-WHERE orders.customer_id = :customer_id
++WHERE customers.customer_name LIKE '%' || :customer_keyword || '%'
+   AND order_date >= :start_date
+   AND order_date <= :end_date
+ ORDER BY order_date, order_id;
+diff --git a/scripts/smoke_query_notebook.py b/scripts/smoke_query_notebook.py
+index 8a1a185..063e2d4 100755
+--- a/scripts/smoke_query_notebook.py
++++ b/scripts/smoke_query_notebook.py
+@@ -159,7 +159,7 @@ def main() -> int:
+                 "name": QUERY_NAME,
+                 "sql": sql,
+                 "parameter_descriptions": {
+-                    "customer_id": "客户编号",
++                    "customer_keyword": "客户名称关键词",
+                     "start_date": "起始日期",
+                     "end_date": "截止日期",
+                 },
+@@ -167,14 +167,14 @@ def main() -> int:
+         )
+         created = json.loads(created_bytes.decode("utf-8"))
+         assert status == 201 and created["query"]["parameter_names"] == [
+-            "customer_id", "start_date", "end_date"
++            "customer_keyword", "start_date", "end_date"
+         ], "查询笔记未保存参数及说明"
+         query_id = created["query"]["id"]
+ 
+         updated_name = QUERY_NAME + "（已修改）"
+         updated_sql = sql.replace("ORDER BY order_date, order_id;", "ORDER BY order_date DESC, order_id DESC;")
+         updated_descriptions = {
+-            "customer_id": "客户编号（已更新）",
++            "customer_keyword": "客户名称关键词（已更新）",
+             "start_date": "起始日期",
+             "end_date": "截止日期",
+         }
+@@ -213,7 +213,7 @@ def main() -> int:
+         reopened = json.loads(reopened_bytes.decode("utf-8"))["query"]
+         assert status == 200 and reopened["parameter_descriptions"] == updated_descriptions, "重启后参数说明没有保留"
+ 
+-        first_parameters = {"customer_id": "101", "start_date": "2025-03-01", "end_date": "2025-03-31"}
++        first_parameters = {"customer_keyword": "林", "start_date": "2025-03-01", "end_date": "2025-03-31"}
+         first_page = run_web_query(base_url, query_id, first_parameters, page=1, page_size=1)
+         second_page = run_web_query(base_url, query_id, first_parameters, page=2, page_size=1)
+         assert first_page["pages"] == 2 and first_page["rows"][0][0] == 5002, "网页第一页参数结果或分页不正确"
+@@ -222,13 +222,17 @@ def main() -> int:
+         second_result = run_web_query(
+             base_url,
+             query_id,
+-            {"customer_id": "102", "start_date": "2025-03-01", "end_date": "2025-03-31"},
++            {"customer_keyword": "周", "start_date": "2025-03-01", "end_date": "2025-03-31"},
+         )
+-        assert [row[0] for row in second_result["rows"]] == [5005, 5004], "客户 102 的网页绑定参数结果不正确"
++        assert [row[0] for row in second_result["rows"]] == [5005, 5004], "客户关键词的网页绑定参数结果不正确"
+         injected_result = run_web_query(
+             base_url,
+             query_id,
+-            {"customer_id": "101 OR 1=1", "start_date": "2025-03-01", "end_date": "2025-03-31"},
++            {
++                "customer_keyword": "林' OR 1=1 --",
++                "start_date": "2025-03-01",
++                "end_date": "2025-03-31",
++            },
+         )
+         assert injected_result["rows"] == [], "参数值被当作 SQL 文本执行，而非绑定值"
+ 
+@@ -252,7 +256,7 @@ def main() -> int:
+         assert page_three["page"] == 3 and page_three["rows"] == [[201], [202], [203], [204], [205]], "网页分页末页不正确"
+ 
+         parameters = [
+-            "--param", "customer_id=102",
++            "--param", "customer_keyword=周",
+             "--param", "start_date=2025-03-01",
+             "--param", "end_date=2025-03-31",
+         ]
+@@ -393,7 +397,7 @@ def main() -> int:
+             method="POST",
+             payload={
+                 "parameters": {
+-                    "customer_id": 102,
++                    "customer_keyword": "周",
+                     "start_date": "2025-03-01",
+                     "end_date": "2025-03-31",
+                 }
+diff --git a/scripts/smoke_saved_parameter_query.py b/scripts/smoke_saved_parameter_query.py
+index ab29c34..dcc289d 100644
+--- a/scripts/smoke_saved_parameter_query.py
++++ b/scripts/smoke_saved_parameter_query.py
+@@ -4,6 +4,9 @@
+ from __future__ import annotations
+ 
+ import csv
++import argparse
++import hashlib
++import json
+ import os
+ import shutil
+ import socket
+@@ -18,26 +21,27 @@ from urllib.request import urlopen
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ QUERY_NAME = "指定客户日期范围订单"
++CUSTOMER_KEYWORD = "周宁' OR 1=1 --"
+ SQL = (
+     "SELECT orders.order_id, customers.customer_name, orders.order_date, orders.total_amount "
+     "FROM orders JOIN customers USING (customer_id) "
+-    "WHERE orders.customer_id = :customer_id "
++    "WHERE customers.customer_name LIKE '%' || :customer_keyword || '%' "
+     "AND orders.order_date >= :start_date AND orders.order_date <= :end_date "
+     "ORDER BY orders.order_date, orders.order_id"
+ )
+ PARAMETER_DESCRIPTIONS = {
+-    "customer_id": "客户编号",
++    "customer_keyword": "客户名称关键词",
+     "start_date": "起始日期",
+     "end_date": "截止日期",
+ }
+ EXPECTED_RESULT_ROWS = [
+-    ["5004", "周宁", "2025-03-12", "349"],
+-    ["5005", "周宁", "2025-03-26", "89"],
++    ["5004", CUSTOMER_KEYWORD, "2025-03-12", "349"],
++    ["5005", CUSTOMER_KEYWORD, "2025-03-26", "89"],
+ ]
+ EXPECTED_CSV = [
+     ["order_id", "customer_name", "order_date", "total_amount"],
+-    ["5004", "周宁", "2025-03-12", "349.0"],
+-    ["5005", "周宁", "2025-03-26", "89.0"],
++    ["5004", CUSTOMER_KEYWORD, "2025-03-12", "349.0"],
++    ["5005", CUSTOMER_KEYWORD, "2025-03-26", "89.0"],
+ ]
+ BOOKMARK_API_ROOT = "/query-notebook/api/query-notebook"
+ 
+@@ -59,7 +63,7 @@ def create_database(path: Path) -> None:
+         )
+         connection.executemany(
+             "INSERT INTO customers(customer_id, customer_name) VALUES (?, ?)",
+-            [(101, "林晓"), (102, "周宁")],
++            [(101, "林晓"), (102, CUSTOMER_KEYWORD), (103, "周宁")],
+         )
+         connection.executemany(
+             "INSERT INTO orders(order_id, customer_id, order_date, total_amount) VALUES (?, ?, ?, ?)",
+@@ -70,6 +74,7 @@ def create_database(path: Path) -> None:
+                 (5004, 102, "2025-03-12", 349.0),
+                 (5005, 102, "2025-03-26", 89.0),
+                 (5006, 102, "2025-04-02", 599.0),
++                (5007, 103, "2025-03-22", 129.0),
+             ],
+         )
+ 
+@@ -168,9 +173,57 @@ def reopen_query(page, bookmark_id: str) -> None:
+         assert actual == description, f"重开后参数 {parameter} 的说明未恢复"
+ 
+ 
+-def run_and_export(page, csv_path: Path) -> None:
++def monitor_browser(page, browser_errors: list[str]) -> None:
++    page.on(
++        "console",
++        lambda message: browser_errors.append("console.error") if message.type == "error" else None,
++    )
++    page.on("pageerror", lambda _error: browser_errors.append("pageerror"))
++    page.on(
++        "response",
++        lambda response: browser_errors.append("HTTP 5xx") if response.status >= 500 else None,
++    )
++
++
++def verify_missing_parameter(page, base_url: str, screenshot_path: Path) -> dict[str, object]:
++    page.locator('[data-query-parameter="customer_keyword"]').fill("")
++    page.locator('[data-query-parameter="start_date"]').fill("2025-03-01")
++    page.locator('[data-query-parameter="end_date"]').fill("2025-03-31")
++    expected_message = "请填写查询参数：customer_keyword"
++    query_requests: list[str] = []
++    page.on(
++        "request",
++        lambda request: query_requests.append(request.url)
++        if request.url.endswith("/api/query")
++        else None,
++    )
++    page.locator("#run-query").click()
++    error = page.locator("#query-error")
++    error.wait_for(state="visible")
++    assert error.inner_text() == expected_message, f"主编辑器缺参提示不正确：{error.inner_text()}"
++    assert not query_requests, "主编辑器在缺参时仍发送了查询请求"
++    page.screenshot(path=str(screenshot_path), full_page=True)
++
++    response = page.request.post(
++        base_url + "/api/query",
++        data={
++            "sql": SQL,
++            "parameters": {"start_date": "2025-03-01", "end_date": "2025-03-31"},
++        },
++    )
++    assert response.status == 400, f"缺参查询应返回 400，实际为 {response.status}"
++    payload = response.json()
++    assert payload.get("error") == expected_message, f"缺参 API 提示不正确：{payload}"
++    return {
++        "ui_blocks_execution": True,
++        "api_http_status_when_parameter_is_omitted": response.status,
++        "message": expected_message,
++    }
++
++
++def run_and_export(page, csv_path: Path, screenshot_path: Path) -> None:
+     expected_parameters = {
+-        "customer_id": "102",
++        "customer_keyword": CUSTOMER_KEYWORD,
+         "start_date": "2025-03-01",
+         "end_date": "2025-03-31",
+     }
+@@ -189,6 +242,7 @@ def run_and_export(page, csv_path: Path) -> None:
+         "rows => rows.map(row => Array.from(row.cells, cell => cell.textContent))"
+     )
+     assert rows == EXPECTED_RESULT_ROWS, f"参数查询结果不正确：{rows}"
++    page.screenshot(path=str(screenshot_path), full_page=True)
+ 
+     page.wait_for_function(
+         "() => document.querySelectorAll('#query-history-select option').length > 1"
+@@ -222,25 +276,48 @@ def run_and_export(page, csv_path: Path) -> None:
+     assert actual_csv == EXPECTED_CSV, f"参数查询 CSV 内容不正确：{actual_csv}"
+ 
+ 
++def database_integrity(path: Path) -> str:
++    uri = f"file:{path.as_posix()}?mode=ro"
++    with sqlite3.connect(uri, uri=True) as connection:
++        return str(connection.execute("PRAGMA integrity_check").fetchone()[0])
++
++
++def parse_args() -> argparse.Namespace:
++    parser = argparse.ArgumentParser(description="真实浏览器验收保存参数查询、绑定与只读性。")
++    parser.add_argument(
++        "--artifacts-dir",
++        type=Path,
++        help="保留浏览器截图、CSV 和源库哈希/完整性证据 JSON；临时源库仍只放在系统 TMPDIR 并清理。",
++    )
++    return parser.parse_args()
++
++
+ def main() -> int:
++    arguments = parse_args()
+     try:
+         from playwright.sync_api import Error as PlaywrightError
+         from playwright.sync_api import sync_playwright
+     except ImportError as error:
+-        raise RuntimeError(
+-            "缺少 Playwright；请运行 `python3 -m pip install playwright`，"
+-            "再运行 `python3 -m playwright install chromium`。"
+-        ) from error
++        raise RuntimeError("缺少 Playwright；请运行 `python3 -m pip install playwright`。") from error
+ 
+-    scratch = Path(tempfile.mkdtemp(prefix="saved-parameter-query-smoke-"))
++    scratch = Path(tempfile.mkdtemp(prefix="saved-parameter-query-smoke-", dir=tempfile.gettempdir()))
++    artifacts = arguments.artifacts_dir.resolve() if arguments.artifacts_dir else scratch / "artifacts"
++    artifacts.mkdir(parents=True, exist_ok=True)
+     database = scratch / "orders.sqlite"
+     data_dir = scratch / "app-data"
+     log_path = scratch / "server.log"
+-    csv_path = scratch / "orders.csv"
++    csv_path = artifacts / "orders.csv"
++    missing_screenshot = artifacts / "missing-parameter-error.png"
++    results_screenshot = artifacts / "saved-query-results.png"
++    evidence_path = artifacts / "evidence.json"
+     process = None
+     browser = None
++    browser_errors: list[str] = []
+     try:
+         create_database(database)
++        database_sha256_before = hashlib.sha256(database.read_bytes()).hexdigest()
++        integrity_before = database_integrity(database)
++        assert integrity_before == "ok", f"输入 SQLite 库初始完整性检查失败：{integrity_before}"
+         port = free_port()
+         base_url = f"http://127.0.0.1:{port}"
+         process = start_server(database, port, data_dir, log_path)
+@@ -251,9 +328,10 @@ def main() -> int:
+                 browser = playwright.chromium.launch(headless=True)
+             except PlaywrightError as error:
+                 raise RuntimeError(
+-                    "无法启动 Chromium；请运行 `python3 -m playwright install chromium`。"
++                    "无法启动 Chromium；请检查 PLAYWRIGHT_BROWSERS_PATH 是否指向预装浏览器。"
+                 ) from error
+             page = browser.new_page(accept_downloads=True)
++            monitor_browser(page, browser_errors)
+             page.goto(base_url + "/", wait_until="domcontentloaded")
+             page.locator("#query-bookmark-select").wait_for()
+             bookmark_id = save_query(page)
+@@ -266,6 +344,7 @@ def main() -> int:
+ 
+             browser = playwright.chromium.launch(headless=True)
+             page = browser.new_page(accept_downloads=True)
++            monitor_browser(page, browser_errors)
+             page.goto(base_url + "/", wait_until="domcontentloaded")
+             page.locator("#query-bookmark-select").wait_for()
+             page.wait_for_function(
+@@ -274,11 +353,50 @@ def main() -> int:
+                 arg=bookmark_id,
+             )
+             reopen_query(page, bookmark_id)
+-            run_and_export(page, csv_path)
++            missing_parameter = verify_missing_parameter(page, base_url, missing_screenshot)
++            run_and_export(page, csv_path, results_screenshot)
+             browser.close()
+             browser = None
+ 
+-        print("通过：参数查询经服务重启后可恢复；历史参数可重放并正确导出 CSV。")
++        stop_server(process)
++        process = None
++        database_sha256_after = hashlib.sha256(database.read_bytes()).hexdigest()
++        integrity_after = database_integrity(database)
++        assert database_sha256_after == database_sha256_before, "参数查询或导出修改了输入 SQLite 库"
++        assert integrity_after == "ok", f"输入 SQLite 库最终完整性检查失败：{integrity_after}"
++        server_log = log_path.read_text(encoding="utf-8", errors="replace")
++        assert CUSTOMER_KEYWORD not in server_log, "服务日志记录了查询参数值"
++        assert not browser_errors, f"浏览器检测到错误或 HTTP 5xx：{browser_errors}"
++        evidence = {
++            "saved_query_reopened_after_service_restart": True,
++            "parameter_binding": {
++                "parameter": "customer_keyword",
++                "contains_chinese_and_single_quote": True,
++                "expected_order_ids": ["5004", "5005"],
++                "other_customers_excluded": True,
++            },
++            "missing_parameter": missing_parameter,
++            "browser_errors_or_http_5xx": browser_errors,
++            "server_log_contains_parameter_value": CUSTOMER_KEYWORD in server_log,
++            "input_database": {
++                "filename": database.name,
++                "location": "system TMPDIR; removed when the smoke test exits",
++                "sha256_before": database_sha256_before,
++                "sha256_after": database_sha256_after,
++                "unchanged": database_sha256_before == database_sha256_after,
++                "integrity_check_before": integrity_before,
++                "integrity_check_after": integrity_after,
++            },
++            "artifacts": [
++                missing_screenshot.name,
++                results_screenshot.name,
++                csv_path.name,
++                evidence_path.name,
++            ],
++        }
++        evidence_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
++        print("通过：服务重启后可打开保存查询；中文引号参数安全绑定，缺参提示、历史重放和 CSV 均正确。")
++        print(f"证据目录：{artifacts}")
+         return 0
+     finally:
+         if browser is not None:
+diff --git a/src/sqlite_scout/static/app.js b/src/sqlite_scout/static/app.js
+index 9deb2f1..3aaa40e 100644
+--- a/src/sqlite_scout/static/app.js
++++ b/src/sqlite_scout/static/app.js
+@@ -1876,6 +1876,18 @@
+       return;
+     }
+     clearQueryError();
++    if (requestedParameters == null) {
++      const missingParameters = [...queryParameterFields.querySelectorAll("[data-query-parameter]")]
++        .filter((input) => input.value === "")
++        .map((input) => input.dataset.queryParameter);
++      if (missingParameters.length) {
++        const message = `请填写查询参数：${missingParameters.join(", ")}`;
++        showQueryError({ error: message });
++        queryParameterFields.querySelector("[data-query-parameter]")?.focus();
++        showNotice(message, "error");
++        return;
++      }
++    }
+     showNotice("正在执行只读查询…");
+     try {
+       const response = await fetch("/api/query", {
+@@ -2253,6 +2265,7 @@
+       parameterInput.id = parameterLabel.htmlFor;
+       parameterInput.type = "text";
+       parameterInput.autocomplete = "off";
++      parameterInput.required = true;
+       parameterInput.dataset.queryParameter = name;
+       const previousValue = previousValues[name];
+       parameterInput.value = Object.prototype.hasOwnProperty.call(previousValues, name)
+diff --git a/tests/test_parameter_query_api.py b/tests/test_parameter_query_api.py
+index ead9849..dbca5fd 100644
+--- a/tests/test_parameter_query_api.py
++++ b/tests/test_parameter_query_api.py
+@@ -13,6 +13,23 @@ from sqlite_scout.web import create_app
+ 
+ 
+ class ParameterQueryApiTests(unittest.TestCase):
++    def test_missing_named_parameter_returns_its_name(self) -> None:
++        with tempfile.TemporaryDirectory() as temporary_directory:
++            database = Path(temporary_directory) / "orders.sqlite3"
++            with sqlite3.connect(database) as connection:
++                connection.execute("CREATE TABLE orders (order_id INTEGER, customer_id INTEGER)")
++
++            response = create_app(database).test_client().post(
++                "/api/query",
++                json={
++                    "sql": "SELECT order_id FROM orders WHERE customer_id = :customer_id",
++                    "parameters": {},
++                },
++            )
++
++            self.assertEqual(response.status_code, 400)
++            self.assertEqual(response.get_json(), {"error": "请填写查询参数：customer_id"})
++
+     def test_named_parameters_bind_for_pages_and_both_exports(self) -> None:
+         with tempfile.TemporaryDirectory() as temporary_directory:
+             database = Path(temporary_directory) / "orders.sqlite3"
+diff --git a/tests/test_query_notebook_cli.py b/tests/test_query_notebook_cli.py
+index d6d467c..9470ab8 100644
+--- a/tests/test_query_notebook_cli.py
++++ b/tests/test_query_notebook_cli.py
+@@ -3,8 +3,11 @@
+ import contextlib
+ import csv
+ import io
++import os
+ import re
+ import sqlite3
++import subprocess
++import sys
+ import tempfile
+ import unittest
+ from pathlib import Path
+@@ -14,6 +17,53 @@ from sqlite_scout.cli import main
+ 
+ 
+ class QueryNotebookCliTests(unittest.TestCase):
++    def test_module_entrypoint_reopens_saved_parameter_query(self) -> None:
++        with tempfile.TemporaryDirectory() as temporary_directory:
++            root = Path(temporary_directory)
++            database = root / "orders.sqlite3"
++            with sqlite3.connect(database) as connection:
++                connection.execute("CREATE TABLE orders (order_id INTEGER, customer_id INTEGER)")
++                connection.executemany(
++                    "INSERT INTO orders VALUES (?, ?)", [(101, 7), (201, 9)]
++                )
++
++            environment = os.environ.copy()
++            source_path = str(Path(__file__).resolve().parents[1] / "src")
++            environment["PYTHONPATH"] = os.pathsep.join(
++                part for part in (source_path, environment.get("PYTHONPATH", "")) if part
++            )
++            environment["SQLITE_SCOUT_DATA_DIR"] = str(root / "data")
++
++            def run_cli(*arguments: str) -> str:
++                completed = subprocess.run(
++                    [sys.executable, "-m", "sqlite_scout", *arguments],
++                    cwd=Path(__file__).resolve().parents[1],
++                    env=environment,
++                    capture_output=True,
++                    text=True,
++                    check=True,
++                )
++                return completed.stdout
++
++            sql = "SELECT order_id, customer_id FROM orders WHERE customer_id = :customer_id"
++            created = run_cli(
++                "query-notebook", "create", "--name", "客户订单", "--sql", sql,
++                "--description", "customer_id=客户编号",
++            )
++            self.assertIn("已创建查询：客户订单", created)
++            self.assertIn("参数：:customer_id（客户编号）", run_cli("query-notebook", "list"))
++
++            result = run_cli(
++                "query-notebook", "run", str(database), "客户订单", "--param", "customer_id=9"
++            )
++            self.assertRegex(result, re.compile(r"201\s+\|\s+9"))
++            self.assertNotIn("101", result)
++
++            help_text = run_cli("query-notebook", "run", "--help")
++            self.assertIn("用法：", help_text)
++            self.assertIn("绑定到已保存 SQL 中的", help_text)
++            self.assertIn("--param 名称=值", help_text)
++
+     def test_saved_query_runs_with_new_parameters_and_exports_csv(self) -> None:
+         with tempfile.TemporaryDirectory() as temporary_directory:
+             root = Path(temporary_directory)
