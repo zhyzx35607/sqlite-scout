@@ -1876,6 +1876,18 @@
       return;
     }
     clearQueryError();
+    if (requestedParameters == null) {
+      const missingParameters = [...queryParameterFields.querySelectorAll("[data-query-parameter]")]
+        .filter((input) => input.value === "")
+        .map((input) => input.dataset.queryParameter);
+      if (missingParameters.length) {
+        const message = `请填写查询参数：${missingParameters.join(", ")}`;
+        showQueryError({ error: message });
+        queryParameterFields.querySelector("[data-query-parameter]")?.focus();
+        showNotice(message, "error");
+        return;
+      }
+    }
     showNotice("正在执行只读查询…");
     try {
       const response = await fetch("/api/query", {
@@ -2253,6 +2265,7 @@
       parameterInput.id = parameterLabel.htmlFor;
       parameterInput.type = "text";
       parameterInput.autocomplete = "off";
+      parameterInput.required = true;
       parameterInput.dataset.queryParameter = name;
       const previousValue = previousValues[name];
       parameterInput.value = Object.prototype.hasOwnProperty.call(previousValues, name)

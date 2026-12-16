@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import csv
+import argparse
+import hashlib
+import json
 import os
 import shutil
 import socket
@@ -18,26 +21,27 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 QUERY_NAME = "指定客户日期范围订单"
+CUSTOMER_KEYWORD = "周宁' OR 1=1 --"
 SQL = (
     "SELECT orders.order_id, customers.customer_name, orders.order_date, orders.total_amount "
     "FROM orders JOIN customers USING (customer_id) "
-    "WHERE orders.customer_id = :customer_id "
+    "WHERE customers.customer_name LIKE '%' || :customer_keyword || '%' "
     "AND orders.order_date >= :start_date AND orders.order_date <= :end_date "
     "ORDER BY orders.order_date, orders.order_id"
 )
 PARAMETER_DESCRIPTIONS = {
-    "customer_id": "客户编号",
+    "customer_keyword": "客户名称关键词",
     "start_date": "起始日期",
     "end_date": "截止日期",
 }
 EXPECTED_RESULT_ROWS = [
-    ["5004", "周宁", "2025-03-12", "349"],
-    ["5005", "周宁", "2025-03-26", "89"],
+    ["5004", CUSTOMER_KEYWORD, "2025-03-12", "349"],
+    ["5005", CUSTOMER_KEYWORD, "2025-03-26", "89"],
 ]
 EXPECTED_CSV = [
     ["order_id", "customer_name", "order_date", "total_amount"],
-    ["5004", "周宁", "2025-03-12", "349.0"],
-    ["5005", "周宁", "2025-03-26", "89.0"],
+    ["5004", CUSTOMER_KEYWORD, "2025-03-12", "349.0"],
+    ["5005", CUSTOMER_KEYWORD, "2025-03-26", "89.0"],
 ]
 BOOKMARK_API_ROOT = "/query-notebook/api/query-notebook"
 
@@ -59,7 +63,7 @@ def create_database(path: Path) -> None:
         )
         connection.executemany(
             "INSERT INTO customers(customer_id, customer_name) VALUES (?, ?)",
-            [(101, "林晓"), (102, "周宁")],
+            [(101, "林晓"), (102, CUSTOMER_KEYWORD), (103, "周宁")],
         )
         connection.executemany(
             "INSERT INTO orders(order_id, customer_id, order_date, total_amount) VALUES (?, ?, ?, ?)",
@@ -70,6 +74,7 @@ def create_database(path: Path) -> None:
                 (5004, 102, "2025-03-12", 349.0),
                 (5005, 102, "2025-03-26", 89.0),
                 (5006, 102, "2025-04-02", 599.0),
+                (5007, 103, "2025-03-22", 129.0),
             ],
         )
 
@@ -168,9 +173,57 @@ def reopen_query(page, bookmark_id: str) -> None:
         assert actual == description, f"重开后参数 {parameter} 的说明未恢复"
 
 
-def run_and_export(page, csv_path: Path) -> None:
+def monitor_browser(page, browser_errors: list[str]) -> None:
+    page.on(
+        "console",
+        lambda message: browser_errors.append("console.error") if message.type == "error" else None,
+    )
+    page.on("pageerror", lambda _error: browser_errors.append("pageerror"))
+    page.on(
+        "response",
+        lambda response: browser_errors.append("HTTP 5xx") if response.status >= 500 else None,
+    )
+
+
+def verify_missing_parameter(page, base_url: str, screenshot_path: Path) -> dict[str, object]:
+    page.locator('[data-query-parameter="customer_keyword"]').fill("")
+    page.locator('[data-query-parameter="start_date"]').fill("2025-03-01")
+    page.locator('[data-query-parameter="end_date"]').fill("2025-03-31")
+    expected_message = "请填写查询参数：customer_keyword"
+    query_requests: list[str] = []
+    page.on(
+        "request",
+        lambda request: query_requests.append(request.url)
+        if request.url.endswith("/api/query")
+        else None,
+    )
+    page.locator("#run-query").click()
+    error = page.locator("#query-error")
+    error.wait_for(state="visible")
+    assert error.inner_text() == expected_message, f"主编辑器缺参提示不正确：{error.inner_text()}"
+    assert not query_requests, "主编辑器在缺参时仍发送了查询请求"
+    page.screenshot(path=str(screenshot_path), full_page=True)
+
+    response = page.request.post(
+        base_url + "/api/query",
+        data={
+            "sql": SQL,
+            "parameters": {"start_date": "2025-03-01", "end_date": "2025-03-31"},
+        },
+    )
+    assert response.status == 400, f"缺参查询应返回 400，实际为 {response.status}"
+    payload = response.json()
+    assert payload.get("error") == expected_message, f"缺参 API 提示不正确：{payload}"
+    return {
+        "ui_blocks_execution": True,
+        "api_http_status_when_parameter_is_omitted": response.status,
+        "message": expected_message,
+    }
+
+
+def run_and_export(page, csv_path: Path, screenshot_path: Path) -> None:
     expected_parameters = {
-        "customer_id": "102",
+        "customer_keyword": CUSTOMER_KEYWORD,
         "start_date": "2025-03-01",
         "end_date": "2025-03-31",
     }
@@ -189,6 +242,7 @@ def run_and_export(page, csv_path: Path) -> None:
         "rows => rows.map(row => Array.from(row.cells, cell => cell.textContent))"
     )
     assert rows == EXPECTED_RESULT_ROWS, f"参数查询结果不正确：{rows}"
+    page.screenshot(path=str(screenshot_path), full_page=True)
 
     page.wait_for_function(
         "() => document.querySelectorAll('#query-history-select option').length > 1"
@@ -222,25 +276,48 @@ def run_and_export(page, csv_path: Path) -> None:
     assert actual_csv == EXPECTED_CSV, f"参数查询 CSV 内容不正确：{actual_csv}"
 
 
+def database_integrity(path: Path) -> str:
+    uri = f"file:{path.as_posix()}?mode=ro"
+    with sqlite3.connect(uri, uri=True) as connection:
+        return str(connection.execute("PRAGMA integrity_check").fetchone()[0])
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="真实浏览器验收保存参数查询、绑定与只读性。")
+    parser.add_argument(
+        "--artifacts-dir",
+        type=Path,
+        help="保留浏览器截图、CSV 和源库哈希/完整性证据 JSON；临时源库仍只放在系统 TMPDIR 并清理。",
+    )
+    return parser.parse_args()
+
+
 def main() -> int:
+    arguments = parse_args()
     try:
         from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
     except ImportError as error:
-        raise RuntimeError(
-            "缺少 Playwright；请运行 `python3 -m pip install playwright`，"
-            "再运行 `python3 -m playwright install chromium`。"
-        ) from error
+        raise RuntimeError("缺少 Playwright；请运行 `python3 -m pip install playwright`。") from error
 
-    scratch = Path(tempfile.mkdtemp(prefix="saved-parameter-query-smoke-"))
+    scratch = Path(tempfile.mkdtemp(prefix="saved-parameter-query-smoke-", dir=tempfile.gettempdir()))
+    artifacts = arguments.artifacts_dir.resolve() if arguments.artifacts_dir else scratch / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
     database = scratch / "orders.sqlite"
     data_dir = scratch / "app-data"
     log_path = scratch / "server.log"
-    csv_path = scratch / "orders.csv"
+    csv_path = artifacts / "orders.csv"
+    missing_screenshot = artifacts / "missing-parameter-error.png"
+    results_screenshot = artifacts / "saved-query-results.png"
+    evidence_path = artifacts / "evidence.json"
     process = None
     browser = None
+    browser_errors: list[str] = []
     try:
         create_database(database)
+        database_sha256_before = hashlib.sha256(database.read_bytes()).hexdigest()
+        integrity_before = database_integrity(database)
+        assert integrity_before == "ok", f"输入 SQLite 库初始完整性检查失败：{integrity_before}"
         port = free_port()
         base_url = f"http://127.0.0.1:{port}"
         process = start_server(database, port, data_dir, log_path)
@@ -251,9 +328,10 @@ def main() -> int:
                 browser = playwright.chromium.launch(headless=True)
             except PlaywrightError as error:
                 raise RuntimeError(
-                    "无法启动 Chromium；请运行 `python3 -m playwright install chromium`。"
+                    "无法启动 Chromium；请检查 PLAYWRIGHT_BROWSERS_PATH 是否指向预装浏览器。"
                 ) from error
             page = browser.new_page(accept_downloads=True)
+            monitor_browser(page, browser_errors)
             page.goto(base_url + "/", wait_until="domcontentloaded")
             page.locator("#query-bookmark-select").wait_for()
             bookmark_id = save_query(page)
@@ -266,6 +344,7 @@ def main() -> int:
 
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page(accept_downloads=True)
+            monitor_browser(page, browser_errors)
             page.goto(base_url + "/", wait_until="domcontentloaded")
             page.locator("#query-bookmark-select").wait_for()
             page.wait_for_function(
@@ -274,11 +353,50 @@ def main() -> int:
                 arg=bookmark_id,
             )
             reopen_query(page, bookmark_id)
-            run_and_export(page, csv_path)
+            missing_parameter = verify_missing_parameter(page, base_url, missing_screenshot)
+            run_and_export(page, csv_path, results_screenshot)
             browser.close()
             browser = None
 
-        print("通过：参数查询经服务重启后可恢复；历史参数可重放并正确导出 CSV。")
+        stop_server(process)
+        process = None
+        database_sha256_after = hashlib.sha256(database.read_bytes()).hexdigest()
+        integrity_after = database_integrity(database)
+        assert database_sha256_after == database_sha256_before, "参数查询或导出修改了输入 SQLite 库"
+        assert integrity_after == "ok", f"输入 SQLite 库最终完整性检查失败：{integrity_after}"
+        server_log = log_path.read_text(encoding="utf-8", errors="replace")
+        assert CUSTOMER_KEYWORD not in server_log, "服务日志记录了查询参数值"
+        assert not browser_errors, f"浏览器检测到错误或 HTTP 5xx：{browser_errors}"
+        evidence = {
+            "saved_query_reopened_after_service_restart": True,
+            "parameter_binding": {
+                "parameter": "customer_keyword",
+                "contains_chinese_and_single_quote": True,
+                "expected_order_ids": ["5004", "5005"],
+                "other_customers_excluded": True,
+            },
+            "missing_parameter": missing_parameter,
+            "browser_errors_or_http_5xx": browser_errors,
+            "server_log_contains_parameter_value": CUSTOMER_KEYWORD in server_log,
+            "input_database": {
+                "filename": database.name,
+                "location": "system TMPDIR; removed when the smoke test exits",
+                "sha256_before": database_sha256_before,
+                "sha256_after": database_sha256_after,
+                "unchanged": database_sha256_before == database_sha256_after,
+                "integrity_check_before": integrity_before,
+                "integrity_check_after": integrity_after,
+            },
+            "artifacts": [
+                missing_screenshot.name,
+                results_screenshot.name,
+                csv_path.name,
+                evidence_path.name,
+            ],
+        }
+        evidence_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print("通过：服务重启后可打开保存查询；中文引号参数安全绑定，缺参提示、历史重放和 CSV 均正确。")
+        print(f"证据目录：{artifacts}")
         return 0
     finally:
         if browser is not None:
