@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -227,19 +226,20 @@ def default_history_path() -> Path:
 
 
 def _query_error(sql: str, error: Exception) -> QueryError:
-    offset = getattr(error, "sqlite_error_offset", None)
-    if isinstance(offset, int) and offset >= 0:
-        trimmed = sql.lstrip()
-        leading_whitespace = sql[: len(sql) - len(trimmed)]
-        prefix = leading_whitespace + trimmed.encode("utf-8")[:offset].decode("utf-8", errors="ignore")
-    else:
-        near = re.search(r'near ["“](.+?)["”]:', str(error))
-        if near is None:
-            return QueryError(str(error))
-        position = sql.casefold().rfind(near.group(1).casefold())
-        if position < 0:
-            return QueryError(str(error))
-        prefix = sql[:position]
+    sqlite_offset = getattr(error, "sqlite_error_offset", None)
+    if not isinstance(sqlite_offset, int) or isinstance(sqlite_offset, bool) or sqlite_offset < 0:
+        return QueryError(str(error))
+
+    trimmed = sql.strip()
+    leading_whitespace = sql[: len(sql) - len(sql.lstrip())]
+    encoded_sql = trimmed.encode("utf-8")
+    if sqlite_offset > len(encoded_sql):
+        return QueryError(str(error))
+    try:
+        offset_prefix = encoded_sql[:sqlite_offset].decode("utf-8")
+    except UnicodeDecodeError:
+        return QueryError(str(error))
+    prefix = leading_whitespace + offset_prefix
     normalized_prefix = prefix.replace("\r\n", "\n").replace("\r", "\n")
     line = normalized_prefix.count("\n") + 1
     column = len(normalized_prefix.rsplit("\n", 1)[-1]) + 1
