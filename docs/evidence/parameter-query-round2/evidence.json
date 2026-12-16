@@ -1,4 +1,6 @@
 {
+  "schema_version": 1,
+  "result": "passed",
   "saved_query_reopened_after_service_restart": true,
   "parameter_binding": {
     "parameter": "customer_keyword",

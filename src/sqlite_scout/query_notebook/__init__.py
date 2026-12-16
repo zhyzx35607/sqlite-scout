@@ -28,9 +28,6 @@ def parameter_names(sql: str) -> list[str]:
         following = sql[index + 1] if index + 1 < len(sql) else ""
         if char == "-" and following == "-":
             newline = sql.find("\n", index + 2)
-            carriage_return = sql.find("\r", index + 2)
-            if newline < 0 or (0 <= carriage_return < newline):
-                newline = carriage_return
             index = len(sql) if newline < 0 else newline + 1
             continue
         if char == "/" and following == "*":
@@ -56,21 +53,29 @@ def parameter_names(sql: str) -> list[str]:
             continue
         if char == "?":
             raise ValueError("查询笔记仅支持 SQLite 命名参数，例如 :customer_id")
-        if char in (":", "@", "$") and following and is_name_character(following):
-            end = index + 2
-            while end < len(sql) and is_name_character(sql[end]):
-                end += 1
-
-            while sql.startswith("::", end):
-                end += 2
-                while end < len(sql) and is_name_character(sql[end]):
+        if char in (":", "@", "$"):
+            end = index + 1
+            has_name_character = False
+            while end < len(sql):
+                if is_name_character(sql[end]):
+                    has_name_character = True
                     end += 1
+                elif sql.startswith("::", end):
+                    end += 2
+                else:
+                    break
+            if not has_name_character:
+                index = end
+                continue
 
             if end < len(sql) and sql[end] == "(":
                 suffix_end = end + 1
-                while suffix_end < len(sql) and not sql[suffix_end].isspace() and sql[suffix_end] not in "()":
+                while (
+                    suffix_end < len(sql)
+                    and sql[suffix_end] not in " \t\n\v\f\r)"
+                ):
                     suffix_end += 1
-                if suffix_end > end + 1 and suffix_end < len(sql) and sql[suffix_end] == ")":
+                if suffix_end < len(sql) and sql[suffix_end] == ")":
                     end = suffix_end + 1
 
             name = sql[index + 1 : end]
@@ -102,6 +107,19 @@ def validate_parameters(sql: str, parameters: Mapping[str, Any] | None) -> dict[
     if extra:
         raise ValueError(f"查询中没有这些参数：{', '.join(extra)}")
     return values
+
+
+def _normalize_legacy_parameter_descriptions(
+    names: list[str], descriptions: Mapping[str, str]
+) -> dict[str, str]:
+    normalized = dict(descriptions)
+    name_set = set(names)
+    for name in names:
+        legacy_name = name[:-2] if name.endswith("()") else ""
+        if legacy_name and legacy_name not in name_set and legacy_name in normalized:
+            normalized.setdefault(name, normalized[legacy_name])
+            del normalized[legacy_name]
+    return normalized
 
 
 def default_notebook_path() -> Path:
@@ -304,6 +322,7 @@ class QueryNotebookStore:
             supplied = dict(parameter_descriptions)
         else:
             raise ValueError("参数说明必须是参数名和值组成的对象")
+        supplied = _normalize_legacy_parameter_descriptions(names, supplied)
         unknown = sorted(supplied.keys() - set(names))
         if unknown:
             raise ValueError(f"SQL 中没有这些参数：{', '.join(unknown)}")
@@ -313,12 +332,15 @@ class QueryNotebookStore:
     @staticmethod
     def _record(row: sqlite3.Row) -> dict[str, Any]:
         descriptions = json.loads(row["parameter_descriptions"])
+        sql = str(row["sql"])
+        names = _record_parameter_names(sql)
+        descriptions = _normalize_legacy_parameter_descriptions(names, descriptions)
         return {
             "id": str(row["id"]),
             "name": str(row["name"]),
-            "sql": str(row["sql"]),
+            "sql": sql,
             "parameter_descriptions": descriptions,
-            "parameter_names": _record_parameter_names(str(row["sql"])),
+            "parameter_names": names,
             "note": str(row["note"]),
             "created_at": str(row["created_at"]),
             "updated_at": str(row["updated_at"]),

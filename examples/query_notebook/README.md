@@ -46,9 +46,9 @@ sqlite-scout open examples/query_notebook/orders.sqlite
 | `start_date` | 起始日期，格式为 `YYYY-MM-DD` |
 | `end_date` | 截止日期，格式为 `YYYY-MM-DD` |
 
-保存后将日期范围设为 `2025-03-01` 至 `2025-04-30`。关键词 `林` 返回林晓的 3 笔订单（5001、5002、5003），改为 `周` 返回周宁的 3 笔订单（5004、5005、5006）。关键词和日期都作为 SQLite 绑定参数传入；日期按 SQLite 文本顺序比较，因此示例统一使用 `YYYY-MM-DD` 格式。结果支持分页、复制 SQL 和下载完整 CSV。
+保存后将日期范围设为 `2025-03-01` 至 `2025-04-30`。关键词 `林` 返回林晓的 3 笔订单（5001、5002、5003），改为 `周` 返回周宁的 2 笔订单（5004、5005）。关键词和日期都作为 SQLite 绑定参数传入；日期按 SQLite 文本顺序比较，因此示例统一使用 `YYYY-MM-DD` 格式。结果支持分页、复制 SQL 和下载完整 CSV。
 
-按 `Ctrl+C` 关闭网页服务，再次运行 `sqlite-scout open examples/query_notebook/orders.sqlite`，已保存的查询仍会出现在查询笔记列表中。查询定义保存在 SQLite Scout 的本地数据目录，不会写入 `orders.sqlite`。CLI 也能列出并运行同一条查询。先从列表中复制查询 ID，再用另一个客户编号运行并导出 CSV：
+按 `Ctrl+C` 关闭网页服务，再次运行 `sqlite-scout open examples/query_notebook/orders.sqlite`，已保存的查询仍会出现在查询笔记列表中。查询定义保存在 SQLite Scout 的本地数据目录，不会写入 `orders.sqlite`。CLI 也能列出并运行同一条查询。先从列表中复制查询 ID，再用另一个客户名称关键词运行并导出 CSV：
 
 ```bash
 sqlite-scout query-notebook list
@@ -61,7 +61,7 @@ sqlite-scout query-notebook run examples/query_notebook/orders.sqlite QUERY_ID \
 
 `QUERY_ID` 是 `list` 输出中的查询编号。CLI 与网页复用同一只读参数绑定执行逻辑；`--csv` 会导出完整结果，不受终端显示行数限制。
 
-已安装当前项目后，可运行真实网页与 CLI 冒烟检查。脚本会在临时目录生成数据库和查询笔记，启动并重启网页服务，使用客户 `101`、`102` 检查参数结果，并比较网页与 CLI 导出的 CSV，同时确认示例数据库没有改变：
+已安装当前项目后，可运行真实网页与 CLI 冒烟检查。脚本会在临时目录生成数据库和查询笔记，启动并重启网页服务，使用中文客户名称关键词和客户编号检查参数结果，并比较网页与 CLI 导出的 CSV，同时确认示例数据库没有改变：
 
 ```bash
 python scripts/smoke_query_notebook.py

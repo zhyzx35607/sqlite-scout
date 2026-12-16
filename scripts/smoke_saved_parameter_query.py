@@ -34,6 +34,16 @@ PARAMETER_DESCRIPTIONS = {
     "start_date": "起始日期",
     "end_date": "截止日期",
 }
+EXPECTED_PARAMETERS = {
+    "customer_keyword": CUSTOMER_KEYWORD,
+    "start_date": "2025-03-01",
+    "end_date": "2025-03-31",
+}
+DISTRACTOR_PARAMETERS = {
+    "customer_keyword": "林晓",
+    "start_date": "2025-04-01",
+    "end_date": "2025-04-30",
+}
 EXPECTED_RESULT_ROWS = [
     ["5004", CUSTOMER_KEYWORD, "2025-03-12", "349"],
     ["5005", CUSTOMER_KEYWORD, "2025-03-26", "89"],
@@ -86,7 +96,7 @@ def start_server(database: Path, port: int, data_dir: Path, log_path: Path) -> s
         source_path = os.pathsep.join((source_path, environment["PYTHONPATH"]))
     environment["PYTHONPATH"] = source_path
     environment["SQLITE_SCOUT_DATA_DIR"] = str(data_dir)
-    with log_path.open("w", encoding="utf-8") as log_file:
+    with log_path.open("a", encoding="utf-8") as log_file:
         process = subprocess.Popen(
             [
                 sys.executable,
@@ -187,8 +197,8 @@ def monitor_browser(page, browser_errors: list[str]) -> None:
 
 def verify_missing_parameter(page, base_url: str, screenshot_path: Path) -> dict[str, object]:
     page.locator('[data-query-parameter="customer_keyword"]').fill("")
-    page.locator('[data-query-parameter="start_date"]').fill("2025-03-01")
-    page.locator('[data-query-parameter="end_date"]').fill("2025-03-31")
+    page.locator('[data-query-parameter="start_date"]').fill(EXPECTED_PARAMETERS["start_date"])
+    page.locator('[data-query-parameter="end_date"]').fill(EXPECTED_PARAMETERS["end_date"])
     expected_message = "请填写查询参数：customer_keyword"
     query_requests: list[str] = []
     page.on(
@@ -202,13 +212,16 @@ def verify_missing_parameter(page, base_url: str, screenshot_path: Path) -> dict
     error.wait_for(state="visible")
     assert error.inner_text() == expected_message, f"主编辑器缺参提示不正确：{error.inner_text()}"
     assert not query_requests, "主编辑器在缺参时仍发送了查询请求"
-    page.screenshot(path=str(screenshot_path), full_page=True)
+    page.screenshot(path=str(screenshot_path), full_page=True, mask=[page.locator(".db-note code")])
 
     response = page.request.post(
         base_url + "/api/query",
         data={
             "sql": SQL,
-            "parameters": {"start_date": "2025-03-01", "end_date": "2025-03-31"},
+            "parameters": {
+                "start_date": EXPECTED_PARAMETERS["start_date"],
+                "end_date": EXPECTED_PARAMETERS["end_date"],
+            },
         },
     )
     assert response.status == 400, f"缺参查询应返回 400，实际为 {response.status}"
@@ -222,12 +235,7 @@ def verify_missing_parameter(page, base_url: str, screenshot_path: Path) -> dict
 
 
 def run_and_export(page, csv_path: Path, screenshot_path: Path) -> None:
-    expected_parameters = {
-        "customer_keyword": CUSTOMER_KEYWORD,
-        "start_date": "2025-03-01",
-        "end_date": "2025-03-31",
-    }
-    for parameter, value in expected_parameters.items():
+    for parameter, value in EXPECTED_PARAMETERS.items():
         page.locator(f'[data-query-parameter="{parameter}"]').fill(value)
     with page.expect_response(
         lambda response: response.url.endswith("/api/query")
@@ -242,20 +250,48 @@ def run_and_export(page, csv_path: Path, screenshot_path: Path) -> None:
         "rows => rows.map(row => Array.from(row.cells, cell => cell.textContent))"
     )
     assert rows == EXPECTED_RESULT_ROWS, f"参数查询结果不正确：{rows}"
-    page.screenshot(path=str(screenshot_path), full_page=True)
+    page.screenshot(path=str(screenshot_path), full_page=True, mask=[page.locator(".db-note code")])
 
     page.wait_for_function(
         "() => document.querySelectorAll('#query-history-select option').length > 1"
     )
-    page.locator("#query-history-select").select_option(index=1)
+    history_id = page.locator("#query-history-select option").nth(1).get_attribute("value")
+    assert history_id, "参数查询未保存到历史"
+    page.locator("#sql-editor").fill(SQL + " LIMIT 1")
+    for parameter, value in DISTRACTOR_PARAMETERS.items():
+        page.locator(f'[data-query-parameter="{parameter}"]').fill(value)
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/query")
+        and response.request.method == "POST"
+    ) as distractor_response:
+        page.locator("#run-query").click()
+    assert distractor_response.value.status == 200, "历史重放前的不同参数查询执行失败"
+    page.wait_for_function(
+        "() => document.querySelectorAll('#query-result-table tbody tr').length === 1"
+    )
+    distractor_rows = page.locator("#query-result-table tbody tr").evaluate_all(
+        "rows => rows.map(row => Array.from(row.cells, cell => cell.textContent))"
+    )
+    assert distractor_rows == [["5003", "林晓", "2025-04-02", "219"]], (
+        f"历史重放前未切换到不同查询结果：{distractor_rows}"
+    )
+    page.wait_for_function(
+        "() => document.querySelectorAll('#query-history-select option').length > 2"
+    )
+    page.locator("#query-history-select").select_option(value=history_id)
     with page.expect_response(
         lambda response: response.url.endswith("/api/query")
         and response.request.method == "POST"
     ) as replay_response:
         page.locator("#reopen-query").click()
     assert replay_response.value.status == 200, "历史查询无法恢复并执行"
+    replay_request = replay_response.value.request.post_data_json
+    assert replay_request["sql"] == SQL, f"历史重放请求未恢复原 SQL：{replay_request}"
+    assert replay_request["parameters"] == EXPECTED_PARAMETERS, (
+        f"历史重放请求未恢复原参数：{replay_request}"
+    )
     page.wait_for_function("sql => document.querySelector('#sql-editor').value === sql", arg=SQL)
-    for parameter, value in expected_parameters.items():
+    for parameter, value in EXPECTED_PARAMETERS.items():
         actual = page.locator(f'[data-query-parameter="{parameter}"]').input_value()
         assert actual == value, f"历史查询重开后参数 {parameter} 未恢复：{actual}"
     page.wait_for_function(
@@ -287,7 +323,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--artifacts-dir",
         type=Path,
-        help="保留浏览器截图、CSV 和源库哈希/完整性证据 JSON；临时源库仍只放在系统 TMPDIR 并清理。",
+        help="保留浏览器截图、CSV 和源库哈希/完整性证据 JSON；默认保留在系统 TMPDIR 的独立目录，临时源库仍会清理。",
     )
     return parser.parse_args()
 
@@ -301,7 +337,11 @@ def main() -> int:
         raise RuntimeError("缺少 Playwright；请运行 `python3 -m pip install playwright`。") from error
 
     scratch = Path(tempfile.mkdtemp(prefix="saved-parameter-query-smoke-", dir=tempfile.gettempdir()))
-    artifacts = arguments.artifacts_dir.resolve() if arguments.artifacts_dir else scratch / "artifacts"
+    artifacts = (
+        arguments.artifacts_dir.resolve()
+        if arguments.artifacts_dir
+        else Path(tempfile.mkdtemp(prefix="saved-parameter-query-artifacts-", dir=tempfile.gettempdir()))
+    )
     artifacts.mkdir(parents=True, exist_ok=True)
     database = scratch / "orders.sqlite"
     data_dir = scratch / "app-data"
@@ -324,11 +364,15 @@ def main() -> int:
         wait_for_server(process, base_url + "/", log_path)
 
         with sync_playwright() as playwright:
+            executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
+            if not executable and not Path(playwright.chromium.executable_path).is_file():
+                candidates = sorted((Path.home() / ".cache/ms-playwright").glob("chromium-*/chrome-linux*/chrome"))
+                executable = str(candidates[-1]) if candidates else None
             try:
-                browser = playwright.chromium.launch(headless=True)
+                browser = playwright.chromium.launch(headless=True, executable_path=executable)
             except PlaywrightError as error:
                 raise RuntimeError(
-                    "无法启动 Chromium；请检查 PLAYWRIGHT_BROWSERS_PATH 是否指向预装浏览器。"
+                    "无法启动 Chromium；请用 PLAYWRIGHT_CHROMIUM_EXECUTABLE 指向预装浏览器，或检查 PLAYWRIGHT_BROWSERS_PATH。"
                 ) from error
             page = browser.new_page(accept_downloads=True)
             monitor_browser(page, browser_errors)
@@ -342,7 +386,7 @@ def main() -> int:
             process = start_server(database, port, data_dir, log_path)
             wait_for_server(process, base_url + "/", log_path)
 
-            browser = playwright.chromium.launch(headless=True)
+            browser = playwright.chromium.launch(headless=True, executable_path=executable)
             page = browser.new_page(accept_downloads=True)
             monitor_browser(page, browser_errors)
             page.goto(base_url + "/", wait_until="domcontentloaded")
@@ -365,9 +409,13 @@ def main() -> int:
         assert database_sha256_after == database_sha256_before, "参数查询或导出修改了输入 SQLite 库"
         assert integrity_after == "ok", f"输入 SQLite 库最终完整性检查失败：{integrity_after}"
         server_log = log_path.read_text(encoding="utf-8", errors="replace")
-        assert CUSTOMER_KEYWORD not in server_log, "服务日志记录了查询参数值"
+        parameter_values = [*EXPECTED_PARAMETERS.values(), *DISTRACTOR_PARAMETERS.values()]
+        server_log_contains_parameter_value = any(value in server_log for value in parameter_values)
+        assert not server_log_contains_parameter_value, "服务日志记录了查询参数值"
         assert not browser_errors, f"浏览器检测到错误或 HTTP 5xx：{browser_errors}"
         evidence = {
+            "schema_version": 1,
+            "result": "passed",
             "saved_query_reopened_after_service_restart": True,
             "parameter_binding": {
                 "parameter": "customer_keyword",
@@ -377,7 +425,7 @@ def main() -> int:
             },
             "missing_parameter": missing_parameter,
             "browser_errors_or_http_5xx": browser_errors,
-            "server_log_contains_parameter_value": CUSTOMER_KEYWORD in server_log,
+            "server_log_contains_parameter_value": server_log_contains_parameter_value,
             "input_database": {
                 "filename": database.name,
                 "location": "system TMPDIR; removed when the smoke test exits",

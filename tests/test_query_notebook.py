@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 import os
 import sqlite3
 import tempfile
@@ -59,6 +60,73 @@ class QueryNotebookTests(unittest.TestCase):
             parameter_names("SELECT ?")
         with self.assertRaisesRegex(ValueError, "请填写查询参数"):
             validate_parameters("SELECT :customer_id", {})
+
+    def test_sqlite_dollar_suffix_and_mixed_prefix_parameters_bind(self) -> None:
+        sql = "SELECT $namespace::value(), :shared, @shared, $shared"
+        parameters = validate_parameters(
+            sql,
+            {"namespace::value()": "scoped", "shared": 23},
+        )
+
+        self.assertEqual(parameter_names(sql), ["namespace::value()", "shared"])
+        with sqlite3.connect(":memory:") as connection:
+            row = connection.execute(sql, parameters).fetchone()
+        self.assertEqual(row, ("scoped", 23, 23, 23))
+
+    def test_sqlite_parameter_lexer_matches_comments_namespace_and_suffix(self) -> None:
+        comment_sql = "SELECT 1 -- :comment\r:still_comment"
+        self.assertEqual(parameter_names(comment_sql), [])
+        with sqlite3.connect(":memory:") as connection:
+            self.assertEqual(connection.execute(comment_sql, {}).fetchone(), (1,))
+
+        sql = "SELECT :visible -- :comment\r:still_comment\n, :after_lf"
+        parameters = {"visible": 1, "after_lf": 2}
+        self.assertEqual(parameter_names(sql), list(parameters))
+        with sqlite3.connect(":memory:") as connection:
+            row = connection.execute(sql, validate_parameters(sql, parameters)).fetchone()
+        self.assertEqual(row, (1, 2))
+
+        parameters = {
+            "::name": "leading namespace",
+            "::::deep": "repeated namespace",
+            "name::": "trailing namespace",
+            "nested(a(b)": "nested suffix",
+            "unicode(a\u00a0b)": "unicode whitespace suffix",
+            "empty()": "empty suffix",
+        }
+        for prefix in (":", "@", "$"):
+            with self.subTest(prefix=prefix):
+                sql = "SELECT " + ", ".join(prefix + name for name in parameters)
+                self.assertEqual(parameter_names(sql), list(parameters))
+                with sqlite3.connect(":memory:") as connection:
+                    row = connection.execute(sql, validate_parameters(sql, parameters)).fetchone()
+                self.assertEqual(row, tuple(parameters.values()))
+
+    def test_legacy_empty_parentheses_description_key_is_compatible(self) -> None:
+        store = QueryNotebookStore(self.notebook_path)
+        query = store.create("旧空括号说明", "SELECT $value()", {"value()": "旧说明"})
+        with store._connect() as connection:
+            connection.execute(
+                "UPDATE saved_queries SET parameter_descriptions = ? WHERE id = ?",
+                (json.dumps({"value": "旧说明"}, ensure_ascii=False), query["id"]),
+            )
+
+        reopened = QueryNotebookStore(self.notebook_path)
+        loaded = reopened.get(query["id"])
+        self.assertEqual(loaded["parameter_descriptions"], {"value()": "旧说明"})
+        copied = reopened.copy(query["id"])
+        self.assertEqual(copied["parameter_descriptions"], {"value()": "旧说明"})
+        updated = store.update(query["id"], "旧空括号说明", "SELECT $value()", {"value": "旧说明"})
+        self.assertEqual(updated["parameter_descriptions"], {"value()": "旧说明"})
+
+        canonical = store.create(
+            "标准说明优先", "SELECT $value()", {"value": "旧说明", "value()": "新说明"}
+        )
+        self.assertEqual(canonical["parameter_descriptions"], {"value()": "新说明"})
+        distinct = store.create("不同参数", "SELECT :value, $value()", {"value": "独立说明"})
+        self.assertEqual(distinct["parameter_descriptions"], {"value": "独立说明", "value()": ""})
+        with self.assertRaisesRegex(ValueError, "SQL 中没有这些参数"):
+            store.create("未知说明", "SELECT $value()", {"other": "未知说明"})
 
     def test_definitions_can_be_copied_edited_and_reopened(self) -> None:
         store = QueryNotebookStore(self.notebook_path)

@@ -2139,6 +2139,7 @@
   const queryParametersInSql = (sql) => {
     const names = [];
     const found = new Set();
+    const placeholders = new Map();
     let positional = false;
     let index = 0;
     while (index < sql.length) {
@@ -2146,11 +2147,7 @@
       const following = sql[index + 1] || "";
       if (char === "-" && following === "-") {
         const newline = sql.indexOf("\n", index + 2);
-        const carriageReturn = sql.indexOf("\r", index + 2);
-        const lineEnd = newline < 0 || (carriageReturn >= 0 && carriageReturn < newline)
-          ? carriageReturn
-          : newline;
-        index = lineEnd < 0 ? sql.length : lineEnd + 1;
+        index = newline < 0 ? sql.length : newline + 1;
         continue;
       }
       if (char === "/" && following === "*") {
@@ -2188,19 +2185,33 @@
         while (index < sql.length && isNameCharacter(sql[index])) index += 1;
         continue;
       }
-      if ([":", "@", "$"].includes(char) && following && isNameCharacter(following)) {
-        let end = index + 2;
-        while (end < sql.length && isNameCharacter(sql[end])) end += 1;
-        while (sql.startsWith("::", end)) {
-          end += 2;
-          while (end < sql.length && isNameCharacter(sql[end])) end += 1;
+      if ([":", "@", "$"].includes(char)) {
+        let end = index + 1;
+        let hasNameCharacter = false;
+        while (end < sql.length) {
+          if (isNameCharacter(sql[end])) {
+            hasNameCharacter = true;
+            end += 1;
+          } else if (sql.startsWith("::", end)) {
+            end += 2;
+          } else {
+            break;
+          }
+        }
+        if (!hasNameCharacter) {
+          index = end;
+          continue;
         }
         if (sql[end] === "(") {
           let suffixEnd = end + 1;
-          while (suffixEnd < sql.length && !/[\s()]/u.test(sql[suffixEnd])) suffixEnd += 1;
-          if (suffixEnd > end + 1 && sql[suffixEnd] === ")") end = suffixEnd + 1;
+          while (suffixEnd < sql.length && !" \t\n\v\f\r)".includes(sql[suffixEnd])) suffixEnd += 1;
+          if (sql[suffixEnd] === ")") end = suffixEnd + 1;
         }
         const name = sql.slice(index + 1, end);
+        const placeholder = sql.slice(index, end);
+        const parameterPlaceholders = placeholders.get(name) || [];
+        if (!parameterPlaceholders.includes(placeholder)) parameterPlaceholders.push(placeholder);
+        placeholders.set(name, parameterPlaceholders);
         if (!found.has(name)) {
           names.push(name);
           found.add(name);
@@ -2210,7 +2221,7 @@
       }
       index += 1;
     }
-    return { names, positional };
+    return { names, positional, placeholders };
   };
 
   const collectQueryParameters = () => Object.fromEntries(
@@ -2229,7 +2240,7 @@
         .map((input) => [input.dataset.parameterDescription, input.value]),
     );
     const previousValues = values ?? (preserveValues ? collectQueryParameters() : {});
-    const { names, positional } = queryParametersInSql(editor.value);
+    const { names, positional, placeholders } = queryParametersInSql(editor.value);
     queryParameterDescriptions.replaceChildren();
     queryParameterFields.replaceChildren();
     queryParameterDescriptions.classList.toggle("hidden", names.length === 0);
@@ -2244,9 +2255,10 @@
       return;
     }
     names.forEach((name, index) => {
+      const placeholderLabel = placeholders.get(name).join(" / ");
       const descriptionLabel = document.createElement("label");
       descriptionLabel.htmlFor = `query-parameter-description-${index}`;
-      descriptionLabel.textContent = `参数说明 :${name}`;
+      descriptionLabel.textContent = `参数说明 ${placeholderLabel}`;
       const descriptionInput = document.createElement("input");
       descriptionInput.id = descriptionLabel.htmlFor;
       descriptionInput.type = "text";
@@ -2259,8 +2271,8 @@
       const parameterLabel = document.createElement("label");
       parameterLabel.htmlFor = `query-parameter-${index}`;
       parameterLabel.textContent = descriptionInput.value
-        ? `${descriptionInput.value}（:${name}）`
-        : `:${name}`;
+        ? `${descriptionInput.value}（${placeholderLabel}）`
+        : placeholderLabel;
       const parameterInput = document.createElement("input");
       parameterInput.id = parameterLabel.htmlFor;
       parameterInput.type = "text";
@@ -2275,8 +2287,8 @@
       queryParameterFields.append(parameterLabel, parameterInput);
       descriptionInput.addEventListener("input", () => {
         parameterLabel.textContent = descriptionInput.value
-          ? `${descriptionInput.value}（:${name}）`
-          : `:${name}`;
+          ? `${descriptionInput.value}（${placeholderLabel}）`
+          : placeholderLabel;
       });
     });
   };

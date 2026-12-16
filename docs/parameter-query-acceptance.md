@@ -31,7 +31,7 @@ PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright
 
 完整源文件差异见 [source-diff.patch](evidence/parameter-query-round2/source-diff.patch)，基线为 `7431393`（`main`）。该补丁覆盖 README、工作流、验收文档、示例、冒烟脚本、网页脚本和测试；截图及运行数据作为独立验收产物链接在上节。
 
-- CI 的 `push` 触发包含 `main` 和 `ai/**`，保留既有 PR `main` 触发；浏览器 job 增加保存参数查询 smoke。其余既有矩阵命令、检查和断言均保留。
+- CI 的 `push` 触发仅包含 `main`，PR 触发目标为 `main`，避免功能分支 push 与 PR 重复运行；浏览器 job 增加保存参数查询 smoke。其余既有矩阵命令、检查和断言均保留。
 - `tests/test_parameter_query_api.py` 新增缺少具名参数时 HTTP 400 和具体参数名提示的断言；`tests/test_query_notebook_cli.py` 新增模块入口创建、列出、绑定执行保存查询及帮助文本断言。两个文件的既有测试和断言均未删除或改写。
 - 已按当前 `.github/workflows/ci.yml` 本地执行所有 checks 矩阵命令和 browser job 命令，全部通过；脱敏扫描及 `git diff --check` 通过。详细命令如下：
 
