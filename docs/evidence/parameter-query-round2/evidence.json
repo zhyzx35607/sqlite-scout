@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "result": "passed",
+  "saved_query_reopened_after_service_restart": true,
+  "parameter_binding": {
+    "parameter": "customer_keyword",
+    "contains_chinese_and_single_quote": true,
+    "expected_order_ids": [
+      "5004",
+      "5005"
+    ],
+    "other_customers_excluded": true
+  },
+  "missing_parameter": {
+    "ui_blocks_execution": true,
+    "api_http_status_when_parameter_is_omitted": 400,
+    "message": "请填写查询参数：customer_keyword"
+  },
+  "browser_errors_or_http_5xx": [],
+  "server_log_contains_parameter_value": false,
+  "input_database": {
+    "filename": "orders.sqlite",
+    "location": "system TMPDIR; removed when the smoke test exits",
+    "sha256_before": "fc3a4df97fde932259b66f63cc760282162e22d2f59fd8699850f33a26e5c79e",
+    "sha256_after": "fc3a4df97fde932259b66f63cc760282162e22d2f59fd8699850f33a26e5c79e",
+    "unchanged": true,
+    "integrity_check_before": "ok",
+    "integrity_check_after": "ok"
+  },
+  "artifacts": [
+    "missing-parameter-error.png",
+    "saved-query-results.png",
+    "orders.csv",
+    "evidence.json"
+  ]
+}

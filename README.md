@@ -530,7 +530,29 @@ sqlite-scout query examples/query_notebook/orders.sqlite \
 
 结果以分页表格显示，并报告执行耗时。网页的 SQL 编辑器提供相同的只读查询能力，支持翻页、查看历史记录、重新打开历史查询（含参数并立即重新执行），以及从当前表或字段生成查询；SQL 语法错误会显示错误位置，便于返回编辑器修正。历史查询及其参数值保存在本机历史数据库中，请勿将敏感信息作为查询参数。
 
-在目标数据库对应的网页中打开“SQL 查询”，可在“已保存查询”区域为当前 SQL 创建具名查询：点击“新建查询”，填写中文名称，为 `:customer_id`、`:start_date` 等命名参数填写中文说明，再点“保存查询”。查询定义保存在 SQLite Scout 本机数据目录，不写入当前数据库；应用重启后仍可从列表打开。要在另一数据库上运行时，先打开该数据库，再从列表选择查询并点“打开查询”；SQL 会载入编辑器，参数输入项也会按命名参数生成。填写参数后点“运行查询”，即可在当前打开的数据库上执行。修改名称或 SQL 并保存可更新或重命名查询，也可删除；参数值通过 SQLite 绑定传入。
+### 在网页中保存并运行具名参数查询
+
+打开数据库网页后，点击顶部“查询计划”可定位到“执行查询并导出结果”区域；其中的“已保存查询”支持保存带命名参数的 SQL。也可从顶部“查询笔记”进入专用查询页面。下面用订单样例演示在 SQL 编辑器中创建、重开并运行查询：
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-saved-query.XXXXXX")"
+python examples/query_notebook/create_demo.py --output "$demo_dir/orders.sqlite"
+sqlite-scout open "$demo_dir/orders.sqlite"
+```
+
+在“执行查询并导出结果”区域的 SQL 编辑器中粘贴以下查询，然后在“已保存查询”处点“新建查询”，名称填写“客户日期范围内的订单”，并为各参数填写中文说明，最后点“保存查询”：
+
+```sql
+SELECT order_id, customer_id, customer_name, order_date, status, total_amount
+FROM orders
+JOIN customers USING (customer_id)
+WHERE customers.customer_name LIKE '%' || :customer_keyword || '%'
+  AND order_date >= :start_date
+  AND order_date <= :end_date
+ORDER BY order_date, order_id;
+```
+
+保存后，在生成的参数输入项中填写 `customer_keyword` 为 `林`、`start_date` 为 `2025-03-01`、`end_date` 为 `2025-04-30`，点“运行查询”会返回林晓的 3 笔订单。按 `Ctrl+C` 关闭服务，再次运行 `sqlite-scout open "$demo_dir/orders.sqlite"`；在“已保存查询”列表选择“客户日期范围内的订单”，点“打开查询”。重新打开查询不会恢复参数值，需重新填写关键词 `周`、起始日期 `2025-03-01` 和截止日期 `2025-04-30`，再点“运行查询”，会返回周宁的 2 笔订单。查询定义保存在 SQLite Scout 的本机数据目录，不写入样例数据库；参数值通过 SQLite 绑定传入。要在另一数据库运行时，先打开该数据库，再从列表打开查询并填写参数。修改名称或 SQL 后可保存更改，也可删除查询。
 
 ### 导出并分享离线数据页
 
@@ -736,16 +758,17 @@ python scripts/smoke_saved_queries.py
 
 ## 保存常用参数查询
 
-主编辑器和独立的“查询笔记”页面都可以保存重复运行的只读参数查询，并共用查询定义。主编辑器适合在当前打开的数据库中填写参数、分页查看结果并导出；“查询笔记”还可集中创建、编辑、复制、删除及用 CLI 运行查询。参数使用 SQLite 的 `:参数名` 写法，网页会为每个参数生成输入项，并将输入值作为绑定参数传给 SQLite；参数值不会拼接进 SQL 文本。
+主编辑器和独立的“查询笔记”页面都可以保存重复运行的只读参数查询，并共用查询定义。主编辑器适合在当前打开的数据库中填写参数、分页查看结果并导出；“查询笔记”还可集中创建、编辑、复制、删除及用 CLI 运行查询。参数使用 SQLite 的 `:参数名` 写法，网页会为每个参数生成输入项，缺值时按名称提示，并将输入值作为绑定参数传给 SQLite；参数值不会拼接进 SQL 文本。例如可用 `:customer_keyword` 按中文客户名称关键词筛选，再用 `:start_date` 和 `:end_date` 限定日期范围。
 
-生成并打开客户订单示例数据库：
+创建并打开临时客户订单示例数据库。生成脚本会覆盖输出路径上的文件，因此这里使用独立的临时目录：
 
 ```bash
-python examples/query_notebook/create_demo.py
-sqlite-scout open examples/query_notebook/orders.sqlite
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-query-notebook.XXXXXX")"
+python examples/query_notebook/create_demo.py --output "$demo_dir/orders.sqlite"
+sqlite-scout open "$demo_dir/orders.sqlite"
 ```
 
-在网页顶部导航选择“SQL 查询”，点击“新建查询”，将 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql) 粘贴到编辑器。编辑器下方会按 `:customer_id`、`:start_date`、`:end_date` 生成参数输入和参数说明；填写“客户编号”“起始日期”“截止日期”，输入名称“客户日期范围内的订单”，点击“保存查询”。下次使用时，从“已保存查询”选择该名称并点击“打开查询”，填写参数后点击“运行查询”。设置客户编号 `101`、起止日期 `2025-03-01` 和 `2025-04-30`，会返回订单 `5001`、`5002`、`5003`；改为 `102` 会返回订单 `5004`、`5005`。运行成功后可翻页，或下载完整查询结果为 CSV、JSON、Markdown、离线 HTML；导出不受当前结果分页影响。关闭并重新运行 `sqlite-scout open` 后，已保存的查询仍可再次打开。
+在网页顶部导航选择“查询计划”，定位到“执行查询并导出结果”区域，点击“新建查询”，将 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql) 粘贴到编辑器。编辑器下方会按 `:customer_keyword`、`:start_date`、`:end_date` 生成参数输入和参数说明；填写“客户名称关键词”“起始日期”“截止日期”，输入名称“客户日期范围内的订单”，点击“保存查询”。下次使用时，从“已保存查询”选择该名称并点击“打开查询”，填写参数后点击“运行查询”。设置关键词 `林`、起止日期 `2025-03-01` 和 `2025-04-30`，会返回林晓的订单 `5001`、`5002`、`5003`；改为 `周` 会返回周宁的订单 `5004`、`5005`。运行成功后可翻页，或下载完整查询结果为 CSV、JSON、Markdown、离线 HTML；导出不受当前结果分页影响。关闭并重新运行 `sqlite-scout open` 后，已保存的查询仍可再次打开。
 
 以下回归测试可复制执行，验证主编辑器参数绑定、分页及 CSV/JSON 导出接口：
 
@@ -753,44 +776,42 @@ sqlite-scout open examples/query_notebook/orders.sqlite
 PYTHONPATH=src python -m unittest discover -s tests -p 'test_parameter_query_api.py'
 ```
 
-也可运行真实浏览器冒烟：脚本会创建临时 SQLite 数据库，按 `sqlite-scout open` 的真实入口启动网页服务，保存查询后重启服务，再打开查询、填写参数、重新执行并下载 CSV，最后逐格核对导出内容。需要已安装 Playwright 和 Chromium；下例复用本机已安装的浏览器：
+也可运行真实浏览器冒烟：脚本会创建临时 SQLite 数据库，按 `sqlite-scout open` 的真实入口启动网页服务，保存查询后重启服务，再打开查询、填写参数、重新执行并下载 CSV，最后逐格核对导出内容。需要已安装 Playwright 和 Chromium；在已安装这些依赖的 Python 环境中运行：
 
 ```bash
-PATH="$TMPDIR/venv/bin:$PATH" \
-PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/ms-playwright" \
-"$TMPDIR/venv/bin/python" scripts/smoke_saved_parameter_query.py
+python scripts/smoke_saved_parameter_query.py
 ```
 
-冒烟通过时会输出：`通过：参数查询经服务重启后可恢复；历史参数可重放并正确导出 CSV。`
+冒烟通过时会输出保存查询在服务重启后恢复、中文含引号关键词安全绑定、缺参提示、历史重放和 CSV 校验结果。要保留截图和输入库校验 JSON，可指定 `--artifacts-dir /tmp/sqlite-scout-saved-parameter-query`。
 
-本次主编辑器真实 Chromium 浏览器验收、重启恢复断言和 CSV 逐格结果见[保存参数查询验收记录](docs/saved-query-acceptance.md)。
+本次主编辑器真实 Chromium 浏览器验收、重启恢复断言和 CSV 逐格结果见[保存参数查询验收记录](docs/parameter-query-acceptance.md)。
 
-打开网页导航中的“查询笔记”（`/query-notebook/`），新建“客户日期范围内的订单”，粘贴 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql)，并为 `customer_id`、`start_date`、`end_date` 分别填写客户编号、起始日期和截止日期的中文说明。将日期设为 `2025-03-01` 至 `2025-04-30`，客户编号 `101` 会返回林晓的 3 笔订单（5001、5002、5003）；改为 `102` 会返回周宁的 2 笔订单（5004、5005）。日期使用统一的 `YYYY-MM-DD` 格式，按 SQLite 文本顺序比较。关闭网页服务并重新运行 `sqlite-scout open` 后，这条查询仍会保留；网页结果支持分页、复制 SQL 和下载完整 CSV。
+打开网页导航中的“查询笔记”（`/query-notebook/`），新建“客户日期范围内的订单”，粘贴 [客户订单 SQL 示例](examples/query_notebook/customer_orders.sql)，并为 `customer_keyword`、`start_date`、`end_date` 分别填写客户名称关键词、起始日期和截止日期的中文说明。将日期设为 `2025-03-01` 至 `2025-04-30`，关键词 `林` 会返回林晓的 3 笔订单（5001、5002、5003）；改为 `周` 会返回周宁的 2 笔订单（5004、5005）。日期使用统一的 `YYYY-MM-DD` 格式，按 SQLite 文本顺序比较。关闭网页服务并重新运行 `sqlite-scout open` 后，这条查询仍会保留；网页结果支持分页、复制 SQL 和下载完整 CSV。
 
 查询笔记保存在 SQLite Scout 自己的本地数据中，不会写入示例数据库或正在查看的数据库。默认位置为用户数据目录；也可通过 `SQLITE_SCOUT_DATA_DIR` 指定存储目录。CLI 与网页共享查询定义和只读参数化执行实现。CLI 支持创建、编辑、复制、删除、列出和运行已保存查询；创建和编辑时可以重复使用 `--description 参数名=中文说明` 保存参数说明：
 
 ```bash
 sqlite-scout query-notebook create --name "客户订单" \
-  --sql 'SELECT order_id, customer_id, customer_name, order_date, status, total_amount
+  --sql "SELECT order_id, customer_id, customer_name, order_date, status, total_amount
 FROM orders JOIN customers USING (customer_id)
-WHERE orders.customer_id = :customer_id
+WHERE customers.customer_name LIKE '%' || :customer_keyword || '%'
   AND order_date >= :start_date
   AND order_date <= :end_date
-ORDER BY order_date, order_id' \
-  --description customer_id=客户编号 \
+ORDER BY order_date, order_id" \
+  --description customer_keyword=客户名称关键词 \
   --description start_date=起始日期 \
   --description end_date=截止日期
 sqlite-scout query-notebook list
-sqlite-scout query-notebook run examples/query_notebook/orders.sqlite "客户订单" \
-  --param customer_id=102 \
+sqlite-scout query-notebook run "$demo_dir/orders.sqlite" "客户订单" \
+  --param customer_keyword=周 \
   --param start_date=2025-03-01 \
-  --param end_date=2025-03-31 \
-  --csv /tmp/zhou-orders.csv
+  --param end_date=2025-04-30 \
+  --csv "$demo_dir/zhou-orders.csv"
 
 # 查询名称或编号均可用于后续管理操作。
 sqlite-scout query-notebook edit "客户订单" --name "客户订单（已调整）" \
-  --sql "SELECT order_id FROM orders WHERE customer_id = :customer_id ORDER BY order_id" \
-  --description customer_id=客户编号
+  --sql "SELECT order_id FROM orders JOIN customers USING (customer_id) WHERE customer_name LIKE '%' || :customer_keyword || '%' ORDER BY order_id" \
+  --description customer_keyword=客户名称关键词
 sqlite-scout query-notebook copy QUERY_ID
 sqlite-scout query-notebook delete QUERY_ID
 ```
@@ -817,7 +838,7 @@ sqlite-scout catalog --help
 
 ## 从源码验证
 
-持续集成对所有目标分支的 PR（创建、更新、重新打开）、`main` 与 `ai/**` 分支推送及手动运行生效。完整 `unittest`、完整 `pytest`、结构报告与脱敏、真实 CLI/HTTP 端到端冒烟和结构图 Chromium 冒烟并行执行，每组限时 6 分钟；浏览器组只保留与结构报告直接相关的高信号流程，避免重复安装和低价值回归。最终 `smoke` 检查仅在所有分组均为 `success` 时通过，失败、超时或取消均不会被视为通过。本地复现请使用 Python 3.12，并逐条执行 `.github/workflows/ci.yml` 中对应分组的命令。
+持续集成在目标分支为 `main` 的 PR（创建、更新、重新打开）、推送到 `main` 及手动运行时生效。完整 `unittest`、完整 `pytest`、结构报告与脱敏、真实 CLI/HTTP 端到端冒烟，以及保存参数查询和结构图的 Chromium 冒烟并行执行，每组限时 6 分钟。最终 `smoke` 检查仅在所有分组均为 `success` 时通过，失败、超时或取消均不会被视为通过。本地复现请使用 Python 3.12，并逐条执行 `.github/workflows/ci.yml` 中对应分组的命令。
 
 仓库带有精简的真实冒烟脚本。安装项目后，可运行以下命令检查核心网页功能、CLI、字段分析和查询笔记的重启持久化：
 

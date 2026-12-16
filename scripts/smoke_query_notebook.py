@@ -159,7 +159,7 @@ def main() -> int:
                 "name": QUERY_NAME,
                 "sql": sql,
                 "parameter_descriptions": {
-                    "customer_id": "客户编号",
+                    "customer_keyword": "客户名称关键词",
                     "start_date": "起始日期",
                     "end_date": "截止日期",
                 },
@@ -167,14 +167,14 @@ def main() -> int:
         )
         created = json.loads(created_bytes.decode("utf-8"))
         assert status == 201 and created["query"]["parameter_names"] == [
-            "customer_id", "start_date", "end_date"
+            "customer_keyword", "start_date", "end_date"
         ], "查询笔记未保存参数及说明"
         query_id = created["query"]["id"]
 
         updated_name = QUERY_NAME + "（已修改）"
         updated_sql = sql.replace("ORDER BY order_date, order_id;", "ORDER BY order_date DESC, order_id DESC;")
         updated_descriptions = {
-            "customer_id": "客户编号（已更新）",
+            "customer_keyword": "客户名称关键词（已更新）",
             "start_date": "起始日期",
             "end_date": "截止日期",
         }
@@ -213,7 +213,7 @@ def main() -> int:
         reopened = json.loads(reopened_bytes.decode("utf-8"))["query"]
         assert status == 200 and reopened["parameter_descriptions"] == updated_descriptions, "重启后参数说明没有保留"
 
-        first_parameters = {"customer_id": "101", "start_date": "2025-03-01", "end_date": "2025-03-31"}
+        first_parameters = {"customer_keyword": "林", "start_date": "2025-03-01", "end_date": "2025-03-31"}
         first_page = run_web_query(base_url, query_id, first_parameters, page=1, page_size=1)
         second_page = run_web_query(base_url, query_id, first_parameters, page=2, page_size=1)
         assert first_page["pages"] == 2 and first_page["rows"][0][0] == 5002, "网页第一页参数结果或分页不正确"
@@ -222,13 +222,17 @@ def main() -> int:
         second_result = run_web_query(
             base_url,
             query_id,
-            {"customer_id": "102", "start_date": "2025-03-01", "end_date": "2025-03-31"},
+            {"customer_keyword": "周", "start_date": "2025-03-01", "end_date": "2025-03-31"},
         )
-        assert [row[0] for row in second_result["rows"]] == [5005, 5004], "客户 102 的网页绑定参数结果不正确"
+        assert [row[0] for row in second_result["rows"]] == [5005, 5004], "客户关键词的网页绑定参数结果不正确"
         injected_result = run_web_query(
             base_url,
             query_id,
-            {"customer_id": "101 OR 1=1", "start_date": "2025-03-01", "end_date": "2025-03-31"},
+            {
+                "customer_keyword": "林' OR 1=1 --",
+                "start_date": "2025-03-01",
+                "end_date": "2025-03-31",
+            },
         )
         assert injected_result["rows"] == [], "参数值被当作 SQL 文本执行，而非绑定值"
 
@@ -252,7 +256,7 @@ def main() -> int:
         assert page_three["page"] == 3 and page_three["rows"] == [[201], [202], [203], [204], [205]], "网页分页末页不正确"
 
         parameters = [
-            "--param", "customer_id=102",
+            "--param", "customer_keyword=周",
             "--param", "start_date=2025-03-01",
             "--param", "end_date=2025-03-31",
         ]
@@ -393,7 +397,7 @@ def main() -> int:
             method="POST",
             payload={
                 "parameters": {
-                    "customer_id": 102,
+                    "customer_keyword": "周",
                     "start_date": "2025-03-01",
                     "end_date": "2025-03-31",
                 }

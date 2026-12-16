@@ -13,6 +13,23 @@ from sqlite_scout.web import create_app
 
 
 class ParameterQueryApiTests(unittest.TestCase):
+    def test_missing_named_parameter_returns_its_name(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "orders.sqlite3"
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE orders (order_id INTEGER, customer_id INTEGER)")
+
+            response = create_app(database).test_client().post(
+                "/api/query",
+                json={
+                    "sql": "SELECT order_id FROM orders WHERE customer_id = :customer_id",
+                    "parameters": {},
+                },
+            )
+
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.get_json(), {"error": "请填写查询参数：customer_id"})
+
     def test_named_parameters_bind_for_pages_and_both_exports(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             database = Path(temporary_directory) / "orders.sqlite3"
