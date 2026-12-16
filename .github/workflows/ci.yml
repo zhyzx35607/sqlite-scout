@@ -133,6 +133,8 @@ jobs:
         run: |
           python -m pip install playwright
           python -m playwright install chromium
+      - name: 验证查询结果 CSV 与 JSON 导出
+        run: python scripts/smoke_query_result_export.py
       - name: 验证主编辑器保存参数查询
         run: python scripts/smoke_saved_parameters_ci_recovery.py
       - name: 验证主编辑器查询错误恢复流程

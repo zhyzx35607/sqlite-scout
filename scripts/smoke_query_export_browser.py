@@ -55,11 +55,20 @@ def check_download(path: Path, rows: list[list], output_format: str) -> None:
             actual = list(csv.reader(handle))
         expected = [["" if value is None else str(value) for value in row] for row in rows]
         assert actual == [COLUMNS, *expected], "CSV 列顺序、中文、换行或空值与 SQLite 不一致"
+        if rows:
+            assert actual[1] == ["林小雨", "1", "上海\n第二行 | <同事>"]
+            assert actual[2] == ["周宁", "2", ""]
+            assert actual[3] == ["同事3", "3", ""]
     elif output_format == "json":
         document = json.loads(path.read_text(encoding="utf-8"))
         assert document.get("columns") == COLUMNS and document.get("rows") == rows, (
             "JSON 列或数据与 SQLite 不一致"
         )
+        if rows:
+            assert document["columns"] == ["姓名", "编号", "备注"]
+            assert document["rows"][0] == ["林小雨", 1, "上海\n第二行 | <同事>"]
+            assert document["rows"][1] == ["周宁", 2, None]
+            assert document["rows"][2] == ["同事3", 3, ""]
         metadata = document.get("metadata")
         assert isinstance(metadata, dict), "JSON 元信息缺失"
         assert metadata.get("row_count") == len(rows), "JSON 元信息行数与 SQLite 不一致"
@@ -70,8 +79,12 @@ def check_download(path: Path, rows: list[list], output_format: str) -> None:
     else:
         expected = ["| 姓名 | 编号 | 备注 |", "| --- | --- | --- |"]
         if rows:
-            expected += ["| 林小雨 | 1 | 上海<br>第二行 \\| &lt;同事&gt; |", "| 周宁 | 2 | NULL |"]
-            expected += [f"| 同事{number} | {number} | 记录 {number} |" for number in range(3, 605)]
+            expected += [
+                "| 林小雨 | 1 | 上海<br>第二行 \\| &lt;同事&gt; |",
+                "| 周宁 | 2 | NULL |",
+                "| 同事3 | 3 |  |",
+            ]
+            expected += [f"| 同事{number} | {number} | 记录 {number} |" for number in range(4, 605)]
         assert path.read_text(encoding="utf-8").splitlines() == expected, "Markdown 内容与 SQLite 不一致"
 
 
@@ -170,9 +183,13 @@ def main() -> int:
             connection.execute('CREATE TABLE "同事" ("编号" INTEGER, "姓名" TEXT, "备注" TEXT)')
             connection.executemany('INSERT INTO "同事" VALUES (?, ?, ?)', [
                 (1, "林小雨", "上海\n第二行 | <同事>"), (2, "周宁", None),
-                *[(number, f"同事{number}", f"记录 {number}") for number in range(3, 605)],
+                (3, "同事3", ""),
+                *[(number, f"同事{number}", f"记录 {number}") for number in range(4, 605)],
             ])
             expected_rows = [list(row) for row in connection.execute(SQL, {"上限": 604})]
+        assert expected_rows[0] == ["林小雨", 1, "上海\n第二行 | <同事>"]
+        assert expected_rows[1] == ["周宁", 2, None]
+        assert expected_rows[2] == ["同事3", 3, ""]
         original_hash = hashlib.sha256(database.read_bytes()).digest()
 
         environment["SQLITE_SCOUT_DATA_DIR"] = str(scratch / "app-data")
@@ -200,6 +217,11 @@ def main() -> int:
                                 if res.status >= 500 else None)
                         page.goto(base_url, wait_until="networkidle")
                         expect(page.locator("#download-csv")).to_be_disabled()
+                        json_download = page.get_by_role(
+                            "button", name="下载最近一次成功查询的完整 JSON 结果"
+                        )
+                        expect(json_download).to_have_text("下载 JSON")
+                        expect(json_download).to_be_disabled()
                         expect(page.locator("#download-html")).to_be_disabled()
                         cases = ((604, expected_rows, "同事名册"), (0, [], "空名册"))
                         selected_path = scratch / "selected.html"
@@ -212,6 +234,7 @@ def main() -> int:
                                 page.locator("#run-query").click()
                             assert query_response.value.ok, query_response.value.text()
                             expect(page.locator("#download-csv")).to_be_enabled()
+                            expect(json_download).to_be_enabled()
                             expect(page.locator("#download-html")).to_be_enabled()
                             assert page.locator("#query-result-table thead th").all_text_contents() == COLUMNS
                             if rows:
@@ -224,7 +247,12 @@ def main() -> int:
                             parameter.fill("1")
                             page.locator("#sql-editor").fill("SELECT '尚未执行的草稿' AS 草稿")
                             for output_format, suffix in (("csv", "csv"), ("json", "json"), ("markdown", "md"), ("html", "html")):
-                                page.locator(f"#download-{output_format}").click()
+                                download_button = (
+                                    json_download
+                                    if output_format == "json"
+                                    else page.locator(f"#download-{output_format}")
+                                )
+                                download_button.click()
                                 expect(page.locator("#query-export-row-count")).to_have_text(f"{len(rows)} 行")
                                 assert page.locator("#query-export-generated-at").inner_text().strip()
                                 expect(page.locator("#query-export-filename")).to_have_text(f"query.{suffix}")

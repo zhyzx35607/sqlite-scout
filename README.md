@@ -665,10 +665,10 @@ HTML 专用的 `--title` 设置数据页标题，`--export-columns` 按列名指
 
 CLI 导出先在目标目录写入临时文件，全部写入成功后才替换目标文件，导出失败不会用半截结果覆盖已有目标文件。网页先生成服务器临时文件，再分块发送下载内容；大结果需要足够的服务器临时磁盘空间。两者都分批读取查询结果，但离线 HTML 在浏览器中仍需加载全部数据，大结果优先使用 CSV、JSON 或缩小 SQL 查询范围。
 
-不依赖仓库示例数据库时，可直接运行以下冒烟脚本。脚本会在临时目录创建 SQLite 数据库，调用真实 CLI 分别导出 CSV 和 JSON、核对列和值，然后自动清理临时文件：
+不依赖仓库示例数据库时，可运行下面的端到端冒烟脚本。脚本在临时目录创建 SQLite 数据库，通过真实 CLI 导出并回读 CSV、JSON，再启动本地网页并用 Chromium 下载、回读两种格式；同时覆盖中文列名、Unicode、空值和空结果，并确认源数据库结构与业务数据未改变。需要已安装 Playwright 和 Chromium：
 
 ```bash
-python3 scripts/smoke_query_export.py
+python3 scripts/smoke_query_result_export.py
 ```
 
 ## 查看 SQL 查询计划
