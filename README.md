@@ -437,18 +437,20 @@ sqlite-scout schema-compare "$demo_dir/before.sqlite" "$demo_dir/after.sqlite" \
 sqlite-scout open "$demo_dir/before.sqlite"
 ```
 
-打开网页顶部的“结构比较”后，以上传文件选择框分别载入 `before.db` 和 `after.db`。本机服务只在比较期间临时保存上传文件，完成后立即清理；结构说明使用独立的内存结构快照，不保存表内数据。每个服务进程最多保留最近 16 次比较、30 分钟内的快照，服务重启或快照过期后请重新比较。比较以只读方式访问原文件。
+打开网页顶部的“结构比较”后，以上传文件选择框分别载入 `before.sqlite` 和 `after.sqlite`。本机服务只在比较期间临时保存上传文件，完成后立即清理；结构说明使用独立的内存结构快照，不保存表内数据。每个服务进程最多保留最近 16 次比较、30 分钟内的快照，服务重启或快照过期后请重新比较。比较以只读方式访问原文件。
 
 可以运行结构比较的 CLI/HTTP 冒烟和真实浏览器冒烟：
 
 ```bash
+python -m pip install .
+python scripts/smoke_schema_diff.py
 python scripts/smoke_schema_compare.py
 PYTHONPATH=src python -m unittest discover -s tests -p 'test_schema_compare.py'
 python -m pip install playwright
 python scripts/smoke_schema_compare_browser.py
 ```
 
-CLI/HTTP 脚本会创建真实 SQLite 文件并检查结构差异、CSV/HTML 报告和源文件哈希。单元测试覆盖网页上传比较及报告导出。Chromium 脚本会操作上传控件、切换变化类型筛选、核对字段前后值，并验证差异详情跳转和源文件只读保护。
+`smoke_schema_diff.py` 会创建临时 SQLite 文件，通过已安装的 `sqlite-scout schema-compare` 控制台命令检查表与字段的新增、删除及变更、结构一致和数据库不可读时的中文提示，并验证源文件未改变。CLI/HTTP 脚本还会检查 CSV/HTML 报告和源文件哈希。单元测试覆盖网页上传比较及报告导出。Chromium 脚本会操作上传控件、切换变化类型筛选、核对字段前后值，并验证差异详情跳转和源文件只读保护。
 
 ## 比较数据库结构和表数据
 
