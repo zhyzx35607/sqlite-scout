@@ -675,6 +675,25 @@ CLI 导出先在目标目录写入临时文件，全部写入成功后才替换�
 python3 scripts/smoke_query_result_export.py
 ```
 
+### 导出单表 JSON
+
+无需编写 SQL，可直接把数据库中的一张表导出为 JSON 文件。命令格式为：
+
+```bash
+sqlite-scout export-table-json 数据库 表名 输出文件
+```
+
+例如，在仓库根目录生成订单示例数据库，并导出其中的 `orders` 表：
+
+```bash
+python3 examples/query_notebook/create_demo.py
+sqlite-scout export-table-json examples/query_notebook/orders.sqlite orders orders.json
+```
+
+输出是 UTF-8 JSON 数组，每行记录对应一个对象，字段名保留为对象键。整数、浮点数和文本保留原值及类型，SQL `NULL` 写为 `null`；BLOB 与查询 JSON 导出一致，写为 `{"$type":"blob","base64":"..."}`，其中 `base64` 是二进制内容的 Base64 编码。
+
+表为空时输出 `[]`，终端会以中文提示“表为空，已导出空数组”并显示输出位置。表不存在或输出路径无法写入时，终端显示中文错误信息，并以非零状态码退出。
+
 ## 查看 SQL 查询计划
 
 查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。在“SQL 查询”中运行只读查询后，结果页会自动显示该 SQL 在当前连接和参数下的计划；也可以只填写 SQL 与参数，点击“查看查询计划”单独分析。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重），并汇总扫描表与索引名称。点击“复制计划说明”可复制包含 SQL、概要和步骤原文的文本，便于保存或分享。
