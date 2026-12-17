@@ -54,6 +54,7 @@ jobs:
               python scripts/smoke_duplicate_values.py
           - suite: 数据库比较
             commands: |
+              python scripts/smoke_schema_diff.py
               python scripts/smoke_schema_compare.py
               python scripts/smoke_table_compare.py
               python scripts/smoke_database_compare.py
