@@ -84,6 +84,36 @@ def main() -> int:
                 f"{label} CSV 回读结果不匹配：\n预期：{expected_csv!r}\n实际：{exported_rows!r}"
             )
             print(f"CLI CSV {label}回读校验通过：{len(expected_rows)} 行。")
+
+        invalid_destination = scratch / "无效查询.csv"
+        invalid_result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "sqlite_scout",
+                "query",
+                str(database),
+                'SELECT * FROM "不存在的表"',
+                "--csv",
+                str(invalid_destination),
+            ],
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if invalid_result.returncode == 0:
+            raise RuntimeError("无效查询意外成功。")
+        if "错误：" not in invalid_result.stderr:
+            raise RuntimeError(
+                f"无效查询没有给出中文错误提示：\n{invalid_result.stdout}{invalid_result.stderr}"
+            )
+        if invalid_destination.exists():
+            raise RuntimeError("无效查询意外创建了 CSV 文件。")
+        print("CLI CSV 无效查询中文错误提示校验通过。")
+
     print("SQLite 查询 CSV 导出 smoke test 通过。")
     return 0
 
