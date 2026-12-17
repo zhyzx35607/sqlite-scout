@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import sqlite3
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -19,9 +19,14 @@ def create_database(path: Path, schema: str) -> None:
         connection.executescript(schema)
 
 
-def run_cli(before: Path, after: Path, environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def run_cli(
+    executable: str,
+    before: Path,
+    after: Path,
+    environment: dict[str, str],
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-m", "sqlite_scout", "schema-compare", str(before), str(after)],
+        [executable, "schema-compare", str(before), str(after)],
         cwd=ROOT,
         env=environment,
         capture_output=True,
@@ -43,11 +48,12 @@ def require_unchanged(hashes: dict[Path, bytes], context: str) -> None:
 
 
 def main() -> int:
+    executable = shutil.which("sqlite-scout")
+    require(executable is not None, "找不到 sqlite-scout 控制台命令，请先安装项目：python -m pip install .")
     with tempfile.TemporaryDirectory(prefix="sqlite-scout-schema-diff-") as temporary_directory:
         scratch = Path(temporary_directory)
         environment = os.environ.copy()
         environment["TMPDIR"] = str(scratch)
-        environment["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + environment.get("PYTHONPATH", "")
 
         before, after = scratch / "before.sqlite", scratch / "after.sqlite"
         create_database(before, """
@@ -63,7 +69,7 @@ def main() -> int:
             for path in (before, after)
         }
 
-        difference = run_cli(before, after, environment)
+        difference = run_cli(executable, before, after, environment)
         require(difference.returncode == 0, f"结构比较 CLI 失败：{difference.stderr}")
         for expected in (
             "【新增表】new_orders",
@@ -82,7 +88,7 @@ def main() -> int:
             CREATE TABLE retired_orders (id INTEGER PRIMARY KEY);
         """)
         source_hashes[identical] = hashlib.sha256(identical.read_bytes()).digest()
-        same = run_cli(before, identical, environment)
+        same = run_cli(executable, before, identical, environment)
         require(same.returncode == 0 and "两个数据库的表结构一致" in same.stdout,
                 f"相同结构未得到清晰的中文结果：{same.stdout}{same.stderr}")
         require_unchanged(source_hashes, "比较相同结构时")
@@ -90,8 +96,8 @@ def main() -> int:
         unreadable = scratch / "unreadable.sqlite"
         unreadable.write_text("不是 SQLite 数据库", encoding="utf-8")
         source_hashes[unreadable] = hashlib.sha256(unreadable.read_bytes()).digest()
-        invalid = run_cli(before, unreadable, environment)
-        require(invalid.returncode != 0 and "错误：无法以只读方式打开数据库" in invalid.stderr,
+        invalid = run_cli(executable, before, unreadable, environment)
+        require(invalid.returncode == 2 and "结构比较失败：无法以只读方式打开数据库" in invalid.stderr,
                 f"无法读取的数据库未得到清晰的中文错误：{invalid.stdout}{invalid.stderr}")
         require_unchanged(source_hashes, "读取错误数据库时")
 

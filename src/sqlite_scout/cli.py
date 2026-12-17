@@ -452,7 +452,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _schema_compare(args: argparse.Namespace) -> int:
-    from .schema_compare import compare_databases, format_report, write_csv, write_html
+    from .schema_compare import SchemaCompareError, compare_databases, format_report, write_csv, write_html
 
     source_paths = {
         Path(args.before).expanduser().resolve(),
@@ -465,7 +465,11 @@ def _schema_compare(args: argparse.Namespace) -> int:
         if output_path in source_paths:
             raise ValueError("报告导出路径不能覆盖任一源数据库文件")
 
-    result = compare_databases(args.before, args.after)
+    try:
+        result = compare_databases(args.before, args.after)
+    except SchemaCompareError as exc:
+        print(f"结构比较失败：{exc}", file=sys.stderr)
+        return 2
     print(format_report(result))
     if args.csv:
         path = write_csv(result, args.csv)
