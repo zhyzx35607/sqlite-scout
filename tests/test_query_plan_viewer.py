@@ -3,12 +3,50 @@ import unittest
 
 from sqlite_scout.query_plan_viewer import (
     explain_query_plan,
+    normalize_query_plan_sql,
     query_plan_tree,
     summarize_query_plan,
 )
 
 
 class QueryPlanViewerTests(unittest.TestCase):
+    def test_normalizes_explain_prefixes_and_sql_comments(self):
+        cases = (
+            ("/* leading */ EXPLAIN QUERY PLAN SELECT 1", "SELECT 1", True),
+            ("-- leading\nEXPLAIN /* mid */ QUERY /* mid */ PLAN SELECT 1", "SELECT 1", True),
+            ("\ufeff\n-- leading\nSELECT '-- /*' AS value", "SELECT '-- /*' AS value", False),
+            ('SELECT "-- /*" AS value', 'SELECT "-- /*" AS value', False),
+            ("EXPLAIN SELECT 1", "SELECT 1", True),
+            ("EXPLAIN QUERY PLAN", "", True),
+            ("EXPLAIN", "", True),
+            ("SELECT [identifier]]--comment]", "SELECT [identifier]]", False),
+        )
+
+        for sql, expected_statement, expected_explain in cases:
+            with self.subTest(sql=sql):
+                self.assertEqual(
+                    normalize_query_plan_sql(sql),
+                    (expected_statement, expected_explain),
+                )
+
+    def test_explain_query_plan_rejects_empty_and_comment_only_sql(self):
+        connection = sqlite3.connect(":memory:")
+
+        for sql in ("", " \ufeff ", "/* comment */", "-- comment\n"):
+            with self.subTest(sql=sql):
+                with self.assertRaisesRegex(ValueError, "请输入 SQL 查询"):
+                    explain_query_plan(connection, sql)
+
+    def test_explain_query_plan_accepts_sql_with_existing_explain_prefix(self):
+        connection = sqlite3.connect(":memory:")
+
+        steps = explain_query_plan(
+            connection,
+            "/* leading */ EXPLAIN /* mid */ QUERY /* mid */ PLAN SELECT '-- /*'",
+        )
+
+        self.assertEqual([step["detail"] for step in steps], ["SCAN CONSTANT ROW"])
+
     def test_parameterized_plan_matches_sqlite_and_reports_index_and_temp_sort(self):
         connection = sqlite3.connect(":memory:")
         connection.executescript(

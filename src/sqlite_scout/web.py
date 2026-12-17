@@ -42,7 +42,7 @@ from .duplicate_values import find_duplicate_values
 from .schema_diagram import build_diagram
 from .schema_diagram.render import render_html as render_schema_diagram_html
 from .schema_diagram.render import render_svg as render_schema_diagram_svg
-from .query_plan_viewer import explain_query_plan, summarize_query_plan
+from .query_plan_viewer import explain_query_plan, normalize_query_plan_sql, summarize_query_plan
 from .query_runner import QueryError, QueryHistoryStore, QueryRunner, build_select
 from .table_browser import browse_table as _browse_table
 from .table_browser import build_browse_query as _build_browse_query
@@ -123,53 +123,6 @@ def _decode_record_key(key: dict[str, Any]) -> dict[str, Any]:
     return decoded
 
 
-def _strip_sql_comments(sql: str) -> str:
-    """移除 SQL 注释，但保留字符串和引用标识符中的注释字符。"""
-    output: list[str] = []
-    index = 0
-    while index < len(sql):
-        char = sql[index]
-        following = sql[index + 1] if index + 1 < len(sql) else ""
-        if char == "-" and following == "-":
-            line_ends = [
-                position
-                for position in (sql.find("\n", index + 2), sql.find("\r", index + 2))
-                if position >= 0
-            ]
-            if not line_ends:
-                output.append(" ")
-                break
-            output.append(" ")
-            index = min(line_ends)
-            continue
-        if char == "/" and following == "*":
-            closing = sql.find("*/", index + 2)
-            if closing < 0:
-                output.append(" ")
-                break
-            output.append(" ")
-            index = closing + 2
-            continue
-        if char in ("'", '"', "`", "["):
-            closing = "]" if char == "[" else char
-            output.append(char)
-            index += 1
-            while index < len(sql):
-                quoted_char = sql[index]
-                output.append(quoted_char)
-                index += 1
-                if quoted_char == closing:
-                    if closing != "]" and index < len(sql) and sql[index] == closing:
-                        output.append(sql[index])
-                        index += 1
-                        continue
-                    break
-            continue
-        output.append(char)
-        index += 1
-    return "".join(output).strip()
-
-
 def _read_only_authorizer(action: int, arg1: str | None, arg2: str | None, _db: str | None, _source: str | None) -> int:
     """SQLite 层面的只读白名单，挡住查询语句中隐藏的写操作。"""
 
@@ -187,12 +140,11 @@ def _read_only_authorizer(action: int, arg1: str | None, arg2: str | None, _db: 
 def _validate_read_only(sql: str) -> str:
     """只允许单条查询语句，并挡住可改变状态的 SQL。"""
 
-    cleaned = _strip_sql_comments(sql or "")
+    cleaned, had_explain = normalize_query_plan_sql(sql or "")
     if not cleaned:
         raise ValueError("请输入 SQL 查询。")
 
-    statement = cleaned
-    if not _READ_ONLY_START.match(statement):
+    if not had_explain and not _READ_ONLY_START.match(cleaned):
         raise ValueError("为保护源数据库，只允许 SELECT、WITH、EXPLAIN 或 VALUES 查询。")
     # Keep comments and whitespace intact so SQLite's error offsets still point
     # into the SQL shown in the editor.
@@ -410,16 +362,8 @@ def _query_payload(
         )
         query_plan = None
         if page == 1:
-            plan_statement = _strip_sql_comments(statement)
-            explain_plan_prefix = re.match(
-                r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", plan_statement, flags=re.IGNORECASE
-            )
-            plan_sql = (
-                plan_statement[explain_plan_prefix.end():].strip()
-                if explain_plan_prefix
-                else plan_statement
-            )
-            if plan_sql and not explain_plan_prefix:
+            plan_sql, had_explain = normalize_query_plan_sql(statement)
+            if plan_sql and not had_explain:
                 steps = explain_query_plan(reader.connection, plan_sql, parameters)
                 query_plan = {
                     "steps": steps,
@@ -1360,12 +1304,12 @@ def create_app(db_path: str | Path) -> Flask:
             return jsonify({"error": "查询参数格式无效。"}), 400
         try:
             statement = _validate_read_only(sql)
-            plan_statement = _strip_sql_comments(statement)
-            if re.match(r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", plan_statement, re.IGNORECASE):
+            plan_statement, had_explain = normalize_query_plan_sql(statement)
+            if had_explain:
                 raise ValueError("请输入待分析的 SELECT、WITH 或 VALUES 查询。")
             with _connect(database) as connection:
                 connection.set_authorizer(_read_only_authorizer)
-                steps = explain_query_plan(connection, statement, parameters)
+                steps = explain_query_plan(connection, plan_statement, parameters)
             return jsonify({
                 "sql": statement,
                 "steps": steps,

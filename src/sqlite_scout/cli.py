@@ -899,12 +899,13 @@ def _query(args: argparse.Namespace) -> int:
         with SQLiteReader(args.database) as reader:
             runner = QueryRunner(reader)
             if args.explain or args.explain_only:
-                from .query_plan_viewer import explain_query_plan, format_query_plan
-
-                explain_prefix = re.match(
-                    r"^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+", statement, flags=re.IGNORECASE
+                from .query_plan_viewer import (
+                    explain_query_plan,
+                    format_query_plan,
+                    normalize_query_plan_sql,
                 )
-                plan_statement = statement[explain_prefix.end():] if explain_prefix else statement
+
+                plan_statement, _had_explain = normalize_query_plan_sql(statement)
                 plan = explain_query_plan(reader.connection, plan_statement, parameters)
                 print("查询计划：")
                 print(format_query_plan(plan))

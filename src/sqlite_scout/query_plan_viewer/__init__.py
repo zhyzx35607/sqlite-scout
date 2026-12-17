@@ -26,6 +26,80 @@ _VIRTUAL_TABLE_USAGE = re.compile(
 _SUBQUERY_TARGET = re.compile(r"^(?:SUBQUERY\s+\S+|\(SUBQUERY-\d+\))$", re.IGNORECASE)
 _MATERIALIZED_TARGET = re.compile(r"^MATERIALIZE\s+(.+)$", re.IGNORECASE)
 _LEFT_JOIN_SUFFIX = re.compile(r"\s+LEFT-JOIN$", re.IGNORECASE)
+_EXPLAIN_PREFIX = re.compile(
+    r"EXPLAIN(?:\s+QUERY\s+PLAN)?(?:\s+|$)", re.IGNORECASE
+)
+
+
+def _comment_free_sql(sql: str) -> str:
+    """返回等长的无注释 SQL，保留字符串和引用标识符内容。"""
+
+    output: list[str] = []
+    index = 0
+    while index < len(sql):
+        char = sql[index]
+        following = sql[index + 1] if index + 1 < len(sql) else ""
+        if char == "-" and following == "-":
+            output.extend("  ")
+            index += 2
+            while index < len(sql) and sql[index] not in "\r\n":
+                output.append(" ")
+                index += 1
+            continue
+        if char == "/" and following == "*":
+            output.extend("  ")
+            index += 2
+            while index < len(sql):
+                if sql[index : index + 2] == "*/":
+                    output.extend("  ")
+                    index += 2
+                    break
+                output.append("\n" if sql[index] in "\r\n" else " ")
+                index += 1
+            continue
+        if char in ("'", '"', "`", "["):
+            closing = "]" if char == "[" else char
+            output.append(char)
+            index += 1
+            while index < len(sql):
+                quoted_char = sql[index]
+                output.append(quoted_char)
+                index += 1
+                if quoted_char == closing:
+                    if closing != "]" and index < len(sql) and sql[index] == closing:
+                        output.append(sql[index])
+                        index += 1
+                        continue
+                    break
+            continue
+        output.append(char)
+        index += 1
+    return "".join(output)
+
+
+def _strip_sql_comments(sql: str) -> str:
+    """移除 SQL 注释，但保留字符串和引用标识符中的注释字符。"""
+
+    return _comment_free_sql(sql).strip().lstrip("\ufeff").strip()
+
+
+def normalize_query_plan_sql(sql: str) -> tuple[str, bool]:
+    """归一化查询计划输入并返回 ``(查询主体, 是否带 EXPLAIN)``。"""
+
+    if not isinstance(sql, str):
+        raise TypeError("SQL 查询必须是文本")
+    comment_free = _comment_free_sql(sql)
+    leading = re.match(r"(?:\ufeff|\s)*", comment_free)
+    start = leading.end() if leading else 0
+    candidate = comment_free[start:]
+    original_candidate = sql[start:]
+    explain_prefix = _EXPLAIN_PREFIX.match(candidate)
+    if explain_prefix is None:
+        statement = _strip_sql_comments(original_candidate)
+        return statement, False
+    body_start = explain_prefix.end()
+    statement = _strip_sql_comments(original_candidate[body_start:])
+    return statement, True
 
 
 def explain_query_plan(
@@ -37,7 +111,7 @@ def explain_query_plan(
 
     函数只解释 SQL，不读取查询结果。参数按查询笔记约定使用 SQLite 命名参数。
     """
-    statement = sql.strip()
+    statement, _had_explain = normalize_query_plan_sql(sql)
     if not statement:
         raise ValueError("请输入 SQL 查询")
     bound_parameters = validate_parameters(statement, parameters)
@@ -288,6 +362,7 @@ def _explain_other_detail(detail: str) -> str:
 __all__ = [
     "explain_query_plan",
     "format_query_plan",
+    "normalize_query_plan_sql",
     "query_plan_tree",
     "summarize_query_plan",
 ]

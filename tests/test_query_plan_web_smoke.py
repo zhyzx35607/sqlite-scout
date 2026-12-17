@@ -68,6 +68,55 @@ class QueryPlanWebSmokeTests(unittest.TestCase):
                     1000,
                 )
 
+    def test_api_rejects_existing_explain_prefix_and_empty_sql(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "orders.sqlite"
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE orders (order_id INTEGER)")
+                connection.execute("INSERT INTO orders VALUES (1)")
+
+            client = create_app(database).test_client()
+            rejected_sql = (
+                "/* leading */ EXPLAIN /* mid */ QUERY /* mid */ PLAN "
+                "SELECT * FROM orders"
+            )
+
+            response = client.post(
+                "/api/query-plan",
+                json={"sql": rejected_sql},
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("待分析", response.get_json()["error"])
+
+            for sql in ("", "/* comment */", "-- comment\n"):
+                with self.subTest(sql=sql):
+                    response = client.post("/api/query-plan", json={"sql": sql})
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn("请输入 SQL 查询", response.get_json()["error"])
+
+    def test_api_returns_original_sql_and_reports_parameter_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "orders.sqlite"
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE orders (order_id INTEGER, customer_id INTEGER)")
+                connection.execute("INSERT INTO orders VALUES (1, 37)")
+
+            client = create_app(database).test_client()
+            sql = "\ufeff/* leading */ SELECT order_id FROM orders WHERE customer_id = :customer_id"
+            response = client.post(
+                "/api/query-plan",
+                json={"sql": sql, "parameters": {"customer_id": 37}},
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            self.assertEqual(response.get_json()["sql"], sql)
+
+            response = client.post(
+                "/api/query-plan",
+                json={"sql": sql, "parameters": {}},
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.get_json()["error"], "请填写查询参数：customer_id")
+
 
 if __name__ == "__main__":
     unittest.main()

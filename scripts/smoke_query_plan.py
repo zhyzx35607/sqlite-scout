@@ -107,16 +107,19 @@ def assert_database_unchanged(database: Path, label: str, action: Callable[[], R
     return result
 
 
-def cli_query(database: Path, sql: str = SQL) -> subprocess.CompletedProcess[str]:
+def cli_query(
+    database: Path,
+    sql: str = SQL,
+    *,
+    environment: dict[str, str],
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             sys.executable, "-m", "sqlite_scout", "query", str(database), sql,
             "--param", "customer_id=37", "--explain",
         ],
         cwd=ROOT,
-        env=os.environ | {"PYTHONPATH": os.pathsep.join(
-            part for part in (str(ROOT / "src"), os.environ.get("PYTHONPATH", "")) if part
-        )},
+        env=environment,
         capture_output=True,
         text=True,
     )
@@ -201,7 +204,9 @@ def main() -> int:
                 assert "orders" in before["summary"]["scanned_tables"]
 
                 cli_scan = assert_database_unchanged(
-                    database, "CLI 读取无索引计划", lambda: cli_query(database)
+                    database,
+                    "CLI 读取无索引计划",
+                    lambda: cli_query(database, environment=environment),
                 )
                 assert cli_scan.returncode == 0, cli_scan.stderr
                 assert "SCAN orders" in cli_scan.stdout and "全表扫描：orders" in cli_scan.stdout
@@ -241,7 +246,9 @@ def main() -> int:
                 assert "syntax" in json.loads(web_error[1].decode("utf-8"))["error"].lower()
 
                 cli_error = assert_database_unchanged(
-                    database, "CLI 报告语法错误", lambda: cli_query(database, INVALID_SQL)
+                    database,
+                    "CLI 报告语法错误",
+                    lambda: cli_query(database, INVALID_SQL, environment=environment),
                 )
                 assert cli_error.returncode != 0, cli_error.stdout
                 assert "syntax" in (cli_error.stdout + cli_error.stderr).lower()
@@ -273,7 +280,9 @@ def main() -> int:
                 assert "idx_orders_customer_id" in after["summary"]["indexes"]
 
                 cli = assert_database_unchanged(
-                    database, "CLI 读取有索引计划", lambda: cli_query(database)
+                    database,
+                    "CLI 读取有索引计划",
+                    lambda: cli_query(database, environment=environment),
                 )
                 assert cli.returncode == 0, cli.stderr
                 assert "使用索引：idx_orders_customer_id" in cli.stdout
