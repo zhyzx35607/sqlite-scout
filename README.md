@@ -685,6 +685,26 @@ FROM orders
 WHERE customer_id = :customer_id;
 ```
 
+### CLI 入口用法与异常处理
+
+CLI 的基本格式是 `sqlite-scout query <数据库路径> '<SQL>' [选项]`。例如，使用 `customer_id` 参数查看计划并执行只读查询：
+
+```bash
+sqlite-scout query examples/query_plan/orders.sqlite \
+  "SELECT order_id, customer_name, total_amount FROM orders WHERE customer_id = :customer_id" \
+  --param customer_id=37 --explain
+```
+
+`--param 名称=JSON值` 可重复，用于绑定 SQL 中的命名参数；数字、浮点数和 `null` 按 JSON 解析，字符串可直接作为值传入。`--explain` 会先输出计划，再执行查询并显示结果；`--explain-only` 只生成计划，不执行原 SQL、不显示结果，也不记录查询历史。例如，分析写入语句时使用：
+
+```bash
+sqlite-scout query examples/query_plan/orders.sqlite \
+  "UPDATE orders SET total_amount = 0 WHERE customer_id = :customer_id" \
+  --param customer_id=37 --explain-only
+```
+
+SQL 有效但没有匹配行时，`--explain` 仍会显示查询计划，结果区显示 `（无数据）`，命令以成功状态结束；这表示查询结果为空，不是计划生成失败。`--explain-only` 本来就不会执行查询，因此不会显示结果。若 SQL 语法错误、表或字段不存在，或命名参数绑定不正确，CLI 会输出 `错误：...` 并以非零状态退出，不会返回可用的查询结果；请根据错误信息修正 SQL 或 `--param` 后重新运行。例如 `SELECTE ...` 会提示 `错误：near "SELECTE": syntax error`。
+
 结果树中可以展开步骤查看 SQLite 原始文本；`SCAN` 会标出扫描目标，`SEARCH` 会显示 SQLite 实际使用的索引名称。修改参数后再次运行查询或查看计划，会按新参数重新分析。计划反映 SQLite 为当前 SQL 选择的步骤，不是实际耗时或性能测量，也不会自动改写查询。SQLite 的计划选择会受版本、表结构和统计信息影响，因此应以页面展示的原始计划为准。
 
 也可以在 CLI 查询后添加 `--explain` 查看计划，并用重复的 `--param 名称=JSON值` 绑定命名参数。下面使用同一张订单表和同一条参数查询，对比创建 `customer_id` 索引前后的结果。命令会在系统临时目录中创建独立数据库，不会覆盖仓库内的示例文件：
