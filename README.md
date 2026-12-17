@@ -323,15 +323,15 @@ python scripts/smoke_schema_reference_export.py
 sqlite-scout open examples/related_rows/shop.db
 ```
 
-## 一键生成 Markdown 与 Mermaid 结构报告
+## 查看表结构并生成 Mermaid 关系图
 
-`schema-report` 从已有 SQLite 文件生成可保存到项目文档中的结构报告，列出全部用户表、字段名、声明类型、可空性、主键（PK）顺序、默认值、索引及外键映射。索引包含名称、唯一性和字段；外键包含来源字段、目标表与字段，以及删除、更新动作。只读取数据库声明的关系，不会根据字段名猜测外键，也不会读取或导出表内记录。
+`schema-map` 从已有 SQLite 文件列出全部用户表、字段名、声明类型、可空性、主键（PK）顺序、默认值、索引及外键映射，并生成 Mermaid 关系图。索引包含名称、唯一性和字段；外键包含来源字段、目标表与字段，以及删除、更新动作。命令只读取数据库声明的关系，不会根据字段名猜测外键，也不会读取或导出表内记录。旧命令 `schema-report` 仍可用，与 `schema-map` 完全兼容。
 
 先按[安装与第一次运行](#安装与第一次运行)执行 `python -m pip install .`。下面整段命令可直接复制：它在 `$TMPDIR`（未设置时使用 `/tmp`）中新建独立目录，创建一个包含两张表、索引和外键的真实 SQLite 演示库，再通过正式 CLI 生成报告。创建演示库是示例准备步骤；之后的报告命令只读源库，不会插入记录或修改结构。
 
 ```bash
-schema_report_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-schema-report.XXXXXX")"
-python - "$schema_report_dir/shop.sqlite" <<'PY'
+schema_map_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-schema-map.XXXXXX")"
+python - "$schema_map_dir/shop.sqlite" <<'PY'
 import sqlite3
 import sys
 
@@ -354,19 +354,19 @@ with sqlite3.connect(sys.argv[1]) as connection:
 PY
 
 # 默认将包含 Mermaid 代码块的 Markdown 报告写到标准输出。
-sqlite-scout schema-report "$schema_report_dir/shop.sqlite"
+sqlite-scout schema-map "$schema_map_dir/shop.sqlite"
 
 # 保存完整 Markdown 报告和独立 Mermaid 文件。
-sqlite-scout schema-report "$schema_report_dir/shop.sqlite" \
-  --format markdown -o "$schema_report_dir/schema-report.md"
-sqlite-scout schema-report "$schema_report_dir/shop.sqlite" \
-  --format mermaid -o "$schema_report_dir/schema-report.mmd"
+sqlite-scout schema-map "$schema_map_dir/shop.sqlite" \
+  --format markdown -o "$schema_map_dir/schema-map.md"
+sqlite-scout schema-map "$schema_map_dir/shop.sqlite" \
+  --format mermaid -o "$schema_map_dir/schema-map.mmd"
 ```
 
 完整命令格式如下；`DATABASE` 替换为已有数据库路径，`PATH` 替换为报告文件路径：
 
 ```text
-sqlite-scout schema-report DATABASE [--format markdown|mermaid] [-o PATH|-]
+sqlite-scout schema-map DATABASE [--format markdown|mermaid] [-o PATH|-]
 ```
 
 省略 `--format` 时使用 `markdown`；省略 `-o` 或指定 `-o -` 时输出正文到标准输出，方便管道或重定向。指定 `-o PATH` 时写入 UTF-8 文件，并提示报告的绝对路径。文件扩展名不会自动选择格式，生成 `.mmd` 时请显式指定 `--format mermaid`。
@@ -393,7 +393,7 @@ Markdown 报告中 `orders` 的字段信息如下（节选）：
 网页启动沿用现有的 `open` 命令。保持上面的终端变量后执行：
 
 ```bash
-sqlite-scout open "$schema_report_dir/shop.sqlite" \
+sqlite-scout open "$schema_map_dir/shop.sqlite" \
   --host 127.0.0.1 --port 8765 --no-browser
 ```
 
@@ -888,7 +888,8 @@ sqlite-scout table-compare --help
 sqlite-scout table-data-diff --help
 sqlite-scout schema-compare --help
 sqlite-scout schema-diagram --help
-sqlite-scout schema-report --help
+sqlite-scout schema-map --help
+sqlite-scout schema-report --help  # 兼容旧命令
 sqlite-scout chart --help
 sqlite-scout catalog --help
 ```

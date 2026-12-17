@@ -192,8 +192,9 @@ def build_parser() -> argparse.ArgumentParser:
     catalog.add_argument("--markdown", metavar="文件", help="将说明书导出为 Markdown；使用 - 可写入标准输出")
 
     schema_report = subparsers.add_parser(
-        "schema-report",
-        help="只读生成 Markdown 结构报告或 Mermaid 关系图",
+        "schema-map",
+        aliases=["schema-report"],
+        help="查看 SQLite 表结构并导出 Mermaid 关系图",
         description="只读提取 SQLite 表、字段、主键、索引和外键，生成包含 Mermaid 关系图的 Markdown 报告或独立 Mermaid 文本。",
     )
     schema_report.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
@@ -406,7 +407,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _duplicate_values(args)
         if args.command in {"catalog", "schema-catalog", "data-dictionary", "dictionary"}:
             return _schema_catalog(args)
-        if args.command == "schema-report":
+        if args.command in {"schema-map", "schema-report"}:
             return _schema_report(args)
         if args.command == "query-notebook":
             return _query_notebook(args)

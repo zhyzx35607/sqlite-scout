@@ -68,13 +68,17 @@ def _column_row(markdown: str, table_name: str, column_name: str) -> str:
     )
 
 
-def _run_cli(database: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+def _run_cli(
+    database: Path,
+    *arguments: str,
+    command: str = "schema-report",
+) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join(
         part for part in (str(ROOT / "src"), environment.get("PYTHONPATH", "")) if part
     )
     return subprocess.run(
-        [sys.executable, "-m", "sqlite_scout", "schema-report", str(database), *arguments],
+        [sys.executable, "-m", "sqlite_scout", command, str(database), *arguments],
         cwd=ROOT,
         env=environment,
         capture_output=True,
@@ -151,6 +155,9 @@ class SchemaReportTests(unittest.TestCase):
             markdown = _run_cli(database)
             self.assertEqual(markdown.returncode, 0, markdown.stderr)
             self.assertIn("```mermaid", markdown.stdout)
+            schema_map = _run_cli(database, command="schema-map")
+            self.assertEqual(schema_map.returncode, 0, schema_map.stderr)
+            self.assertEqual(schema_map.stdout, markdown.stdout)
             mermaid = _run_cli(database, "--format", "mermaid")
             self.assertEqual(mermaid.returncode, 0, mermaid.stderr)
             self.assertTrue(mermaid.stdout.startswith("erDiagram"))
