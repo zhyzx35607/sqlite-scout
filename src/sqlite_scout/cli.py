@@ -390,6 +390,15 @@ def build_parser() -> argparse.ArgumentParser:
     diagram.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
     diagram.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
     diagram.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
+
+    table_json = subparsers.add_parser(
+        "export-table-json",
+        help="将 SQLite 指定表导出为 JSON 文件",
+        description="将指定 SQLite 表的全部记录导出为 UTF-8 JSON 数组，保留字段名；空表导出为 []。",
+    )
+    table_json.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    table_json.add_argument("table", metavar="表名", help="要导出的表名")
+    table_json.add_argument("output", metavar="输出文件", help="JSON 文件保存路径")
     return parser
 
 
@@ -436,6 +445,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _schema_compare(args)
         if args.command in {"关系图", "diagram", "schema-diagram"}:
             return _relationship_diagram(args)
+        if args.command == "export-table-json":
+            return _export_table_json(args)
         if args.command == "demo":
             database = Path(args.database) if args.database else Path("examples") / "shop.sqlite"
             path = create_demo_database(database)
@@ -1315,6 +1326,17 @@ def _ensure_export_does_not_overwrite_database(database: str | Path, destination
         destination_path.exists() and os.path.samefile(destination_path, database_path)
     ):
         raise ValueError("导出路径不能覆盖源数据库文件")
+
+
+def _export_table_json(args: argparse.Namespace) -> int:
+    destination = Path(args.output).expanduser().resolve()
+    with SQLiteReader(args.database) as reader:
+        row_count = reader.export_table_json(args.table, destination)
+    if row_count == 0:
+        print(f"表“{args.table}”为空，已导出空数组：{destination}")
+    else:
+        print(f"已将表“{args.table}”的 {row_count} 行导出为 JSON：{destination}")
+    return 0
 
 
 def _query_descriptions(specifications: Sequence[str]) -> dict[str, str]:

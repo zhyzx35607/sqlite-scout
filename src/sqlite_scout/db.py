@@ -4,10 +4,14 @@
 """
 from __future__ import annotations
 
+import base64
 import csv
 import io
+import json
+import os
 import re
 import sqlite3
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -107,6 +111,76 @@ class SQLiteReader:
         except sqlite3.Error as exc:
             raise DatabaseError(f"读取数据失败：{exc}") from exc
         return QueryResult([str(col[0]) for col in (cur.description or [])], rows)
+
+    def export_table_json(self, table: str, destination: str | Path) -> int:
+        """将用户表导出为 UTF-8 JSON 数组，返回导出的数据行数。"""
+        self._identifier(table)
+        try:
+            row = self.connection.execute(
+                """SELECT name FROM sqlite_master
+                   WHERE type = 'table' AND name = ? COLLATE NOCASE
+                     AND name NOT GLOB 'sqlite_*'""",
+                (table,),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise DatabaseError(f"检查表失败：{exc}") from exc
+        if row is None:
+            raise DatabaseError(f"找不到用户表：{table}")
+
+        name = self._identifier(str(row[0]))
+        try:
+            cursor = self.connection.execute(f"SELECT * FROM {name}")
+        except sqlite3.Error as exc:
+            raise DatabaseError(f"读取表数据失败：{exc}") from exc
+
+        columns = [str(column[0]) for column in (cursor.description or [])]
+        row_count = 0
+        temporary_path: Path | None = None
+        try:
+            path = Path(destination).expanduser().resolve()
+            if path == self.path or (
+                path.exists() and os.path.samefile(path, self.path)
+            ):
+                raise DatabaseError("导出路径不能覆盖源数据库文件")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                newline="\n",
+                dir=path.parent,
+                prefix=f".{path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temporary_path = Path(handle.name)
+                handle.write("[")
+                first_row = True
+                while rows := cursor.fetchmany(500):
+                    for values in rows:
+                        record = {
+                            column: (
+                                {"$type": "blob", "base64": base64.b64encode(value).decode("ascii")}
+                                if isinstance(value, bytes) else value
+                            )
+                            for column, value in zip(columns, values)
+                        }
+                        if not first_row:
+                            handle.write(",\n")
+                        json.dump(record, handle, ensure_ascii=False, allow_nan=False)
+                        first_row = False
+                        row_count += 1
+                handle.write("]\n")
+            os.replace(temporary_path, path)
+            temporary_path = None
+        except sqlite3.Error as exc:
+            raise DatabaseError(f"读取表数据失败：{exc}") from exc
+        except (OSError, TypeError, ValueError) as exc:
+            raise DatabaseError(f"写入 JSON 文件失败：{exc}") from exc
+        finally:
+            cursor.close()
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+        return row_count
 
     def run_query(
         self,
