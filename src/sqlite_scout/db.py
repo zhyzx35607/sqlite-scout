@@ -94,6 +94,10 @@ class SQLiteReader:
                 "notnull": bool(row[3]),
                 "default": row[4],
                 "pk": bool(row[5]),
+                # PRAGMA table_info reports the declared position of a column
+                # within a composite primary key. Preserve it separately from
+                # the public boolean marker so callers can retain PK order.
+                "pk_order": int(row[5]),
             }
             for row in rows
         ]

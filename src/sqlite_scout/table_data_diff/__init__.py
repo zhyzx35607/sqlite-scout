@@ -25,7 +25,7 @@ def describe_database(database: str | Path) -> dict[str, Any]:
                         "columns": [column["name"] for column in columns],
                         "primary_key": [
                             column["name"]
-                            for column in sorted(columns, key=lambda item: item["pk"])
+                            for column in sorted(columns, key=lambda item: item["pk_order"])
                             if column["pk"]
                         ],
                     }
@@ -40,15 +40,17 @@ def compare_tables(
     after: str | Path,
     before_table: str,
     after_table: str,
-    keys: str | Sequence[str],
+    keys: str | Sequence[str] | None = None,
     columns: str | Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """比较两个数据库中的表并返回新增、删除和修改记录。
+    """按两侧同名表显式声明的主键比较并返回数据差异。
 
-    匹配键须为两表共有字段，并且每行都非 NULL、非空且唯一。未指定
-    ``compare_columns`` 时，比较所有共有的非键字段；指定时只比较所选
-    的共有字段。普通字段中的 NULL 与 NULL 相等，NULL 与其他值不同。
-    数据库以只读模式打开，比较过程不会更改源文件。
+    两表必须有相同且顺序一致的主键，并且字段名集合一致。传入的
+    ``keys`` 省略时自动使用声明主键，传入时必须按声明顺序完整列出该
+    主键。主键值不能为 NULL，但可以为空串，且每个主键元组须唯一。两侧字段
+    名集合及 SQLite 类型亲和性必须一致。未指定 ``columns`` 时，比较除
+    主键外的所有字段；指定时只比较所选字段。NULL 与空串始终作为不同值
+    处理。数据库以只读模式打开，比较过程不会更改源文件。
     """
     keys = _normalize_columns(keys)
     selected_columns = None if columns is None else _normalize_columns(columns)
@@ -56,9 +58,11 @@ def compare_tables(
         raise TableDataDiffError("请选择有效的变化前表名。")
     if not _valid_identifier(after_table):
         raise TableDataDiffError("请选择有效的变化后表名。")
-    if not keys:
-        raise TableDataDiffError("请选择至少一个比较键字段。")
-    if len(set(keys)) != len(keys):
+    if before_table != after_table:
+        raise TableDataDiffError(
+            "当前仅支持比较同名表；请在变化前和变化后数据库中选择同名表。"
+        )
+    if keys is not None and len(set(keys)) != len(keys):
         raise TableDataDiffError("比较键中不能重复指定同一字段。")
     if selected_columns is not None and len(set(selected_columns)) != len(selected_columns):
         raise TableDataDiffError("参与比较的字段中不能重复选择同一字段。")
@@ -72,22 +76,98 @@ def compare_tables(
             if after_table not in after_names:
                 raise TableDataDiffError(f"变化后数据库中找不到表「{after_table}」。")
 
-            before_columns = [item["name"] for item in before_reader.table_info(before_table)]
-            after_columns = [item["name"] for item in after_reader.table_info(after_table)]
+            before_info = before_reader.table_info(before_table)
+            after_info = after_reader.table_info(after_table)
+            before_columns = [item["name"] for item in before_info]
+            after_columns = [item["name"] for item in after_info]
             before_set, after_set = set(before_columns), set(after_columns)
-            common_columns = [name for name in before_columns if name in after_set]
-            missing_keys = [name for name in keys if name not in before_set or name not in after_set]
-            if missing_keys:
+            before_primary_key = _primary_key(before_info)
+            after_primary_key = _primary_key(after_info)
+            if not before_primary_key or not after_primary_key:
+                missing_sides = []
+                if not before_primary_key:
+                    missing_sides.append("变化前")
+                if not after_primary_key:
+                    missing_sides.append("变化后")
                 raise TableDataDiffError(
-                    "比较键必须是两张表共有的字段；找不到：" + "、".join(missing_keys) + "。"
+                    "表「"
+                    + before_table
+                    + "」的"
+                    + "和".join(missing_sides)
+                    + "数据库未声明主键；当前仅支持按显式主键比较，请重新选择比较表。"
                 )
+
+            if before_primary_key != after_primary_key:
+                raise TableDataDiffError(
+                    "两侧表的主键字段或复合主键顺序不一致；当前仅支持主键字段及顺序完全一致的表。"
+                    f"变化前主键：{_format_columns(before_primary_key)}；"
+                    f"变化后主键：{_format_columns(after_primary_key)}。"
+                )
+            if keys is None:
+                keys = before_primary_key
+            elif not keys:
+                raise TableDataDiffError("比较键不能为空；省略 keys 时将自动使用显式主键。")
+            elif keys != before_primary_key:
+                raise TableDataDiffError(
+                    "比较键必须完整且按顺序等于两侧表显式声明的主键；"
+                    f"当前主键为：{_format_columns(before_primary_key)}。"
+                    "当前不支持使用其他唯一字段或主键子集匹配。"
+                )
+
+            before_only = [name for name in before_columns if name not in after_set]
+            after_only = [name for name in after_columns if name not in before_set]
+            if before_only or after_only:
+                details = []
+                if before_only:
+                    details.append("仅变化前存在：" + "、".join(before_only))
+                if after_only:
+                    details.append("仅变化后存在：" + "、".join(after_only))
+                raise TableDataDiffError(
+                    "两侧表的字段集合不一致；当前仅支持字段名集合完全一致的表。"
+                    + "；".join(details)
+                    + "。"
+                )
+
+            incompatible_key_types = []
+            incompatible_types = []
+            after_type_by_name = {column["name"]: column["type"] for column in after_info}
+            for column in before_info:
+                name = column["name"]
+                before_type = str(column["type"] or "").strip()
+                after_type = str(after_type_by_name[name] or "").strip()
+                before_affinity = _type_affinity(before_type)
+                after_affinity = _type_affinity(after_type)
+                if before_affinity != after_affinity:
+                    detail = (
+                        f"{name}（变化前 {before_type or '未声明'}，"
+                        f"变化后 {after_type or '未声明'}）"
+                    )
+                    if name in before_primary_key:
+                        incompatible_key_types.append(detail)
+                    else:
+                        incompatible_types.append(detail)
+            if incompatible_key_types:
+                raise TableDataDiffError(
+                    "两侧表的主键字段类型亲和性不兼容；"
+                    "当前仅支持主键字段的 SQLite 类型亲和性一致。"
+                    + "不兼容主键字段："
+                    + "、".join(incompatible_key_types)
+                    + "。"
+                )
+            if incompatible_types:
+                raise TableDataDiffError(
+                    "两侧表存在 SQLite 类型亲和性不兼容的字段；当前仅支持同名字段类型亲和性一致的表。"
+                    + "不兼容字段："
+                    + "、".join(incompatible_types)
+                    + "。"
+                )
+
+            common_columns = before_columns
 
             if selected_columns is None:
                 compared = [name for name in common_columns if name not in keys]
             else:
-                missing_columns = [
-                    name for name in selected_columns if name not in before_set or name not in after_set
-                ]
+                missing_columns = [name for name in selected_columns if name not in before_set]
                 if missing_columns:
                     raise TableDataDiffError(
                         "参与比较的字段必须是两张表共有的字段；找不到："
@@ -120,9 +200,37 @@ def compare_tables(
         raise TableDataDiffError(str(exc)) from exc
 
 
-def _normalize_columns(columns: str | Sequence[str]) -> list[str]:
+def _normalize_columns(columns: str | Sequence[str] | None) -> list[str] | None:
+    if columns is None:
+        return None
     values = [columns] if isinstance(columns, str) else list(columns)
     return [str(value).strip() for value in values if str(value).strip()]
+
+
+def _primary_key(columns: list[dict[str, Any]]) -> list[str]:
+    return [
+        column["name"]
+        for column in sorted(columns, key=lambda item: item["pk_order"])
+        if column["pk"]
+    ]
+
+
+def _format_columns(columns: list[str]) -> str:
+    return "、".join(columns) if columns else "（无）"
+
+
+def _type_affinity(declared_type: str) -> str:
+    """Return SQLite's affinity category for a declared column type."""
+    normalized = declared_type.upper()
+    if "INT" in normalized:
+        return "INTEGER"
+    if any(marker in normalized for marker in ("CHAR", "CLOB", "TEXT")):
+        return "TEXT"
+    if not normalized or "BLOB" in normalized:
+        return "BLOB"
+    if any(marker in normalized for marker in ("REAL", "FLOA", "DOUB")):
+        return "REAL"
+    return "NUMERIC"
 
 
 def _valid_identifier(value: str) -> bool:
@@ -144,13 +252,13 @@ def _index_rows(
     indexed = {}
     for row in rows:
         value = tuple(row[name] for name in keys)
-        if any(part is None or part == "" or part == b"" for part in value):
+        if any(item is None for item in value):
             raise TableDataDiffError(
-                f"{side}表「{table}」的比较键含 NULL 或空值，无法可靠对应记录；请更换比较键。"
+                f"{side}表「{table}」存在 NULL 主键值，无法唯一对应记录；请补全主键值。"
             )
         if value in indexed:
             raise TableDataDiffError(
-                f"{side}表「{table}」的比较键不唯一，无法对应记录；请重新选择比较键。"
+                f"{side}表「{table}」存在重复的主键值，无法唯一对应记录；请检查主键数据。"
             )
         indexed[value] = row
     return indexed
