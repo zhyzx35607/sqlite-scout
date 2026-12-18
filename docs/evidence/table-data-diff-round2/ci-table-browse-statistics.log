@@ -1,0 +1,20 @@
+$ python scripts/smoke_table_browser.py
+$ python scripts/smoke_table_json_export.py
+$ python examples/data_profile/smoke.py
+$ python scripts/smoke_column_profile.py
+$ python scripts/smoke_duplicate_values.py
+通过：真实 SQLite 表格浏览、筛选、排序、保存视图重启恢复、重命名、删除和 CSV 导出。
+表 JSON 导出 smoke test 通过：3 行（含 BLOB）、空表 0 行；不存在的表中文错误及非法输出路径失败校验通过。
+字段分析 CLI、网页、CSV 与数据库只读性检查通过。
+字段分析通过：8 行、7 个非空值、1 个空值，常见值按频次排序。
+空表场景通过：CLI 以中文报告 0 行及零空值比例。
+帮助场景通过：column-profile --help 展示命令参数。
+缺失表场景通过：CLI 返回中文错误且不修改源数据库。
+非法参数场景通过：不存在字段及非正整数、非整数 --top 均返回错误。
+SQLite Scout 字段分析命令冒烟测试通过。
+重复值场景通过：same=3、other=2、NULL=2，样例和 CSV 正确。
+非重复值场景通过：CLI 正确报告没有重复值。
+空表场景通过：CLI 正确报告表为空。
+SQLite Scout duplicate-values CLI smoke test 通过。
+
+退出码：0

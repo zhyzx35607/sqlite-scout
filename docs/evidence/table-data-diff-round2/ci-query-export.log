@@ -1,0 +1,86 @@
+$ python scripts/smoke_query_export.py
+$ python scripts/smoke_query_csv_export.py
+$ python scripts/smoke_saved_queries.py
+$ python scripts/smoke_query_notebook.py
+$ python scripts/smoke_query_plan.py
+$ python scripts/smoke_query_plan_view.py
+$ python scripts/smoke_query_plan_reader.py
+$ python scripts/smoke_query_charts.py
+CLI CSV 导出通过：3 条记录，文件：查询结果.csv
+CLI JSON 导出通过：3 条记录，文件：查询结果.json
+CLI CSV 导出通过：3 条记录，文件：查询结果-带表头.csv
+CLI CSV 导出通过：3 条记录，文件：查询结果-无表头.csv
+CLI CSV 导出通过：0 条记录，文件：空查询结果.csv
+CLI JSON 导出通过：0 条记录，文件：空查询结果.json
+CLI CSV 导出通过：0 条记录，文件：空查询结果-带表头.csv
+CLI CSV 导出通过：0 条记录，文件：空查询结果-无表头.csv
+SQLite 查询 CSV/JSON smoke test 通过。
+CLI CSV 完整结果回读校验通过：3 行。
+CLI CSV 空结果回读校验通过：0 行。
+CLI CSV 无效查询中文错误提示校验通过。
+SQLite 查询 CSV 导出 smoke test 通过。
+具名查询保存、重启加载、编辑、执行和删除均通过。
+执行结果仅包含：周宁；临时源数据库保持不变。
+通过：真实网页与安装后的 CLI 覆盖查询增删改复制、说明重开、绑定参数、三页分页、只读拒绝和一致 CSV；笔记与源数据库分开保存且源库未变化。
+通过：真实 CLI 与网页入口覆盖无索引、有索引、命名参数和语法错误计划。
+只读证据：每次计划/错误分析调用前后，SQLite 表结构与业务数据快照完全一致。
+通过：真实 CLI 显示无索引全表扫描及有索引检索计划（含 SQLite 原始 detail）。
+只读证据：--explain-only 分析 UPDATE 前后业务数据及查询历史均未变化。
+错误：查询计划命令只支持只读 SQL，不能分析写入语句
+$ /data/factory-workspaces/auto-20261218-sqlite-offline-diff-review/.tmp/round2-venv/bin/python -m sqlite_scout query-plan /data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/products.sqlite /data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/scan.sql
+退出状态：0
+SQLite 原始查询计划：
+id	parent	notused	detail
+2	0	0	SCAN products
+
+中文解读：
+- SCAN 全表扫描 products，是否合适取决于查询和数据规模
+$ /data/factory-workspaces/auto-20261218-sqlite-offline-diff-review/.tmp/round2-venv/bin/python -m sqlite_scout query-plan /data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/products.sqlite /data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/indexed.sql
+退出状态：0
+SQLite 原始查询计划：
+id	parent	notused	detail
+3	0	0	SEARCH products USING INDEX idx_products_category (category=?)
+
+中文解读：
+- SEARCH 使用索引 idx_products_category 检索 products
+$ /data/factory-workspaces/auto-20261218-sqlite-offline-diff-review/.tmp/round2-venv/bin/python -m sqlite_scout query-plan /data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/products.sqlite /data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/sort.sql --markdown /data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/sort-plan.md
+退出状态：0
+SQLite 原始查询计划：
+id	parent	notused	detail
+3	0	0	SCAN products
+10	0	0	USE TEMP B-TREE FOR ORDER BY
+
+中文解读：
+- SCAN 全表扫描 products，是否合适取决于查询和数据规模
+- 使用临时 B 树排序结果
+
+已导出查询计划 Markdown：/data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/sort-plan.md
+Markdown 导出文件：/data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/sort-plan.md
+# SQLite 查询计划
+
+## SQL
+
+```sql
+SELECT code, score FROM products ORDER BY score DESC, code;
+```
+
+## SQLite 原始计划
+
+```text
+id	parent	notused	detail
+3	0	0	SCAN products
+10	0	0	USE TEMP B-TREE FOR ORDER BY
+```
+
+## 中文解读
+
+- SCAN 全表扫描 products，是否合适取决于查询和数据规模
+- 使用临时 B 树排序结果
+待验证写入 SQL：DELETE FROM products WHERE id = 1;
+$ /data/factory-workspaces/auto-20261218-sqlite-offline-diff-review/.tmp/round2-venv/bin/python -m sqlite_scout query-plan /data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/products.sqlite /data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan-reader-zoity92y/write.sql
+退出状态：2
+数据库未修改：写入尝试前后的表结构和全部行数据一致。
+查询计划 CLI 冒烟检查通过。
+查询图表冒烟通过：CLI 已导出有效柱状图和折线图，真实浏览器已生成两种 PNG 图表并验证聚合和返回结果表。
+
+退出码：0

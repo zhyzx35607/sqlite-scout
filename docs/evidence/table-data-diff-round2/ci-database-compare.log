@@ -1,0 +1,12 @@
+$ python scripts/smoke_schema_diff.py
+$ python scripts/smoke_schema_compare.py
+$ python scripts/smoke_database_schema_diff.py
+$ python scripts/smoke_table_compare.py
+$ python scripts/smoke_database_compare.py
+通过：真实 CLI 正确显示新增、删除和变更结构；相同及不可读数据库提示清晰，源文件未改变。
+通过：真实 SQLite 文件的 CLI 与网页结构比较均显示表、字段、类型和索引差异，报告及 CSV 可下载，源文件未改变。
+通过：真实 CLI 检出表、字段和索引差异，导出 Markdown，忽略纯数据差异并保持源文件不变。
+表数据快照比较冒烟通过：CLI、网页接口、CSV、唯一键校验与只读保护正常。
+通过：真实 SQLite 文件的 CLI、网页比较、差异 CSV 和只读哈希校验均正常。
+
+退出码：0

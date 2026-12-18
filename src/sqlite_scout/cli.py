@@ -391,10 +391,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     table_data_diff.add_argument(
         "--type", dest="change_type", choices=("新增", "删除", "修改"),
-        metavar="类型", help="只显示并导出一种差异类型，默认显示全部",
+        metavar="类型", help="终端和 CSV/Markdown 仅显示该类型；HTML 以该类型作为初始筛选，默认显示全部",
     )
     table_data_diff.add_argument("--csv", metavar="文件", help="导出逐字段前后值 CSV（UTF-8）")
     table_data_diff.add_argument("--markdown", "--md", metavar="文件", help="导出 Markdown 差异报告（UTF-8）")
+    table_data_diff.add_argument("--html", metavar="文件", help="导出可离线浏览的 HTML 差异报告")
 
     schema_compare = subparsers.add_parser(
         "schema-compare",
@@ -707,11 +708,11 @@ def _table_data_diff(args: argparse.Namespace) -> int:
     input_paths = [Path(args.before).expanduser().resolve(), Path(args.after).expanduser().resolve()]
     output_paths = [
         Path(output).expanduser().resolve()
-        for output in (args.csv, args.markdown)
+        for output in (args.csv, args.markdown, args.html)
         if output
     ]
     if len(set(output_paths)) != len(output_paths):
-        raise ValueError("CSV 和 Markdown 报告必须使用不同的导出路径。")
+        raise ValueError("CSV、Markdown 和 HTML 报告必须使用不同的导出路径。")
     for output_index, destination in enumerate(output_paths):
         if destination in input_paths or (
             destination.exists()
@@ -753,6 +754,11 @@ def _table_data_diff(args: argparse.Namespace) -> int:
             _table_data_diff_markdown(result, records, args.change_type), encoding="utf-8"
         )
         print(f"\n已导出 Markdown 差异报告：{destination}")
+    if args.html:
+        from .table_data_diff.offline import write_html
+
+        destination = write_html(result, result["records"], args.html, args.change_type)
+        print(f"\n已导出离线 HTML 差异报告：{destination}")
     return 0
 
 

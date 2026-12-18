@@ -1,0 +1,11 @@
+$ PLAYWRIGHT_BROWSERS_PATH=.tmp/ms-playwright .tmp/round2-venv/bin/python scripts/smoke_offline_data_diff_report.py --artifacts-dir docs/evidence/table-data-diff-round2
+通过：同次 CLI 导出 Markdown 与 HTML，Markdown 保留 SQL NULL/空字符串标记。
+通过：离线 file:// Chromium 验证类别筛选、复合主键搜索、前后值并列、SQL NULL/空字符串区分、恶意内容按文本展示及无 HTTP(S) 请求。
+通过：输入数据库比较前后 SHA-256 一致，数据库只读断言成立。
+离线报告：/data/factory-workspaces/auto-20261218-sqlite-offline-diff-review/docs/evidence/table-data-diff-round2/离线差异报告.html
+Markdown 报告：/data/factory-workspaces/auto-20261218-sqlite-offline-diff-review/docs/evidence/table-data-diff-round2/离线差异报告.md
+验收截图：/data/factory-workspaces/auto-20261218-sqlite-offline-diff-review/docs/evidence/table-data-diff-round2/离线数据差异报告.png
+变化前数据库 SHA-256：40662ae961395f52be90fbde49d5d00da1f56562fc2a9186b833c8ff806b23ae
+变化后数据库 SHA-256：ff9cfd551b504f0d4c49c79813242b2605fdb719c4794cfe96ed19ba2816b07a
+
+退出码：0
