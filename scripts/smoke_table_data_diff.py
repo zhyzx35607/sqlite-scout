@@ -165,7 +165,7 @@ def verify_no_changes(
         f"{completed.stdout}{completed.stderr}",
     )
     require("差异总数：新增 0，删除 0，修改 0" in completed.stdout, "相同数据的差异数量不为零")
-    require("（没有符合条件的差异）" in completed.stdout, "相同数据没有显示无差异提示")
+    require("数据一致" in completed.stdout, "相同数据没有显示无差异提示")
     require(output.is_file() and read_csv(output) == [], "无差异 CSV 应只包含表头")
 
 
