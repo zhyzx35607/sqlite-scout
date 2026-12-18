@@ -1,6 +1,6 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON、Markdown 和可离线搜索的 HTML 数据页。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON、Markdown 和可离线搜索的 HTML 数据页；`table-data-diff --html` 可将表数据差异导出为支持类别筛选和主键搜索的单文件离线报告。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
 
 ## 安装与第一次运行
 
@@ -540,20 +540,32 @@ sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.
 
 `compare` 按唯一键比较两份 SQLite 文件中的同一张表，也支持两侧表名不同。选择两侧都存在、非空且唯一的字段作为行键后，可查看新增、删除和修改记录；展开差异可逐字段核对前后值。若字段只在一侧存在或字段定义变化，命令和页面会单独提示表结构差异；只有同名共有字段参与修改判断。比较过程以只读方式打开输入文件，不会生成或执行修改数据库的 SQL。CSV 使用 UTF-8 编码；SQL `NULL` 显示并导出为 `（SQL NULL）`，与文本值 `NULL`、空字符串及不存在的整行区分。
 
-`table-data-diff` 提供选择两侧表名和参与比较公共列的独立工作流。键可由一列或多列组成，必须在两张表中都非空且唯一；普通比较列中的 `NULL` 与 `NULL` 相同，`NULL` 与非空值则算作修改。网页可从导航中的“表数据差异”打开，也可直接访问 `/table-data-diff/`。以下样例包含中文、空值、各一条新增和删除记录，以及两条修改记录；`门店` 和 `单号` 单独都不能唯一定位记录，因此需要用组合键比较：
+`table-data-diff` 提供选择两侧表名和参与比较公共列的独立工作流。键可由一列或多列组成，必须在两张表中都非空且唯一；普通比较列中的 `NULL` 与 `NULL` 相同，`NULL` 与非空值则算作修改。网页可从导航中的“表数据差异”打开，也可直接访问 `/table-data-diff/`。下面先在临时目录生成合成订单快照，再用命令行导出离线 HTML 报告；样例包含中文、空值、各一条新增和删除记录，以及两条修改记录。`门店` 和 `单号` 单独都不能唯一定位记录，因此使用组合键比较：
 
 ```bash
-python3 examples/table_data_diff/create_demo.py
-sqlite-scout table-data-diff examples/table_data_diff/before.db examples/table_data_diff/after.db \
-  --before-table 订单 --after-table 订单 --key 门店,单号 --csv /tmp/订单差异.csv
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-table-data-diff.XXXXXX")"
+python3 examples/table_data_diff/create_demo.py --output-dir "$demo_dir"
+sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
+  --table 订单 --key 门店,单号 --html "$demo_dir/订单差异.html"
 ```
 
-也可只比较或导出特定字段，并按差异类型筛选：
+命令完成后，在文件管理器中找到并双击 `$demo_dir/订单差异.html`，即可用浏览器打开本地离线报告；无需启动 SQLite Scout 服务或联网。示例数据由生成器创建，均为虚构内容。**注意：对真实数据库运行时，报告会包含实际业务记录及字段的前后值，HTML 文件本身不加密。**分享前请确认数据获准分享，并先排除敏感记录或字段、做好脱敏。
+
+完成项目安装和浏览器依赖准备后，可用真实 Chromium 冒烟验证正式 CLI、离线打开、筛选、复合主键搜索和只读保护。安装 Playwright Python 包；若当前环境没有预装 Chromium，再按 Playwright 指引安装浏览器。脚本会在 `${TMPDIR:-/tmp}/sqlite-scout-offline-data-diff/` 保留验收截图：
 
 ```bash
-sqlite-scout table-data-diff examples/table_data_diff/before.db examples/table_data_diff/after.db \
-  --before-table 订单 --after-table 订单 --key 门店,单号 \
-  --column 状态 --column 备注 --type 修改 --csv /tmp/订单修改.csv
+python -m pip install . playwright
+python scripts/smoke_offline_data_diff_report.py
+```
+
+若本机尚未安装 Chromium，先运行 `python -m playwright install chromium`；已预装浏览器的环境无需重复下载。
+
+也可只比较特定字段、按差异类型筛选，并导出 CSV：
+
+```bash
+sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
+  --table 订单 --key 门店,单号 --column 状态 --column 备注 \
+  --type 修改 --csv "$demo_dir/订单修改.csv"
 ```
 
 匹配键重复或包含空值时，程序会拒绝比较并提示重新选择键，避免把不同记录错误地配对。普通字段中的 SQL `NULL` 会按 SQLite 空值处理，不会与文本 `NULL` 或空字符串混淆。原有 `compare`/`table-compare` 命令继续可用。
