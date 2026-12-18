@@ -546,19 +546,22 @@ sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.
 demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-table-data-diff.XXXXXX")"
 python3 examples/table_data_diff/create_demo.py --output-dir "$demo_dir"
 sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
-  --table 订单 --key 门店,单号 --html "$demo_dir/订单差异.html"
+  --table 订单 --key 门店,单号 \
+  --markdown "$demo_dir/订单差异.md" --html "$demo_dir/订单差异.html"
 ```
 
-命令完成后，在文件管理器中找到并双击 `$demo_dir/订单差异.html`，即可用浏览器打开本地离线报告；无需启动 SQLite Scout 服务或联网。示例数据由生成器创建，均为虚构内容。**注意：对真实数据库运行时，报告会包含实际业务记录及字段的前后值，HTML 文件本身不加密。**分享前请确认数据获准分享，并先排除敏感记录或字段、做好脱敏。
+一次比较可同时生成 Markdown 审阅稿与 HTML 离线报告。命令完成后，在文件管理器中找到并双击 `$demo_dir/订单差异.html`，即可用浏览器打开本地离线报告；无需启动 SQLite Scout 服务或联网。原有 `--markdown`/`--md` 导出链路仍可单独使用。示例数据由生成器创建，均为虚构内容。**注意：对真实数据库运行时，报告会包含实际业务记录及字段的前后值，HTML 文件本身不加密。**分享前请确认数据获准分享，并先排除敏感记录或字段、做好脱敏。
 
-完成项目安装和浏览器依赖准备后，可用真实 Chromium 冒烟验证正式 CLI、离线打开、筛选、复合主键搜索和只读保护。安装 Playwright Python 包；若当前环境没有预装 Chromium，再按 Playwright 指引安装浏览器。脚本会在 `${TMPDIR:-/tmp}/sqlite-scout-offline-data-diff/` 保留验收截图：
+完成项目安装和浏览器依赖准备后，可用真实 Chromium 冒烟验证正式 CLI、离线打开、筛选、复合主键搜索和只读保护。安装 Playwright Python 包；若当前环境没有预装 Chromium，再按 Playwright 指引安装浏览器。未指定证据目录时，脚本会在 `${TMPDIR:-/tmp}/sqlite-scout-offline-data-diff/` 保留验收截图；指定 `--artifacts-dir` 时，会将报告、合成数据库和截图保存在该目录：
 
 ```bash
 python -m pip install . playwright
-python scripts/smoke_offline_data_diff_report.py
+python scripts/smoke_offline_data_diff_report.py --artifacts-dir "$demo_dir/验收证据"
 ```
 
 若本机尚未安装 Chromium，先运行 `python -m playwright install chromium`；已预装浏览器的环境无需重复下载。
+
+本仓库的真实浏览器验收日志、截图、对应 HTML 报告和 CI 环境失败根因审计见[表数据差异离线报告验收记录](docs/table-data-diff-offline-acceptance.md)。
 
 也可只比较特定字段、按差异类型筛选，并导出 CSV：
 

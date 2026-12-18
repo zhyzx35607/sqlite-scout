@@ -1,0 +1,35 @@
+$ python -m pip install . pytest
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Processing /data/factory-workspaces/auto-20261218-sqlite-offline-diff-review
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'done'
+  Getting requirements to build wheel: started
+  Getting requirements to build wheel: finished with status 'done'
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Requirement already satisfied: pytest in ./.tmp/round2-venv/lib/python3.12/site-packages (9.2.0)
+Requirement already satisfied: Flask<4,>=3.0 in ./.tmp/round2-venv/lib/python3.12/site-packages (from sqlite-scout==1.0.0) (3.1.3)
+Requirement already satisfied: iniconfig>=2 in ./.tmp/round2-venv/lib/python3.12/site-packages (from pytest) (2.3.1)
+Requirement already satisfied: packaging>=24 in ./.tmp/round2-venv/lib/python3.12/site-packages (from pytest) (26.4)
+Requirement already satisfied: pluggy<2,>=1.6 in ./.tmp/round2-venv/lib/python3.12/site-packages (from pytest) (1.7.0)
+Requirement already satisfied: pygments>=2.15 in ./.tmp/round2-venv/lib/python3.12/site-packages (from pytest) (2.21.0)
+Requirement already satisfied: blinker>=1.9.0 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (1.9.0)
+Requirement already satisfied: click>=8.1.3 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (8.5.1)
+Requirement already satisfied: itsdangerous>=2.2.0 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (2.2.0)
+Requirement already satisfied: jinja2>=3.1.2 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (3.1.6)
+Requirement already satisfied: markupsafe>=2.1.1 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (3.0.4)
+Requirement already satisfied: werkzeug>=3.1.0 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (3.1.9)
+Building wheels for collected packages: sqlite-scout
+  Building wheel for sqlite-scout (pyproject.toml): started
+  Building wheel for sqlite-scout (pyproject.toml): finished with status 'done'
+  Created wheel for sqlite-scout: filename=sqlite_scout-1.0.0-py3-none-any.whl size=280088 sha256=03b66966c34feadbe5f7cec02d28e1076cbed852168de907bbcd07780a41829a
+  Stored in directory: /data/goal-cache/pip/wheels/08/bb/e2/941c532f3b04cd4afabc344b2bfb42a8a25da2f463b1c3910e
+Successfully built sqlite-scout
+Installing collected packages: sqlite-scout
+  Attempting uninstall: sqlite-scout
+    Found existing installation: sqlite-scout 1.0.0
+    Uninstalling sqlite-scout-1.0.0:
+      Successfully uninstalled sqlite-scout-1.0.0
+Successfully installed sqlite-scout-1.0.0
+
+退出码：0

@@ -1,0 +1,68 @@
+$ python -m pip install . pytest
+$ python -m pip install playwright
+$ python -m playwright install chromium
+$ python scripts/smoke_offline_data_diff_report.py
+$ python scripts/smoke_query_result_export.py
+$ python scripts/smoke_saved_parameters_ci_recovery.py
+$ python scripts/smoke_query_error_recovery.py --require-browser
+$ python scripts/smoke_schema_diagram_browser.py --require-browser
+$ python scripts/smoke_query_plan_browser.py --require-browser
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Processing /data/factory-workspaces/auto-20261218-sqlite-offline-diff-review
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'done'
+  Getting requirements to build wheel: started
+  Getting requirements to build wheel: finished with status 'done'
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Requirement already satisfied: pytest in ./.tmp/round2-venv/lib/python3.12/site-packages (9.2.0)
+Requirement already satisfied: Flask<4,>=3.0 in ./.tmp/round2-venv/lib/python3.12/site-packages (from sqlite-scout==1.0.0) (3.1.3)
+Requirement already satisfied: iniconfig>=2 in ./.tmp/round2-venv/lib/python3.12/site-packages (from pytest) (2.3.1)
+Requirement already satisfied: packaging>=24 in ./.tmp/round2-venv/lib/python3.12/site-packages (from pytest) (26.4)
+Requirement already satisfied: pluggy<2,>=1.6 in ./.tmp/round2-venv/lib/python3.12/site-packages (from pytest) (1.7.0)
+Requirement already satisfied: pygments>=2.15 in ./.tmp/round2-venv/lib/python3.12/site-packages (from pytest) (2.21.0)
+Requirement already satisfied: blinker>=1.9.0 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (1.9.0)
+Requirement already satisfied: click>=8.1.3 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (8.5.1)
+Requirement already satisfied: itsdangerous>=2.2.0 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (2.2.0)
+Requirement already satisfied: jinja2>=3.1.2 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (3.1.6)
+Requirement already satisfied: markupsafe>=2.1.1 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (3.0.4)
+Requirement already satisfied: werkzeug>=3.1.0 in ./.tmp/round2-venv/lib/python3.12/site-packages (from Flask<4,>=3.0->sqlite-scout==1.0.0) (3.1.9)
+Building wheels for collected packages: sqlite-scout
+  Building wheel for sqlite-scout (pyproject.toml): started
+  Building wheel for sqlite-scout (pyproject.toml): finished with status 'done'
+  Created wheel for sqlite-scout: filename=sqlite_scout-1.0.0-py3-none-any.whl size=280088 sha256=cda1ce8f94f44a6f8ce6d2fb262b2ab9816e7c1239aabc6cf30cbc34e91e9fe5
+  Stored in directory: /data/goal-cache/pip/wheels/08/bb/e2/941c532f3b04cd4afabc344b2bfb42a8a25da2f463b1c3910e
+Successfully built sqlite-scout
+Installing collected packages: sqlite-scout
+  Attempting uninstall: sqlite-scout
+    Found existing installation: sqlite-scout 1.0.0
+    Uninstalling sqlite-scout-1.0.0:
+      Successfully uninstalled sqlite-scout-1.0.0
+Successfully installed sqlite-scout-1.0.0
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Requirement already satisfied: playwright in ./.tmp/round2-venv/lib/python3.12/site-packages (1.66.0)
+Requirement already satisfied: greenlet<4.0.0,>=3.1.1 in ./.tmp/round2-venv/lib/python3.12/site-packages (from playwright) (3.5.6)
+通过：同次 CLI 导出 Markdown 与 HTML，Markdown 保留 SQL NULL/空字符串标记。
+通过：离线 file:// Chromium 验证类别筛选、复合主键搜索、前后值并列、SQL NULL/空字符串区分、恶意内容按文本展示及无 HTTP(S) 请求。
+通过：输入数据库比较前后 SHA-256 一致，数据库只读断言成立。
+离线报告：/data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-offline-data-diff/offline-data-diff-report-s9n3ogii/离线差异报告.html
+Markdown 报告：/data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-offline-data-diff/offline-data-diff-report-s9n3ogii/离线差异报告.md
+验收截图：/data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-offline-data-diff/offline-data-diff-report.png
+变化前数据库 SHA-256：40662ae961395f52be90fbde49d5d00da1f56562fc2a9186b833c8ff806b23ae
+变化后数据库 SHA-256：ff9cfd551b504f0d4c49c79813242b2605fdb719c4794cfe96ed19ba2816b07a
+通过：Chromium 已下载并回读 604 行及空结果的 CSV、JSON、Markdown、HTML；预览、标题和选列正确，停服断网后 HTML 分页、筛选、清除及排序正常，源库哈希不变，控制台错误、页面异常和 HTTP 5xx 均为 0。
+通过：CLI 与网页真实入口均导出并回读 CSV/JSON，空结果正确，源数据库结构和业务数据未变。
+通过：服务重启后可打开保存查询；中文引号参数安全绑定，缺参提示、历史重放和 CSV 均正确。
+证据目录：/data/factory-tmp/auto-20261218-sqlite-offline-diff-review/saved-parameter-query-artifacts-yxer6fbm
+通过：Chromium 160.0.8195.19 验证 SQL 语法错误保留参数与旧结果，并可修正后成功重跑。
+通过：验收前后 SQLite 结构与学生业务数据完全一致。
+错误状态截图：/data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-error-recovery.png
+通过：真实字段、普通/唯一索引、外键和独立表，表节点查看字段，缩放四按钮及表名搜索。
+通过：CLI 网页进程、首页结构图入口及兼容路由，跳转真实表数据，SQL 预填并执行得到 101/1/42.5。
+通过：CLI、网页及离线二次下载的 SVG/HTML 均由 Chromium 以 file:// 打开，独立 HTML 搜索、缩放、再次导出及回到表浏览/SQL 可用。
+通过：全库没有外键时三个表均展示为独立表，全部页面无 JavaScript 异常。
+通过：两个 SQLite 源文件 SHA-256 均保持一致，integrity_check=ok，foreign_key_check 无违规。
+通过：Chromium 160.0.8195.19 实际操作查询结果页和 SQL 编辑器；表扫描、索引、左连接、语法错误与 SQLite 原始计划一致，复制文本与页面计划逐字一致。
+截图：/data/factory-tmp/auto-20261218-sqlite-offline-diff-review/sqlite-scout-query-plan.png
+
+退出码：0

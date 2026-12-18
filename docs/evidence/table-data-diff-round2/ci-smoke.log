@@ -1,0 +1,2 @@
+$ CHECKS_RESULT=success BROWSER_RESULT=success; test "$CHECKS_RESULT" = success; test "$BROWSER_RESULT" = success
+退出码：0

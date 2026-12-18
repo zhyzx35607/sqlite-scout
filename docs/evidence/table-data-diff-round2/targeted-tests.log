@@ -1,0 +1,13 @@
+$ .tmp/round2-venv/bin/python -m pytest tests/test_table_data_diff.py tests/test_table_data_diff_html.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /data/factory-workspaces/auto-20261218-sqlite-offline-diff-review
+configfile: pyproject.toml
+collected 9 items
+
+tests/test_table_data_diff.py ......                                     [ 66%]
+tests/test_table_data_diff_html.py ...                                   [100%]
+
+============================== 9 passed in 1.13s ===============================
+
+退出码：0

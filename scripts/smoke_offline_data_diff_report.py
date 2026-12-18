@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -33,6 +34,7 @@ def digest(path: Path) -> bytes:
 
 
 def create_database(path: Path, rows: list[tuple[object, ...]]) -> None:
+    path.unlink(missing_ok=True)
     with sqlite3.connect(path) as database:
         database.execute(
             'CREATE TABLE "records" ('
@@ -71,6 +73,8 @@ def export_report(before: Path, after: Path, report: Path, scratch: Path) -> Non
             ",".join(KEY_COLUMNS),
             "--type",
             "修改",
+            "--markdown",
+            str(report.with_suffix(".md")),
             "--html",
             str(report),
         ],
@@ -88,7 +92,15 @@ def export_report(before: Path, after: Path, report: Path, scratch: Path) -> Non
         f"{completed.returncode}）：\n{completed.stdout}{completed.stderr}",
     )
     require(report.is_file(), "CLI 未生成离线 HTML 报告")
+    markdown = report.with_suffix(".md")
+    require(markdown.is_file(), "CLI 未生成原有 Markdown 差异报告")
     require("已导出离线 HTML 差异报告" in completed.stdout, "CLI 未确认离线 HTML 报告导出")
+    markdown_text = markdown.read_text(encoding="utf-8")
+    require("# SQLite 表数据差异报告" in markdown_text, "Markdown 差异报告标题不正确")
+    require(
+        "（SQL NULL）" in markdown_text and "（空字符串）" in markdown_text,
+        "Markdown 差异报告未区分 SQL NULL 与空字符串",
+    )
 
 
 def find_record(page, region: str, number: int):
@@ -222,7 +234,60 @@ def verify_browser(report: Path, screenshot: Path) -> None:
             browser.close()
 
 
+def run(scratch: Path, screenshot: Path) -> int:
+    scratch.mkdir(parents=True, exist_ok=True)
+    before = scratch / "变化前.sqlite"
+    after = scratch / "变化后.sqlite"
+    report = scratch / "离线差异报告.html"
+    create_database(
+        before,
+        [
+            ("华东", 1, "旧商品", None),
+            ("华东", 2, "保持", ""),
+            ("华北", 1, INJECTION_PAYLOAD, "旧值"),
+            ("华南", 3, "待删除", "删除前"),
+            ("华南", 4, "保持不变", "相同备注"),
+        ],
+    )
+    create_database(
+        after,
+        [
+            ("华东", 1, "新商品", ""),
+            ("华东", 2, "保持", None),
+            ("华北", 1, "已替换", "新值"),
+            ("华东", 4, "新增商品", "新增备注"),
+            ("华南", 4, "保持不变", "相同备注"),
+        ],
+    )
+    original_hashes = {before: digest(before), after: digest(after)}
+
+    try:
+        export_report(before, after, report, scratch)
+        verify_browser(report, screenshot)
+    finally:
+        for database, expected_hash in original_hashes.items():
+            require(digest(database) == expected_hash, f"比较过程修改了输入数据库：{database.name}")
+
+    print("通过：同次 CLI 导出 Markdown 与 HTML，Markdown 保留 SQL NULL/空字符串标记。")
+    print("通过：离线 file:// Chromium 验证类别筛选、复合主键搜索、前后值并列、SQL NULL/空字符串区分、恶意内容按文本展示及无 HTTP(S) 请求。")
+    print("通过：输入数据库比较前后 SHA-256 一致，数据库只读断言成立。")
+    print(f"离线报告：{report}")
+    print(f"Markdown 报告：{report.with_suffix('.md')}")
+    print(f"验收截图：{screenshot}")
+    print(f"变化前数据库 SHA-256：{hashlib.sha256(before.read_bytes()).hexdigest()}")
+    print(f"变化后数据库 SHA-256：{hashlib.sha256(after.read_bytes()).hexdigest()}")
+    return 0
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--artifacts-dir",
+        type=Path,
+        help="保留本轮生成的 Markdown/HTML 报告、合成数据库和浏览器截图",
+    )
+    arguments = parser.parse_args()
+
     try:
         import playwright.sync_api  # noqa: F401
     except ImportError as error:
@@ -231,47 +296,15 @@ def main() -> int:
             "python -m playwright install chromium"
         ) from error
 
+    if arguments.artifacts_dir:
+        artifacts = arguments.artifacts_dir.expanduser().resolve()
+        return run(artifacts, artifacts / "离线数据差异报告.png")
+
     temp_root = Path(tempfile.gettempdir()) / "sqlite-scout-offline-data-diff"
     temp_root.mkdir(parents=True, exist_ok=True)
     screenshot = temp_root / "offline-data-diff-report.png"
-
     with tempfile.TemporaryDirectory(prefix="offline-data-diff-report-", dir=temp_root) as directory:
-        scratch = Path(directory).resolve()
-        before = scratch / "变化前.sqlite"
-        after = scratch / "变化后.sqlite"
-        report = scratch / "离线差异报告.html"
-        create_database(
-            before,
-            [
-                ("华东", 1, "旧商品", None),
-                ("华东", 2, "保持", ""),
-                ("华北", 1, INJECTION_PAYLOAD, "旧值"),
-                ("华南", 3, "待删除", "删除前"),
-                ("华南", 4, "保持不变", "相同备注"),
-            ],
-        )
-        create_database(
-            after,
-            [
-                ("华东", 1, "新商品", ""),
-                ("华东", 2, "保持", None),
-                ("华北", 1, "已替换", "新值"),
-                ("华东", 4, "新增商品", "新增备注"),
-                ("华南", 4, "保持不变", "相同备注"),
-            ],
-        )
-        original_hashes = {before: digest(before), after: digest(after)}
-
-        try:
-            export_report(before, after, report, scratch)
-            verify_browser(report, screenshot)
-        finally:
-            for database, expected_hash in original_hashes.items():
-                require(digest(database) == expected_hash, f"比较过程修改了输入数据库：{database.name}")
-
-    print("通过：断网状态下的 Chromium file:// 页面正确筛选、搜索并区分 SQL NULL 与空字符串；注入内容保持惰性，未发出 HTTP(S) 请求。")
-    print(f"验收截图：{screenshot}")
-    return 0
+        return run(Path(directory).resolve(), screenshot)
 
 
 if __name__ == "__main__":
