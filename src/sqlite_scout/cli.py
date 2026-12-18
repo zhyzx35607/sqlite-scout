@@ -22,7 +22,7 @@ from .row_filter import build_select_query, export_csv, query_rows
 from .group_summary import run_group_summary
 from .query_notebook import QueryNotebookStore
 from .query_bookmarks import QueryBookmarkStore
-from .data_profile import profile_table
+from .data_profile import profile_columns, profile_table
 from .duplicate_values import find_duplicate_values
 
 DEFAULT_PORT = 8765
@@ -158,6 +158,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--csv",
         metavar="文件",
         help="导出每字段一行的 UTF-8 CSV，包含空值、唯一值、范围和常见值统计",
+    )
+
+    column_profile = subparsers.add_parser(
+        "column-profile",
+        help="查看 SQLite 表各字段的空值比例和常见值",
+        description="精确扫描整张表，统计总行数、每字段非空数、空值数、空值比例及常见值；不抽样、不修改数据库。",
+    )
+    column_profile.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    column_profile.add_argument("--table", required=True, metavar="表", help="要分析的表名")
+    column_profile.add_argument(
+        "--column", action="append", dest="columns", metavar="字段",
+        help="要分析的字段名，可重复指定；默认分析全部字段",
+    )
+    column_profile.add_argument(
+        "--top", type=int, default=5, metavar="数量",
+        help="每个字段显示的常见值数量（默认：5；只限制展示，不限制统计范围）",
     )
 
     duplicate_values = subparsers.add_parser(
@@ -416,6 +432,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _chart(args)
         if args.command == "profile":
             return _profile(args)
+        if args.command == "column-profile":
+            return _column_profile(args)
         if args.command in {"duplicate-values", "duplicates", "duplicate_values", "duplicate", "重复值"}:
             return _duplicate_values(args)
         if args.command in {"catalog", "schema-catalog", "data-dictionary", "dictionary"}:
@@ -1250,6 +1268,68 @@ def _profile_value(value: object) -> str:
     if isinstance(value, bytes):
         return value.hex()
     return str(value)
+
+
+def _column_profile_value(value: object, storage_type: str, count: int) -> str:
+    type_labels = {
+        "integer": "整数",
+        "real": "实数",
+        "text": "文本",
+        "blob": "二进制",
+    }
+    label = type_labels.get(storage_type, storage_type)
+    if storage_type == "text" and value == "":
+        return f"''（空字符串，{count} 次）"
+    if storage_type == "text":
+        display_value = json.dumps(value, ensure_ascii=False)
+    elif isinstance(value, bytes):
+        display_value = value.hex()
+    else:
+        display_value = str(value)
+    return f"{label} {display_value}（{count} 次）"
+
+
+def _column_profile(args: argparse.Namespace) -> int:
+    with SQLiteReader(args.database) as reader:
+        profile = profile_columns(
+            reader.connection,
+            args.table,
+            columns=args.columns,
+            top=args.top,
+        )
+
+    rows = []
+    for column in profile["columns"]:
+        common_text = "、".join(
+            _column_profile_value(item["value"], item["storage_type"], item["count"])
+            for item in column["common_values"]
+        ) or "—"
+        rows.append(
+            [
+                column["name"],
+                column["non_null_count"],
+                column["null_count"],
+                f"{column['null_ratio']:.2%}",
+                common_text,
+            ]
+        )
+
+    print(f"表：{profile['table']}，总行数：{profile['row_count']}")
+    if profile["row_count"] == 0:
+        print("数据表为空；空值比例按 0.00% 展示。")
+    print(
+        f"统计范围：全表精确统计（共 {profile['row_count']} 行）；"
+        f"--top {args.top} 仅限制常见值的展示数量，不抽样。"
+    )
+    print(
+        format_table(
+            QueryResult(
+                ["字段", "非空数", "空值数（NULL）", "空值比例", "常见值（值及出现次数）"],
+                rows,
+            )
+        )
+    )
+    return 0
 
 
 def _duplicate_values(args: argparse.Namespace) -> int:

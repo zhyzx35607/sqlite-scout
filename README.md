@@ -105,6 +105,24 @@ sqlite-scout profile examples/data_profile/orders.sqlite --table orders
 sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv "${TMPDIR:-/tmp}/orders-profile.csv"
 ```
 
+需要查看各列的非空数、空值数、空值比例和常见值出现次数时，可用 `column-profile`。它以只读方式精确统计整张表，不会抽样。不指定 `--column` 时分析全部可见字段；指定一次可分析单列，重复指定可分析多列：
+
+```bash
+sqlite-scout column-profile examples/data_profile/orders.sqlite --table orders
+sqlite-scout column-profile examples/data_profile/orders.sqlite --table orders --column region --top 5
+sqlite-scout column-profile examples/data_profile/orders.sqlite --table orders --column region --column note --top 3
+```
+
+空值只指 SQL `NULL`，空值比例为该列的 `NULL` 数除以表总行数；空表的空值比例显示为 `0.00%`。空字符串 `''` 和数值 `0` 都计入非空数，不会与 `NULL` 合并。常见值排除 `NULL`，并区分 SQLite 存储类型，因此整数 `0`、实数 `0.0` 和文本 `'0'` 分别统计；文本按 `BINARY` 比较，`A` 与 `a` 也分别统计。
+
+`--top N` 必须是正整数，默认每列显示 5 个常见值，按出现次数降序排列；次数相同时先按 SQLite 存储类型名、再按值升序排列，文本使用 `BINARY` 排序规则。它只限制展示数量，不会限制参与统计的行数，也不会减少完整分组的计算范围。大表或字段较多时，全表扫描与分组可能耗时较长，可用 `--column` 只分析需要的字段。
+
+安装项目后，可运行专用冒烟脚本，验证真实 CLI、全表精确计数、空表、错误提示和源数据库只读保护：
+
+```bash
+python scripts/smoke_column_profile.py
+```
+
 运行 `python examples/data_profile/create_demo.py` 可重新生成该示例数据库。
 
 也可以在网页中查看字段概览：
@@ -945,6 +963,7 @@ sqlite-scout open --help
 sqlite-scout query --help
 sqlite-scout query-notebook --help
 sqlite-scout profile --help
+sqlite-scout column-profile --help
 sqlite-scout diff --help
 sqlite-scout table-compare --help
 sqlite-scout table-data-diff --help

@@ -31,7 +31,7 @@ def _affinity(declared_type: str) -> str:
 
 def _require_table(connection: sqlite3.Connection, table: str) -> None:
     exists = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE AND name NOT GLOB 'sqlite_*'",
+        "SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE AND name NOT GLOB 'sqlite_*'",
         (table,),
     ).fetchone()
     if exists is None:
@@ -110,4 +110,104 @@ def profile_table(connection: sqlite3.Connection, table: str) -> dict[str, Any]:
     return {"table": table, "row_count": row_count, "columns": columns}
 
 
-__all__ = ["profile_table"]
+def _sqlite_nocase(value: str) -> str:
+    """Mirror SQLite's ASCII-only NOCASE handling for identifiers."""
+
+    return "".join(chr(ord(character) + 32) if "A" <= character <= "Z" else character for character in value)
+
+
+def profile_columns(
+    connection: sqlite3.Connection,
+    table: str,
+    columns: list[str] | tuple[str, ...] | None = None,
+    top: int = 5,
+) -> dict[str, Any]:
+    """Count nulls and exact common values for a main-database table.
+
+    Common-value groups exclude SQL NULL and distinguish SQLite storage types,
+    so values such as integer ``0``, real ``0.0``, and empty text remain separate.
+    The function only issues read queries and preserves any transaction owned by
+    the caller.
+    """
+
+    if isinstance(top, bool) or not isinstance(top, int) or top < 1:
+        raise ValueError("top 必须是正整数")
+
+    owns_transaction = not connection.in_transaction
+    if owns_transaction:
+        connection.execute("BEGIN")
+
+    try:
+        _require_table(connection, table)
+        quoted_table = _identifier(table)
+        schema = connection.execute(f"PRAGMA main.table_xinfo({quoted_table})").fetchall()
+        visible_names = [
+            str(column[1])
+            for column in schema
+            if len(column) <= 6 or int(column[6]) != 1
+        ]
+
+        if columns is None:
+            selected_names = visible_names
+        else:
+            if isinstance(columns, str):
+                requested_names = [columns]
+            else:
+                requested_names = list(columns)
+
+            names_by_nocase = {_sqlite_nocase(name): name for name in visible_names}
+            selected_names = []
+            for requested_name in requested_names:
+                if not isinstance(requested_name, str):
+                    raise KeyError(f"找不到字段：{requested_name}（数据表：{table}）")
+                actual_name = names_by_nocase.get(_sqlite_nocase(requested_name))
+                if actual_name is None:
+                    raise KeyError(f"找不到字段：{requested_name}（数据表：{table}）")
+                selected_names.append(actual_name)
+
+        row_count = int(connection.execute(f"SELECT COUNT(*) FROM main.{quoted_table}").fetchone()[0])
+        profiled_columns: list[dict[str, Any]] = []
+
+        for name in selected_names:
+            quoted_column = _identifier(name)
+            aggregate = connection.execute(
+                f"SELECT COUNT(*) - COUNT({quoted_column}), COUNT({quoted_column}) "
+                f"FROM main.{quoted_table}"
+            ).fetchone()
+            null_count = int(aggregate[0] or 0)
+            non_null_count = int(aggregate[1] or 0)
+            common_values = [
+                {
+                    "value": value,
+                    "count": int(value_count),
+                    "storage_type": storage_type,
+                }
+                for storage_type, value, value_count in connection.execute(
+                    f"""SELECT typeof({quoted_column}), {quoted_column}, COUNT(*)
+                        FROM main.{quoted_table}
+                        WHERE {quoted_column} IS NOT NULL
+                        GROUP BY typeof({quoted_column}), {quoted_column} COLLATE BINARY
+                        ORDER BY COUNT(*) DESC,
+                                 typeof({quoted_column}) COLLATE BINARY ASC,
+                                 {quoted_column} COLLATE BINARY ASC
+                        LIMIT ?""",
+                    (top,),
+                ).fetchall()
+            ]
+            profiled_columns.append(
+                {
+                    "name": name,
+                    "null_count": null_count,
+                    "null_ratio": null_count / row_count if row_count else 0.0,
+                    "non_null_count": non_null_count,
+                    "common_values": common_values,
+                }
+            )
+
+        return {"table": table, "row_count": row_count, "columns": profiled_columns}
+    finally:
+        if owns_transaction and connection.in_transaction:
+            connection.execute("ROLLBACK")
+
+
+__all__ = ["profile_table", "profile_columns"]
