@@ -149,6 +149,113 @@ class QueryPlanReaderCliTests(unittest.TestCase):
         self.assertIn("SCAN CONSTANT ROW", result.stdout)
         self.assertNotIn("not authorized", result.stderr.lower())
 
+    def test_view_index_navigation_preserves_database_and_sql_file(self) -> None:
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "CREATE VIEW record_view AS SELECT category, score FROM records"
+            )
+        sql_file = self.write_sql(
+            "view.sql", "SELECT score FROM record_view WHERE category = 'blue'"
+        )
+        markdown = self.root / "reports" / "view-plan.md"
+        original_database = self.database.read_bytes()
+        original_sql = sql_file.read_bytes()
+
+        result = self.run_cli(
+            "query-plan", str(self.database), str(sql_file), "--markdown", str(markdown)
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for output in (result.stdout, markdown.read_text(encoding="utf-8")):
+            self.assertIn("相关索引", output)
+            self.assertIn("idx_records_category", output)
+        self.assertEqual(self.database.read_bytes(), original_database)
+        self.assertEqual(sql_file.read_bytes(), original_sql)
+
+    def test_table_without_indexes_does_not_show_unrelated_index(self) -> None:
+        with sqlite3.connect(self.database) as connection:
+            connection.execute("CREATE TABLE notes (content TEXT)")
+        sql_file = self.write_sql("no-index.sql", "SELECT content FROM notes")
+
+        result = self.run_cli("query-plan", str(self.database), str(sql_file))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SCAN notes", result.stdout)
+        self.assertNotIn("idx_records_category", result.stdout)
+
+    def test_related_index_preserves_column_order_direction_and_collation(self) -> None:
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "CREATE INDEX idx_records_score_category "
+                "ON records(score DESC, category COLLATE NOCASE ASC)"
+            )
+        sql_file = self.write_sql("index-order.sql", "SELECT * FROM records")
+        markdown = self.root / "index-order.md"
+
+        result = self.run_cli(
+            "query-plan", str(self.database), str(sql_file), "--markdown", str(markdown)
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for output in (result.stdout, markdown.read_text(encoding="utf-8")):
+            self.assertIn("idx_records_score_category", output)
+            self.assertRegex(output, r"score[^\n]*category")
+            self.assertIn("DESC", output.upper())
+            self.assertIn("NOCASE", output.upper())
+
+    def test_related_indexes_include_automatic_primary_key_index(self) -> None:
+        with sqlite3.connect(self.database) as connection:
+            connection.execute("CREATE TABLE codes (code TEXT PRIMARY KEY, label TEXT)")
+        sql_file = self.write_sql("primary-key.sql", "SELECT label FROM codes")
+        original_database = self.database.read_bytes()
+
+        result = self.run_cli("query-plan", str(self.database), str(sql_file))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("相关索引", result.stdout)
+        self.assertIn("sqlite_autoindex_codes_1", result.stdout)
+        self.assertIn("code", result.stdout)
+        self.assertIn("唯一", result.stdout)
+        self.assertEqual(self.database.read_bytes(), original_database)
+
+    def test_markdown_cannot_overwrite_database_or_sql_file_through_aliases(self) -> None:
+        sql_file = self.write_sql("protected.sql", "SELECT * FROM records")
+        original_database = self.database.read_bytes()
+        original_sql = sql_file.read_bytes()
+
+        for source in (self.database, sql_file):
+            symbolic_link = self.root / f"{source.name}.symlink"
+            symbolic_link.symlink_to(source)
+            hard_link = self.root / f"{source.name}.hardlink"
+            hard_link.hardlink_to(source)
+            for destination in (source, symbolic_link, hard_link):
+                with self.subTest(source=source.name, destination=destination.name):
+                    result = self.run_cli(
+                        "query-plan",
+                        str(self.database),
+                        str(sql_file),
+                        "--markdown",
+                        str(destination),
+                    )
+
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("不能覆盖", result.stderr)
+                    self.assertEqual(self.database.read_bytes(), original_database)
+                    self.assertEqual(sql_file.read_bytes(), original_sql)
+
+    def test_rejects_missing_and_non_utf8_sql_files(self) -> None:
+        invalid_sql = self.root / "invalid.sql"
+        invalid_sql.write_bytes(b"SELECT '\xff'")
+        original_database = self.database.read_bytes()
+
+        for sql_file in (self.root / "missing.sql", invalid_sql):
+            with self.subTest(sql_file=sql_file.name):
+                result = self.run_cli("query-plan", str(self.database), str(sql_file))
+
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("SQL 文件", result.stderr)
+                self.assertEqual(self.database.read_bytes(), original_database)
+
 
 if __name__ == "__main__":
     unittest.main()

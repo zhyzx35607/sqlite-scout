@@ -23,6 +23,7 @@ from .group_summary import run_group_summary
 from .query_notebook import QueryNotebookStore
 from .query_bookmarks import QueryBookmarkStore
 from .query_plan_reader import (
+    format_query_plan_indexes,
     format_query_plan_interpretation,
     format_raw_query_plan,
     read_query_plan,
@@ -126,10 +127,10 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--explain", action="store_true", help="执行查询前显示 SQLite 查询计划、全表扫描和索引使用情况")
     query.add_argument("--explain-only", action="store_true", help="只显示 SQLite 查询计划，不运行查询或记录历史")
 
-    query_plan = subparsers.add_parser("query-plan", help="读取 SQL 文件并显示 SQLite 查询计划，不执行查询")
+    query_plan = subparsers.add_parser("query-plan", help="只读分析 SQL 文件的查询计划，区分扫描类型并定位现有索引")
     query_plan.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     query_plan.add_argument("sql_file", metavar="SQL文件", help="UTF-8 编码的 SQL 文件")
-    query_plan.add_argument("--markdown", metavar="输出", help="将 SQL、原始计划和中文解读导出为 Markdown")
+    query_plan.add_argument("--markdown", metavar="输出", help="将 SQL、原始计划、中文解读和相关索引导出为 Markdown")
     query_plan.add_argument(
         "--param", action="append", default=[], metavar="名称=值",
         help="填写 SQL 命名参数 :名称 的值，可重复；整数、浮点数和 null 按 JSON 解析",
@@ -980,15 +981,23 @@ def _query_plan(args: argparse.Namespace) -> int:
             raise ValueError("Markdown 导出路径不能覆盖 SQL 文件")
 
     with SQLiteReader(args.database) as reader:
-        steps = read_query_plan(reader, sql, parameters)
+        referenced_tables: set[str] = set()
+        steps = read_query_plan(reader, sql, parameters, referenced_tables=referenced_tables)
+        related_indexes = {
+            table: reader.table_indexes(table)
+            for table in reader.list_tables()
+            if table in referenced_tables
+        }
 
     print("SQLite 原始查询计划：")
     print(format_raw_query_plan(steps))
     print("\n中文解读：")
     print(format_query_plan_interpretation(steps))
+    print("\n相关索引：")
+    print(format_query_plan_indexes(related_indexes, steps))
 
     if args.markdown:
-        path = write_query_plan_markdown(args.markdown, sql, steps)
+        path = write_query_plan_markdown(args.markdown, sql, steps, related_indexes)
         print(f"\n已导出查询计划 Markdown：{path}")
     return 0
 
