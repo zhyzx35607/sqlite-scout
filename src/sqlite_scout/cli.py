@@ -22,6 +22,13 @@ from .row_filter import build_select_query, export_csv, query_rows
 from .group_summary import run_group_summary
 from .query_notebook import QueryNotebookStore
 from .query_bookmarks import QueryBookmarkStore
+from .query_plan_reader import (
+    format_query_plan_interpretation,
+    format_raw_query_plan,
+    read_query_plan,
+    read_sql_file,
+    write_query_plan_markdown,
+)
 from .data_profile import profile_columns, profile_table
 from .duplicate_values import find_duplicate_values
 
@@ -118,6 +125,15 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--columns", metavar="字段,字段", help="指定基础查询字段，默认选择全部字段")
     query.add_argument("--explain", action="store_true", help="执行查询前显示 SQLite 查询计划、全表扫描和索引使用情况")
     query.add_argument("--explain-only", action="store_true", help="只显示 SQLite 查询计划，不运行查询或记录历史")
+
+    query_plan = subparsers.add_parser("query-plan", help="读取 SQL 文件并显示 SQLite 查询计划，不执行查询")
+    query_plan.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    query_plan.add_argument("sql_file", metavar="SQL文件", help="UTF-8 编码的 SQL 文件")
+    query_plan.add_argument("--markdown", metavar="输出", help="将 SQL、原始计划和中文解读导出为 Markdown")
+    query_plan.add_argument(
+        "--param", action="append", default=[], metavar="名称=值",
+        help="填写 SQL 命名参数 :名称 的值，可重复；整数、浮点数和 null 按 JSON 解析",
+    )
 
     bookmarks = subparsers.add_parser("query-bookmark", help="列出、编辑或删除收藏查询")
     bookmark_commands = bookmarks.add_subparsers(dest="bookmark_command", required=True)
@@ -428,6 +444,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "query":
             return _query(args)
+        if args.command == "query-plan":
+            return _query_plan(args)
         if args.command == "chart":
             return _chart(args)
         if args.command == "profile":
@@ -935,6 +953,37 @@ def _schema_report(args: argparse.Namespace) -> int:
     except OSError as exc:
         raise SchemaCatalogError(f"导出数据库结构报告失败：{exc}") from exc
     print(f"已导出 SQLite 数据库结构报告：{destination}")
+    return 0
+
+
+def _query_plan(args: argparse.Namespace) -> int:
+    sql = read_sql_file(args.sql_file)
+    parameters = _query_parameter_values(args.param)
+
+    if args.markdown:
+        database_path = Path(args.database).expanduser().resolve()
+        sql_path = Path(args.sql_file).expanduser().resolve()
+        destination = Path(args.markdown).expanduser().resolve()
+        if destination == database_path or (
+            destination.exists() and os.path.samefile(destination, database_path)
+        ):
+            raise ValueError("Markdown 导出路径不能覆盖源数据库文件")
+        if destination == sql_path or (
+            destination.exists() and os.path.samefile(destination, sql_path)
+        ):
+            raise ValueError("Markdown 导出路径不能覆盖 SQL 文件")
+
+    with SQLiteReader(args.database) as reader:
+        steps = read_query_plan(reader, sql, parameters)
+
+    print("SQLite 原始查询计划：")
+    print(format_raw_query_plan(steps))
+    print("\n中文解读：")
+    print(format_query_plan_interpretation(steps))
+
+    if args.markdown:
+        path = write_query_plan_markdown(args.markdown, sql, steps)
+        print(f"\n已导出查询计划 Markdown：{path}")
     return 0
 
 

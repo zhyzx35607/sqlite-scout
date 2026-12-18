@@ -757,6 +757,50 @@ sqlite-scout export-table-json examples/query_notebook/orders.sqlite orders orde
 
 查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。在“SQL 查询”中运行只读查询后，结果页会自动显示该 SQL 在当前连接和参数下的计划；也可以只填写 SQL 与参数，点击“查看查询计划”单独分析。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重），并汇总扫描表与索引名称。点击“复制计划说明”可复制包含 SQL、概要和步骤原文的文本，便于保存或分享。
 
+CLI 也可以直接读取 SQL 文件进行计划分析。下面的命令会在系统临时目录创建 2000 行测试表，其中 `code` 没有索引，`category` 有一个由建库脚本显式创建的索引；随后分别检查无索引扫描、索引查找和临时排序：
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-query-plan-reader.XXXXXX")"
+demo_db="$demo_dir/products.sqlite"
+
+python3 - "$demo_db" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as connection:
+    connection.execute(
+        "CREATE TABLE products "
+        "(id INTEGER PRIMARY KEY, code TEXT NOT NULL, category INTEGER NOT NULL, score INTEGER NOT NULL)"
+    )
+    connection.executemany(
+        "INSERT INTO products (id, code, category, score) VALUES (?, ?, ?, ?)",
+        (
+            (row_id, f"product-{row_id:04d}", row_id % 100, (row_id * 37) % 997)
+            for row_id in range(1, 2001)
+        ),
+    )
+    connection.execute("CREATE INDEX idx_products_category ON products(category)")
+PY
+
+cat > "$demo_dir/scan.sql" <<'SQL'
+SELECT id, code FROM products WHERE code = 'product-0042';
+SQL
+cat > "$demo_dir/indexed.sql" <<'SQL'
+SELECT id, code FROM products WHERE category = 42;
+SQL
+cat > "$demo_dir/sort.sql" <<'SQL'
+SELECT code, score FROM products ORDER BY score DESC, code;
+SQL
+
+sqlite-scout query-plan "$demo_db" "$demo_dir/scan.sql"
+sqlite-scout query-plan "$demo_db" "$demo_dir/indexed.sql"
+sqlite-scout query-plan "$demo_db" "$demo_dir/sort.sql" \
+  --markdown "$demo_dir/sort-plan.md"
+cat "$demo_dir/sort-plan.md"
+```
+
+`SCAN products` 表示 SQLite 选择扫描该表，这不自动代表错误或性能问题；对于小表或需要读取大部分行的查询，扫描可能是合理计划。`SEARCH products USING INDEX idx_products_category` 表示索引查找，`USE TEMP B-TREE FOR ORDER BY` 表示排序需要临时 B 树。查询计划命令只读取 SQL 文件并生成 SQLite 的计划，不会创建或删除索引；示例索引只由上面的建库脚本明确创建。Markdown 文件由 `--markdown` 指定路径，可用于保存和分享计划说明。
+
 网页入口：运行 `sqlite-scout open <数据库路径>`，在主编辑器“SQL 查询”区域输入带命名参数的只读查询并填写参数。点击“运行查询”后，结果和计划会一同显示；若只想分析计划而不查看结果，可点旁边的“查看查询计划”。CLI 的 `--explain` 会先显示计划，再执行只读查询；`--explain-only` 则只分析计划，不运行原 SQL、不显示结果，也不记录查询历史，因此可用于查看 `UPDATE` 等写入语句的执行计划，而不会执行写入。CLI 入口示例：`sqlite-scout query <数据库路径> '<SQL>' --param customer_id=37 --explain-only`。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
 
 ```sql
