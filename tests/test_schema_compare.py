@@ -50,18 +50,28 @@ class SchemaCompareSmokeTests(unittest.TestCase):
 
             cli_csv = root / "schema.csv"
             cli_html = root / "schema.html"
+            cli_markdown = root / "schema.md"
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(
                     main([
                         "schema-compare", str(before), str(after),
                         "--csv", str(cli_csv), "--html", str(cli_html),
+                        "--markdown", str(cli_markdown),
                     ]),
                     0,
                 )
             self.assertIn("customers", output.getvalue())
             self.assertIn("new_orders", output.getvalue())
+            self.assertIn("已导出 Markdown 结构对比报告", output.getvalue())
             self.assertIn("idx_customers_email", cli_html.read_text(encoding="utf-8"))
+            markdown_text = cli_markdown.read_text(encoding="utf-8")
+            self.assertIn("# SQLite 表结构对比报告", markdown_text)
+            for changed_name in (
+                "new_orders", "retired_orders", "legacy_code", "email", "name",
+                "VARCHAR(80)", "idx_customers_name", "idx_customers_email",
+            ):
+                self.assertIn(changed_name.replace("_", r"\_"), markdown_text)
             with cli_csv.open(encoding="utf-8-sig", newline="") as handle:
                 csv_text = "\n".join(",".join(row) for row in csv.reader(handle))
             for changed_name in (
@@ -193,6 +203,131 @@ class SchemaCompareSmokeTests(unittest.TestCase):
             report = format_report(result)
             self.assertIn("生成式 (amount * 2)", report)
             self.assertIn("生成式 (amount * 3)", report)
+
+    def test_expression_and_partial_index_definition_changes_are_reported(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sqlite-scout-index-definition-test-") as temporary_directory:
+            root = Path(temporary_directory)
+            before = root / "before.sqlite"
+            after = root / "after.sqlite"
+            with sqlite3.connect(before) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE records (name TEXT, active INTEGER);
+                    CREATE INDEX idx_expression ON records(lower(name));
+                    CREATE INDEX idx_partial ON records(name COLLATE NOCASE DESC) WHERE active = 1;
+                    """
+                )
+            with sqlite3.connect(after) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE records (name TEXT, active INTEGER);
+                    CREATE INDEX idx_expression ON records(upper(name));
+                    CREATE INDEX idx_partial ON records(name COLLATE BINARY ASC) WHERE active = 0;
+                    """
+                )
+
+            table = compare_databases(before, after)["tables"][0]
+            changes = {change["name"]: change for change in table["index_changes"]}
+            self.assertEqual(set(changes), {"idx_expression", "idx_partial"})
+            self.assertEqual(changes["idx_expression"]["status"], "索引定义变化")
+            self.assertIn("lower(name)", changes["idx_expression"]["before"]["sql"])
+            self.assertIn("upper(name)", changes["idx_expression"]["after"]["sql"])
+            self.assertEqual(changes["idx_expression"]["before"]["columns"][0]["cid"], -2)
+            self.assertEqual(changes["idx_partial"]["before"]["columns"][0]["collation"], "NOCASE")
+            self.assertTrue(changes["idx_partial"]["before"]["columns"][0]["descending"])
+            self.assertEqual(changes["idx_partial"]["after"]["columns"][0]["collation"], "BINARY")
+            self.assertFalse(changes["idx_partial"]["after"]["columns"][0]["descending"])
+            self.assertIn("WHERE active = 1", changes["idx_partial"]["before"]["sql"])
+            self.assertIn("WHERE active = 0", changes["idx_partial"]["after"]["sql"])
+
+    def test_index_report_shows_changed_collations(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sqlite-scout-index-collation-test-") as temporary_directory:
+            root = Path(temporary_directory)
+            before = root / "before.sqlite"
+            after = root / "after.sqlite"
+            for path, collation in ((before, "BINARY"), (after, "NOCASE")):
+                with sqlite3.connect(path) as connection:
+                    connection.executescript(
+                        f"""
+                        CREATE TABLE records (name TEXT COLLATE {collation} UNIQUE);
+                        CREATE INDEX idx_records_name ON records(name);
+                        """
+                    )
+
+            result = compare_databases(before, after)
+            changes = result["tables"][0]["index_changes"]
+            self.assertEqual(len(changes), 2)
+            for change in changes:
+                self.assertEqual(change["status"], "索引定义变化")
+                self.assertEqual(change["before"]["columns"][0]["collation"], "BINARY")
+                self.assertEqual(change["after"]["columns"][0]["collation"], "NOCASE")
+            report = format_report(result)
+            for index_kind in ("普通", "唯一"):
+                self.assertIn(f"{index_kind}，name COLLATE BINARY", report)
+                self.assertIn(f"{index_kind}，name COLLATE NOCASE", report)
+
+    def test_index_sql_formatting_is_ignored_but_predicate_changes_are_reported(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sqlite-scout-index-format-test-") as temporary_directory:
+            root = Path(temporary_directory)
+            before = root / "before.sqlite"
+            equivalent = root / "equivalent.sqlite"
+            changed = root / "changed.sqlite"
+            with sqlite3.connect(before) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE records (name TEXT, active INTEGER);
+                    CREATE INDEX idx_partial ON records(name) WHERE records.active = 1;
+                    """
+                )
+            with sqlite3.connect(equivalent) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE records (name TEXT, active INTEGER);
+                    create index idx_partial on records ( name ) where records . ACTIVE=1;
+                    """
+                )
+            with sqlite3.connect(changed) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE records (name TEXT, active INTEGER);
+                    CREATE INDEX idx_partial ON records(name) WHERE records.active = 0;
+                    """
+                )
+
+            equivalent_table = compare_databases(before, equivalent)["tables"][0]
+            self.assertEqual(equivalent_table["status"], "无结构变化")
+            self.assertEqual(equivalent_table["index_changes"], [])
+
+            changed_table = compare_databases(before, changed)["tables"][0]
+            self.assertEqual(changed_table["status"], "索引变化")
+            self.assertEqual(changed_table["index_changes"][0]["status"], "索引定义变化")
+
+    def test_index_sql_preserves_distinct_unicode_identifiers(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sqlite-scout-index-unicode-test-") as temporary_directory:
+            root = Path(temporary_directory)
+            before = root / "before.sqlite"
+            equivalent = root / "equivalent.sqlite"
+            changed = root / "changed.sqlite"
+            for path, identifier in ((before, "Straße"), (equivalent, "STRAßE"), (changed, "strasse")):
+                with sqlite3.connect(path) as connection:
+                    connection.executescript(
+                        f"""
+                        CREATE TABLE records (name TEXT, Straße INTEGER, strasse INTEGER);
+                        CREATE INDEX idx_expression ON records({identifier} + 1);
+                        CREATE INDEX idx_partial ON records(name) WHERE {identifier} = 1;
+                        """
+                    )
+
+            equivalent_table = compare_databases(before, equivalent)["tables"][0]
+            self.assertEqual(equivalent_table["status"], "无结构变化")
+            self.assertEqual(equivalent_table["index_changes"], [])
+
+            changed_table = compare_databases(before, changed)["tables"][0]
+            self.assertEqual(changed_table["status"], "索引变化")
+            changes = {change["name"]: change for change in changed_table["index_changes"]}
+            self.assertEqual(set(changes), {"idx_expression", "idx_partial"})
+            for change in changes.values():
+                self.assertEqual(change["status"], "索引定义变化")
 
 
 if __name__ == "__main__":

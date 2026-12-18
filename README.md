@@ -414,7 +414,7 @@ python -m pytest
 
 ## 比较两个 SQLite 数据库的表结构
 
-`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，列出新增、删除及变更项。字段差异会显示声明类型、非空约束、默认值、主键属性、生成列表达式和字段顺序；索引差异会显示唯一性、字段及索引定义。命令默认在终端显示报告，也可以导出 CSV 差异表和可离线打开的 HTML 报告。比较过程只读输入文件，不会修改源数据库。
+`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，明确列出新增、删除及定义变化。字段差异会显示声明类型、非空约束、默认值、主键属性、生成列表达式和字段顺序；索引差异会显示唯一性、字段、排序规则及索引定义。命令默认在终端显示报告，也可以将同一份比较结果导出为 CSV、Markdown 或可离线打开的 HTML 报告。比较只读取结构元数据，不读取业务行，也不会修改源数据库；它不推测字段重命名，不生成未经验证的迁移 SQL。结构相同时会显示“两个数据库的表结构一致。”。
 
 先用示例脚本生成两份真实 SQLite 文件。`customers` 表包含字段和索引变更，`retired_notes` 表会被删除，`invoices` 表会被新增：
 
@@ -428,7 +428,43 @@ CLI 可直接查看差异并导出报告：
 ```bash
 sqlite-scout schema-compare "$demo_dir/before.sqlite" "$demo_dir/after.sqlite"
 sqlite-scout schema-compare "$demo_dir/before.sqlite" "$demo_dir/after.sqlite" \
-  --csv "$demo_dir/schema-diff.csv" --html "$demo_dir/schema-diff.html"
+  --csv "$demo_dir/schema-diff.csv" --html "$demo_dir/schema-diff.html" \
+  --markdown "$demo_dir/schema-diff.md"
+```
+
+第一条命令的终端输出示例（为便于阅读，数据库路径缩写为 `...`）：
+
+```text
+SQLite 表结构对比
+对比前：.../before.sqlite
+对比后：.../after.sqlite
+表：新增 1，删除 1，结构变化 1，无变化 1
+
+【字段和索引变化】customers
+  新增字段：email：— → email，TEXT
+  删除字段：legacy_code：legacy_code，CHAR(8) → —
+  字段属性变化：name：name，TEXT，非空 → name，VARCHAR(80)，非空
+  字段顺序变化：id, name, active → id, active, name
+  新增索引：idx_customers_email：— → 唯一，email COLLATE BINARY
+  删除索引：idx_customers_name：普通，name COLLATE BINARY → —
+
+【新增表】invoices
+  新增字段：amount_cents：— → amount_cents，INTEGER，非空
+  新增字段：customer_id：— → customer_id，INTEGER，非空
+  新增字段：id：— → id，INTEGER，主键(1)
+  新增字段：issued_at：— → issued_at，TEXT，非空
+
+【删除表】retired_notes
+  删除字段：id：id，INTEGER，主键(1) → —
+  删除字段：note：note，TEXT，非空 → —
+```
+
+`--markdown`（也可写作 `--md`）会生成包含表、字段、索引及前后定义的 Markdown 差异报告；`--csv`、`--html` 和 `--markdown` 可同时指定，但每种报告需要使用不同的输出路径。如需导出单个数据库的 Markdown 结构说明，可使用 `sqlite-scout data-dictionary DATABASE --markdown PATH` 或 `sqlite-scout schema-map DATABASE --format markdown -o PATH`；这两种报告描述单个数据库，不是迁移前后的差异报告。
+
+可运行真实 CLI 冒烟脚本，验证差异内容、Markdown 报告、纯数据变化不误报以及两个输入文件保持不变：
+
+```bash
+python3 scripts/smoke_database_schema_diff.py
 ```
 
 网页比较可使用任意两份本地 SQLite 文件。启动本地服务后，从顶部导航进入“结构比较”，分别选择迁移前和迁移后的文件，再点击“比较结构”。页面按表展示差异，可通过“变化类型”筛选有变化的表、字段变化、索引变化、新增表、删除表、无变化表或全部表。展开表后可逐项查看字段和索引定义的前后值，表字段顺序变化也会单独列出。字段和索引差异行的前后值分别链接到对应上传文件的只读结构说明目录，表级也提供前后两份结构入口；目录定位到相应的表、字段或索引，供核对具体定义。页面始终使用本次选择的两份文件作为比较和详情来源，不依赖启动服务时打开的数据库。结果还可以下载 CSV 或 HTML 报告。
