@@ -451,6 +451,7 @@ def _skip_sql_comment(sql: str, start: int) -> int:
 
 
 def _normalize_expression(expression: str) -> tuple[str, ...]:
+    ascii_lowercase = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
     tokens = []
     index = 0
     while index < len(expression):
@@ -468,9 +469,9 @@ def _normalize_expression(expression: str) -> tuple[str, ...]:
             continue
         if expression[index].isalnum() or expression[index] in "_$":
             end = index + 1
-            while end < len(expression) and (expression[end].isalnum() or expression[end] in "_$."):
+            while end < len(expression) and (expression[end].isalnum() or expression[end] in "_$"):
                 end += 1
-            tokens.append(expression[index:end].casefold())
+            tokens.append(expression[index:end].translate(ascii_lowercase))
             index = end
             continue
         operator = next(
@@ -555,7 +556,7 @@ def _column_signature(column: dict[str, Any]) -> tuple[Any, ...]:
 def _index_signature(index: dict[str, Any]) -> tuple[Any, ...]:
     return index["unique"], index["origin"], index["partial"], tuple(
         (item["name"], item["descending"], item["collation"]) for item in index["columns"]
-    ), index["sql"]
+    ), _normalize_expression(index["sql"]) if index["sql"] is not None else None
 
 
 def _column_order_change(
@@ -591,7 +592,9 @@ def _index_text(index: dict[str, Any]) -> str:
     if index is None:
         return "—"
     columns = ", ".join(
-        (column["name"] or "表达式") + (" 降序" if column["descending"] else "")
+        (column["name"] or "表达式")
+        + (f" COLLATE {column['collation']}" if column["collation"] else "")
+        + (" 降序" if column["descending"] else "")
         for column in index["columns"]
     ) or "无字段"
     flags = ["唯一" if index["unique"] else "普通", columns]

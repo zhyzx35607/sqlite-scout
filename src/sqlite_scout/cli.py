@@ -365,12 +365,13 @@ def build_parser() -> argparse.ArgumentParser:
         "schema-compare",
         aliases=["结构对比"],
         help="只读比较两个 SQLite 数据库的表结构和索引",
-        description="比较两份数据库的表、字段、声明类型和索引差异，并可导出 CSV 或离线 HTML 报告。",
+        description="比较两份数据库的表、字段、声明类型和索引差异，并可导出 CSV、Markdown 或离线 HTML 报告。",
     )
     schema_compare.add_argument("before", metavar="基准数据库", help="作为基准的 SQLite 文件")
     schema_compare.add_argument("after", metavar="对比数据库", help="用于比较的 SQLite 文件")
     schema_compare.add_argument("--csv", metavar="文件", help="导出结构差异 CSV（UTF-8）")
     schema_compare.add_argument("--html", metavar="文件", help="导出离线 HTML 审阅报告")
+    schema_compare.add_argument("--markdown", "--md", metavar="文件", help="导出 Markdown 结构差异报告（UTF-8）")
 
     diagram = subparsers.add_parser(
         "schema-diagram",
@@ -465,15 +466,25 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _schema_compare(args: argparse.Namespace) -> int:
     from .schema_compare import SchemaCompareError, compare_databases, format_report, write_csv, write_html
+    from .schema_compare.markdown import write_markdown
 
     source_paths = {
         Path(args.before).expanduser().resolve(),
         Path(args.after).expanduser().resolve(),
     }
-    output_paths = [Path(output).expanduser().resolve() for output in (args.csv, args.html) if output]
-    if len(output_paths) == 2 and output_paths[0] == output_paths[1]:
-        raise ValueError("CSV 与 HTML 报告必须使用不同的导出路径")
-    for output_path in output_paths:
+    output_paths = [
+        Path(output).expanduser().resolve()
+        for output in (args.csv, args.html, args.markdown)
+        if output
+    ]
+    if len(set(output_paths)) != len(output_paths):
+        raise ValueError("各格式报告必须使用不同的导出路径")
+    for output_index, output_path in enumerate(output_paths):
+        if output_path.exists() and any(
+            previous_path.exists() and output_path.samefile(previous_path)
+            for previous_path in output_paths[:output_index]
+        ):
+            raise ValueError("各格式报告必须使用不同的导出路径")
         if output_path in source_paths:
             raise ValueError("报告导出路径不能覆盖任一源数据库文件")
 
@@ -489,6 +500,9 @@ def _schema_compare(args: argparse.Namespace) -> int:
     if args.html:
         path = write_html(result, args.html)
         print(f"\n已导出离线结构对比报告：{path}")
+    if args.markdown:
+        path = write_markdown(result, args.markdown)
+        print(f"\n已导出 Markdown 结构对比报告：{path}")
     return 0
 
 
