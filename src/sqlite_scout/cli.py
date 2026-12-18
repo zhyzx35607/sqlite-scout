@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import html
 import json
 import os
 import re
@@ -12,7 +13,7 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 from urllib.parse import quote
 
 from .db import DatabaseError, QueryResult, SQLiteReader, export_query_csv, format_table, result_to_csv
@@ -345,11 +346,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     table_data_diff.add_argument("before", metavar="变化前数据库", help="变化前的 SQLite 文件")
     table_data_diff.add_argument("after", metavar="变化后数据库", help="变化后的 SQLite 文件")
-    table_data_diff.add_argument("--before-table", required=True, metavar="表名", help="变化前数据库中的表名")
-    table_data_diff.add_argument("--after-table", required=True, metavar="表名", help="变化后数据库中的表名")
+    table_data_diff.add_argument("--table", metavar="表名", help="两份数据库中同名的表；主键将自动作为比较键")
+    table_data_diff.add_argument("--before-table", metavar="表名", help="变化前数据库中的表名（兼容旧用法）")
+    table_data_diff.add_argument("--after-table", metavar="表名", help="变化后数据库中的表名（兼容旧用法）")
     table_data_diff.add_argument(
-        "--key", action="append", required=True, metavar="字段[,字段...]",
-        help="唯一比较键，可重复指定多个字段；也可用逗号写组合键",
+        "--key", action="append", metavar="字段[,字段...]",
+        help="显式指定主键字段，可重复指定多个字段；也可用逗号写组合键，默认自动使用声明主键",
     )
     table_data_diff.add_argument(
         "--column", "--columns", action="append", dest="columns", metavar="字段",
@@ -360,6 +362,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="类型", help="只显示并导出一种差异类型，默认显示全部",
     )
     table_data_diff.add_argument("--csv", metavar="文件", help="导出逐字段前后值 CSV（UTF-8）")
+    table_data_diff.add_argument("--markdown", "--md", metavar="文件", help="导出 Markdown 差异报告（UTF-8）")
 
     schema_compare = subparsers.add_parser(
         "schema-compare",
@@ -594,14 +597,25 @@ def _table_compare(args: argparse.Namespace) -> int:
 def _table_data_diff(args: argparse.Namespace) -> int:
     from .table_data_diff import TableDataDiffError, compare_tables
 
-    key_columns = [
-        part.strip()
-        for value in args.key
-        for part in value.split(",")
-        if part.strip()
-    ]
-    if not key_columns:
-        raise TableDataDiffError("请至少指定一个唯一比较键字段。")
+    if args.table:
+        if args.before_table or args.after_table:
+            raise TableDataDiffError("--table 不能与 --before-table 或 --after-table 同时使用。")
+        before_table = after_table = args.table
+    elif args.before_table and args.after_table:
+        before_table, after_table = args.before_table, args.after_table
+    else:
+        raise TableDataDiffError("请使用 --table 指定同名表，或同时指定 --before-table 和 --after-table。")
+
+    key_columns = None
+    if args.key:
+        key_columns = [
+            part.strip()
+            for value in args.key
+            for part in value.split(",")
+            if part.strip()
+        ]
+        if not key_columns:
+            raise TableDataDiffError("请至少指定一个主键字段。")
     columns = None
     if args.columns:
         columns = [
@@ -616,8 +630,8 @@ def _table_data_diff(args: argparse.Namespace) -> int:
     result = compare_tables(
         args.before,
         args.after,
-        args.before_table,
-        args.after_table,
+        before_table,
+        after_table,
         key_columns,
         columns=columns,
     )
@@ -636,7 +650,10 @@ def _table_data_diff(args: argparse.Namespace) -> int:
     if args.change_type:
         print(f"当前筛选：{args.change_type}（{len(records)} 条）")
     if not records:
-        print("（没有符合条件的差异）")
+        if not any(counts.values()):
+            print("数据一致")
+        else:
+            print("（没有符合当前筛选条件的差异）")
     for record in records:
         key_text = json.dumps(record["key"], ensure_ascii=False, default=_table_compare_json_value)
         print(f"\n【{record['status']}】比较键 {key_text}")
@@ -651,13 +668,26 @@ def _table_data_diff(args: argparse.Namespace) -> int:
                 after_text = _table_compare_display(change["after"])
             print(f"  {change['column']}：{before_text} → {after_text}")
 
+    input_paths = [Path(args.before).expanduser().resolve(), Path(args.after).expanduser().resolve()]
+    output_paths = [
+        Path(output).expanduser().resolve()
+        for output in (args.csv, args.markdown)
+        if output
+    ]
+    if len(set(output_paths)) != len(output_paths):
+        raise ValueError("CSV 和 Markdown 报告必须使用不同的导出路径。")
+    for output_index, destination in enumerate(output_paths):
+        if destination in input_paths or (
+            destination.exists()
+            and any(
+                path.exists() and destination.samefile(path)
+                for path in input_paths + output_paths[:output_index]
+            )
+        ):
+            raise ValueError("报告路径不能覆盖变化前或变化后的数据库，也不能重复使用导出路径。")
+
     if args.csv:
         destination = Path(args.csv).expanduser().resolve()
-        input_paths = [Path(args.before).expanduser().resolve(), Path(args.after).expanduser().resolve()]
-        if destination in input_paths or (
-            destination.exists() and any(destination.samefile(path) for path in input_paths)
-        ):
-            raise ValueError("CSV 路径不能覆盖变化前或变化后的数据库文件。")
         destination.parent.mkdir(parents=True, exist_ok=True)
         with destination.open("w", encoding="utf-8-sig", newline="") as handle:
             writer = csv.writer(handle)
@@ -680,7 +710,90 @@ def _table_data_diff(args: argparse.Namespace) -> int:
                     )
                     writer.writerow([record["status"], key_text, change["column"], before_value, after_value])
         print(f"\n已导出差异 CSV：{destination}")
+    if args.markdown:
+        destination = Path(args.markdown).expanduser().resolve()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(
+            _table_data_diff_markdown(result, records, args.change_type), encoding="utf-8"
+        )
+        print(f"\n已导出 Markdown 差异报告：{destination}")
     return 0
+
+
+def _table_data_diff_markdown(
+    result: dict[str, Any], records: list[dict[str, Any]], change_type: str | None
+) -> str:
+    counts = result["counts"]
+    lines = [
+        "# SQLite 表数据差异报告",
+        "",
+        f"- 变化前：{_table_data_diff_markdown_text(result['before'])}",
+        f"- 变化后：{_table_data_diff_markdown_text(result['after'])}",
+        f"- 表：{_table_data_diff_markdown_text(result['before_table'])} → "
+        f"{_table_data_diff_markdown_text(result['after_table'])}",
+        f"- 主键：{_table_data_diff_markdown_text(', '.join(result['key_columns']))}",
+        f"- 参与比较的公共字段：{_table_data_diff_markdown_text(', '.join(result.get('compare_columns', result['common_columns'])) or '（无）')}",
+        f"- 差异总数：新增 {counts['新增']}，删除 {counts['删除']}，修改 {counts['修改']}",
+    ]
+    if change_type:
+        lines.append(f"- 当前筛选：{_table_data_diff_markdown_text(change_type)}")
+    if not records:
+        lines.extend(["", "数据一致。" if not any(counts.values()) else "当前筛选下没有符合条件的差异。"])
+        return "\n".join(lines) + "\n"
+
+    lines.extend(
+        [
+            "",
+            "| 差异类型 | 主键值 | 字段 | 变化前 | 变化后 |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+    )
+    for record in records:
+        key_value = json.dumps(
+            record["key"], ensure_ascii=False, default=_table_compare_json_value
+        )
+        changes = record["changes"] or [{"column": "（无非键字段）"}]
+        for change in changes:
+            if not record["changes"]:
+                before_value = "**（该行不存在）**" if record["before"] is None else "**（该行存在）**"
+                after_value = "**（该行不存在）**" if record["after"] is None else "**（该行存在）**"
+            else:
+                before_value = (
+                    "**（该行不存在）**"
+                    if record["before"] is None
+                    else _table_data_diff_markdown_value(change["before"])
+                )
+                after_value = (
+                    "**（该行不存在）**"
+                    if record["after"] is None
+                    else _table_data_diff_markdown_value(change["after"])
+                )
+            row = [
+                _table_data_diff_markdown_text(record["status"]),
+                _table_data_diff_markdown_text(key_value),
+                _table_data_diff_markdown_text(change["column"]),
+                before_value,
+                after_value,
+            ]
+            lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def _table_data_diff_markdown_value(value: object) -> str:
+    if value is None:
+        return "**（SQL NULL）**"
+    if value == "":
+        return "**（空字符串）**"
+    if isinstance(value, bytes):
+        value = f"0x{value.hex()}"
+    return _table_data_diff_markdown_text(value)
+
+
+def _table_data_diff_markdown_text(value: object) -> str:
+    text = html.escape(str(value), quote=False)
+    for character in "\\`*_{}[]()#+-.!|":
+        text = text.replace(character, f"\\{character}")
+    return text.replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>")
 
 
 def _table_compare_display(value: object) -> str:

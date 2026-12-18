@@ -21,6 +21,17 @@ def file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def create_database(path: Path, definition: str, rows: list[tuple] = ()) -> None:
+    with sqlite3.connect(path) as database:
+        database.execute(definition)
+        if rows:
+            placeholders = ", ".join("?" for _ in rows[0])
+            database.executemany(
+                f"INSERT INTO records VALUES ({placeholders})",
+                rows,
+            )
+
+
 class TableDataDiffTests(unittest.TestCase):
     def test_sample_diffs_include_null_changes_and_composite_keys(self) -> None:
         before, after = SAMPLES / "before.db", SAMPLES / "after.db"
@@ -76,8 +87,128 @@ class TableDataDiffTests(unittest.TestCase):
                     database.execute("CREATE TABLE 订单 (门店 TEXT, 单号 INTEGER, 状态 TEXT)")
                     database.executemany("INSERT INTO 订单 VALUES (?, ?, '待处理')", rows)
 
-            with self.assertRaisesRegex(TableDataDiffError, "不唯一|重新选择"):
+            with self.assertRaisesRegex(TableDataDiffError, "重复的主键值|唯一对应|重新选择"):
                 compare_tables(before, after, "订单", "订单", ["门店", "单号"])
+
+    def test_primary_key_is_selected_automatically_in_declared_order(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before, after = Path(temporary_directory) / "before.db", Path(temporary_directory) / "after.db"
+            definition = (
+                "CREATE TABLE records (store TEXT, number INTEGER, status TEXT, "
+                "PRIMARY KEY (store, number))"
+            )
+            create_database(before, definition, [("甲店", 1, "待处理"), ("乙店", 2, "待处理")])
+            create_database(after, definition, [("甲店", 1, "已完成"), ("丙店", 3, "待处理")])
+
+            result = compare_tables(before, after, "records", "records")
+
+        self.assertEqual(result["key_columns"], ["store", "number"])
+        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 1})
+
+    def test_cli_markdown_shows_changes_null_empty_text_and_consistent_data(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            markdown = Path(temporary_directory) / "差异.md"
+            same_markdown = Path(temporary_directory) / "一致.md"
+            definition = "CREATE TABLE records (id INTEGER PRIMARY KEY, note TEXT)"
+            create_database(
+                before,
+                definition,
+                [(1, None), (2, ""), (3, "旧值"), (4, "已删除")],
+            )
+            create_database(
+                after,
+                definition,
+                [(1, ""), (2, None), (3, "新值"), (5, "已新增")],
+            )
+            environment = os.environ.copy()
+            environment["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + environment.get("PYTHONPATH", "")
+
+            subprocess.run(
+                [
+                    sys.executable, "-m", "sqlite_scout", "table-data-diff",
+                    str(before), str(after), "--before-table", "records", "--after-table", "records",
+                    "--markdown", str(markdown),
+                ],
+                cwd=ROOT,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            report = markdown.read_text(encoding="utf-8")
+            self.assertIn("新增", report)
+            self.assertIn("删除", report)
+            self.assertIn("修改", report)
+            self.assertIn("（SQL NULL）", report)
+            self.assertIn("（空字符串）", report)
+            self.assertIn("旧值", report)
+            self.assertIn("新值", report)
+
+            subprocess.run(
+                [
+                    sys.executable, "-m", "sqlite_scout", "table-data-diff",
+                    str(after), str(after), "--before-table", "records", "--after-table", "records",
+                    "--markdown", str(same_markdown),
+                ],
+                cwd=ROOT,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("数据一致", same_markdown.read_text(encoding="utf-8"))
+
+    def test_comparison_rejects_missing_or_incompatible_primary_keys_and_columns(self) -> None:
+        cases = [
+            (
+                "missing primary key",
+                "CREATE TABLE records (id INTEGER, value TEXT)",
+                "CREATE TABLE records (id INTEGER, value TEXT)",
+                "未声明主键",
+            ),
+            (
+                "different primary key columns",
+                "CREATE TABLE records (id INTEGER PRIMARY KEY, code TEXT, value TEXT)",
+                "CREATE TABLE records (id INTEGER, code TEXT PRIMARY KEY, value TEXT)",
+                "主键字段",
+            ),
+            (
+                "different composite primary key order",
+                "CREATE TABLE records (store TEXT, number INTEGER, value TEXT, PRIMARY KEY (store, number))",
+                "CREATE TABLE records (store TEXT, number INTEGER, value TEXT, PRIMARY KEY (number, store))",
+                "顺序",
+            ),
+            (
+                "incompatible primary key definition",
+                "CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT)",
+                "CREATE TABLE records (id TEXT PRIMARY KEY, value TEXT)",
+                "类型亲和性不兼容",
+            ),
+            (
+                "different column sets",
+                "CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT)",
+                "CREATE TABLE records (id INTEGER PRIMARY KEY, note TEXT)",
+                "字段集合不一致",
+            ),
+            (
+                "incompatible non-key column definition",
+                "CREATE TABLE records (id INTEGER PRIMARY KEY, value INTEGER)",
+                "CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT)",
+                "类型亲和性不兼容",
+            ),
+        ]
+
+        for name, before_definition, after_definition, message in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as temporary_directory:
+                before = Path(temporary_directory) / "before.db"
+                after = Path(temporary_directory) / "after.db"
+                create_database(before, before_definition)
+                create_database(after, after_definition)
+
+                with self.assertRaisesRegex(TableDataDiffError, message):
+                    compare_tables(before, after, "records", "records")
 
 
 if __name__ == "__main__":

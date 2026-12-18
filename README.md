@@ -492,18 +492,23 @@ python scripts/smoke_schema_compare_browser.py
 
 `schema-compare` 只比较数据库结构。`database-compare` 同时汇总结构和可匹配表的数据差异，适合核对备份、迁移结果和应用升级。它会列出新增、删除及字段定义或顺序变化的表，并比较同名表中的新增行、删除行和字段值变化。省略 `--table` 时会检查所有表。同名表具有共同主键时会自动比较记录，没有可用主键的表仍会显示结构和行数，也可以用 `--key` 指定唯一匹配字段。输入数据库以只读模式打开。
 
-仓库提供可重复生成的真实 SQLite 示例。以下命令查看全部结构和数据差异，再导出 `orders` 表的 CSV 或离线 HTML 报告：
+仓库提供可重复生成的真实 SQLite 示例，`orders.order_id` 是主键。以下命令安装当前项目、生成变化前后两份数据库、比较结构和行数据，并分别导出订单数据差异 CSV 与结构差异 Markdown：
 
 ```bash
+python -m pip install .
 python examples/snapshot_diff/create_demo.py
 sqlite-scout database-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db
 sqlite-scout database-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
   --table orders --csv /tmp/orders-diff.csv
 sqlite-scout database-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
   --table orders --key orders=order_id --html /tmp/orders-diff.html
+sqlite-scout schema-compare examples/snapshot_diff/before.db examples/snapshot_diff/after.db \
+  --markdown /tmp/orders-schema-diff.md
 ```
 
 `--table` 可重复使用来限制比较范围。`--key 表=字段` 可为没有可用主键的表指定唯一匹配字段，复合键用逗号分隔。若匹配键包含重复值，命令会报告问题并跳过该表的行匹配。CSV 使用 UTF-8 编码，每个变化字段各占一行，包含变化类型、匹配键、字段名和前后值。
+
+同名表存在共同主键时，`database-compare` 会自动用它匹配记录；示例命令中的 `--key orders=order_id` 显式指定同一匹配字段。`schema-compare --markdown` 将字段、索引等结构变化写入 Markdown 文件；`database-compare` 的行数据差异可在终端查看，或导出为 CSV、HTML。
 
 `diff` 是 `database-compare` 的兼容命令，参数和结果相同，已有脚本可以继续使用：
 
