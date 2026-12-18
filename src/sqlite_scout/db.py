@@ -102,6 +102,44 @@ class SQLiteReader:
             for row in rows
         ]
 
+    def table_indexes(self, table: str) -> list[dict[str, Any]]:
+        """读取索引键的声明顺序、属性和原始定义，不包含辅助存储列。"""
+        name = self._identifier(table)
+        try:
+            indexes = []
+            for row in self.connection.execute(f"PRAGMA main.index_list({name})").fetchall():
+                index_name = str(row[1])
+                terms = self.connection.execute(
+                    f"PRAGMA main.index_xinfo({self._identifier(index_name)})"
+                ).fetchall()
+                definition = self.connection.execute(
+                    "SELECT sql FROM main.sqlite_master WHERE type = 'index' AND name = ?",
+                    (index_name,),
+                ).fetchone()
+                indexes.append(
+                    {
+                        "name": index_name,
+                        "unique": bool(row[2]),
+                        "origin": str(row[3]),
+                        "partial": bool(row[4]),
+                        "columns": [
+                            {
+                                "seqno": int(term[0]),
+                                "cid": int(term[1]),
+                                "name": None if term[2] is None else str(term[2]),
+                                "descending": bool(term[3]),
+                                "collation": None if term[4] is None else str(term[4]),
+                            }
+                            for term in sorted(terms, key=lambda term: int(term[0]))
+                            if int(term[5]) == 1
+                        ],
+                        "sql": definition[0] if definition else None,
+                    }
+                )
+            return sorted(indexes, key=lambda index: index["name"])
+        except sqlite3.Error as exc:
+            raise DatabaseError(f"读取表 {table} 的索引失败：{exc}") from exc
+
     def preview(self, table: str, page: int = 1, page_size: int = 50) -> QueryResult:
         if page < 1:
             raise DatabaseError("页码必须大于等于 1")

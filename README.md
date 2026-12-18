@@ -816,6 +816,27 @@ cat "$demo_dir/sort-plan.md"
 
 `SCAN products` 表示 SQLite 选择扫描该表，这不自动代表错误或性能问题；对于小表或需要读取大部分行的查询，扫描可能是合理计划。`SEARCH products USING INDEX idx_products_category` 表示索引查找，`USE TEMP B-TREE FOR ORDER BY` 表示排序需要临时 B 树。查询计划命令只读取 SQL 文件并生成 SQLite 的计划，不会创建或删除索引；示例索引只由上面的建库脚本明确创建。Markdown 文件由 `--markdown` 指定路径，可用于保存和分享计划说明。
 
+下面从带命名参数的 SQL 文件开始，先查看未建索引时的计划，再由你明确选择创建示例索引、重看计划并定位该表的索引定义。请在仓库根目录运行；示例数据库放在新建的临时目录中：
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-query-plan-file.XXXXXX")"
+demo_db="$demo_dir/orders.sqlite"
+
+python3 examples/query_plan/create_demo.py --output "$demo_db"
+sqlite-scout query-plan "$demo_db" examples/query_plan/without_index.sql \
+  --param customer_id=37
+
+python3 examples/query_plan/create_index.py --database "$demo_db"
+sqlite-scout query-plan "$demo_db" examples/query_plan/with_index.sql \
+  --param customer_id=37 --markdown "$demo_dir/query-plan.md"
+sqlite-scout data-dictionary "$demo_db" --search orders
+cat "$demo_dir/query-plan.md"
+```
+
+未建索引的计划会显示 `SCAN orders`；显式创建索引后，计划会显示 `SEARCH orders USING INDEX idx_orders_customer_id (customer_id=?)`。终端和 Markdown 报告中的“相关索引”会列出计划涉及表的现有索引，方便直接核对索引名、字段顺序、唯一索引和部分索引；表达式索引会保留原始定义 SQL，避免把表达式误读成普通字段。也可以用最后的 `data-dictionary --search orders` 查看该表的完整结构与索引定义。解读会区分全表扫描、索引扫描和索引查找：例如 `SCAN orders USING INDEX ...` 是索引扫描，不会仅因出现 `SCAN` 就标为全表扫描；`USING COVERING INDEX` 表示使用覆盖索引。
+
+`query-plan` 以只读方式生成计划，不执行 SQL 文件中的查询，也不会自动创建或删除索引；“相关索引”仅展示已有定义，不是自动建索引建议。`create_index.py` 是单独的示例准备步骤，只有明确运行它才会修改临时示例库。命令始终在终端显示 SQLite 原始计划和中文解读；`--markdown` 另外导出包含 SQL、原始计划、解读与相关索引的 Markdown 文件。示例结束后可运行 `rm -r -- "$demo_dir"` 清理临时目录。
+
 网页入口：运行 `sqlite-scout open <数据库路径>`，在主编辑器“SQL 查询”区域输入带命名参数的只读查询并填写参数。点击“运行查询”后，结果和计划会一同显示；若只想分析计划而不查看结果，可点旁边的“查看查询计划”。CLI 的 `--explain` 会先显示计划，再执行只读查询；`--explain-only` 则只分析计划，不运行原 SQL、不显示结果，也不记录查询历史，因此可用于查看 `UPDATE` 等写入语句的执行计划，而不会执行写入。CLI 入口示例：`sqlite-scout query <数据库路径> '<SQL>' --param customer_id=37 --explain-only`。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
 
 ```sql

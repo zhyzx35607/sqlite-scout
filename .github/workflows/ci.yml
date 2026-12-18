@@ -48,6 +48,7 @@ jobs:
               python scripts/smoke_query_plan.py
               python scripts/smoke_query_plan_view.py
               python scripts/smoke_query_plan_reader.py
+              python scripts/smoke_plan_index_navigation.py
               python scripts/smoke_query_charts.py
           - suite: 表浏览与统计
             commands: |

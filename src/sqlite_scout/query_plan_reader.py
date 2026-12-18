@@ -63,8 +63,10 @@ def read_query_plan(
     reader: SQLiteReader,
     sql: str,
     parameters: Mapping[str, Any] | None = None,
+    *,
+    referenced_tables: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """读取计划而不运行目标语句，并拒绝任何写入语句。"""
+    """只读编译计划，可同时收集 SQLite 授权回调确认的基表名称。"""
     statement, _had_explain = normalize_query_plan_sql(sql)
     if not statement:
         raise DatabaseError("SQL 文件中没有可分析的查询")
@@ -73,11 +75,24 @@ def read_query_plan(
 
     saw_disallowed_action = False
 
-    def authorize(action: int, argument_one: str | None, argument_two: str | None, *_: object) -> int:
+    def authorize(
+        action: int,
+        argument_one: str | None,
+        argument_two: str | None,
+        database: str | None,
+        source: str | None,
+    ) -> int:
         nonlocal saw_disallowed_action
         if action in _WRITE_ACTIONS or action == sqlite3.SQLITE_PRAGMA:
             saw_disallowed_action = True
             return sqlite3.SQLITE_DENY
+        if (
+            referenced_tables is not None
+            and action == sqlite3.SQLITE_READ
+            and database in (None, "main")
+            and argument_one
+        ):
+            referenced_tables.add(argument_one)
         return sqlite3.SQLITE_OK
 
     connection = reader.connection
@@ -122,16 +137,18 @@ def format_query_plan_interpretation(steps: Sequence[Mapping[str, Any]]) -> str:
             else:
                 has_non_full_scan = True
                 if step.get("uses_index"):
-                    explanation = f"SCAN 扫描 {table} 使用的索引 {index}"
+                    index_kind = "覆盖索引" if "COVERING INDEX" in detail.upper() else "索引"
+                    explanation = f"SCAN 索引扫描 {table}，使用{index_kind} {index}"
                 else:
                     explanation = f"SCAN 扫描 {table}，这种扫描本身不一定表示查询有问题"
         elif operation == "SEARCH":
             if _ROWID_SEARCH.search(detail):
                 explanation = f"SEARCH 通过 rowid 检索 {table}"
             elif index.startswith("自动"):
-                explanation = f"SEARCH 通过{index}检索 {table}"
+                explanation = f"SEARCH 索引查找 {table}，通过{index}检索"
             elif index:
-                explanation = f"SEARCH 使用索引 {index} 检索 {table}"
+                index_kind = "覆盖索引" if "COVERING INDEX" in detail.upper() else "索引"
+                explanation = f"SEARCH 索引查找 {table}，使用{index_kind} {index}"
             else:
                 explanation = f"SEARCH 按条件检索 {table}"
         elif step.get("kind") == "temporary_sort":
@@ -145,10 +162,68 @@ def format_query_plan_interpretation(steps: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def render_query_plan_markdown(sql: str, steps: Sequence[Mapping[str, Any]]) -> str:
-    """生成包含 SQL、原始计划和中文解读的 Markdown 报告。"""
-    return "\n".join(
-        [
+def format_query_plan_indexes(
+    related_indexes: Mapping[str, Sequence[Mapping[str, Any]]],
+    steps: Sequence[Mapping[str, Any]],
+) -> str:
+    """列出查询涉及基表的真实索引，不根据扫描提示猜测优化结论。"""
+    if not related_indexes:
+        return "未识别到可读取索引元数据的用户基表，请结合 SQLite 原始计划查看。"
+
+    lines: list[str] = []
+    origins = {"c": "显式创建", "u": "唯一约束", "pk": "主键约束"}
+    for table, indexes in related_indexes.items():
+        lines.append(f"表：{table}")
+        if not indexes:
+            lines.append("- 未声明独立索引；请结合原始计划确认 SQLite 实际采取的访问方式。")
+        for index in indexes:
+            name = str(index["name"])
+            terms = index["columns"]
+            columns = [
+                str(term["name"]) if term["name"] is not None else (
+                    "rowid" if term["cid"] == -1 else "表达式（未解析）" if term["cid"] == -2
+                    else f"未知键项（cid={term['cid']}）"
+                )
+                for term in terms
+            ]
+            usages = []
+            for step in steps:
+                detail = str(step.get("detail") or "")
+                if not any(
+                    detail.endswith(f"{marker}{name}")
+                    or f"{marker}{name} (" in detail
+                    or detail.endswith(f"{marker}{name} LEFT-JOIN")
+                    for marker in (" USING INDEX ", " USING COVERING INDEX ")
+                ):
+                    continue
+                operation = "索引扫描" if step.get("operation") == "SCAN" else "索引查找"
+                usages.append(f"{operation}，步骤 {step['id']}")
+            status = "明确使用（" + "；".join(usages) + "）" if usages else "未明确列出"
+            origin = str(index["origin"])
+            lines.append(
+                f"- {name}；字段顺序：{', '.join(columns) or '无法可靠解析'}；"
+                f"唯一：{'是' if index['unique'] else '否'}；部分：{'是' if index['partial'] else '否'}；"
+                f"来源：{origins.get(origin, origin)}；计划：{status}"
+            )
+            attributes = [
+                f"第 {term['seqno'] + 1} 项 {column} "
+                f"{'DESC' if term['descending'] else 'ASC'} COLLATE {term['collation'] or '未知'}"
+                for term, column in zip(terms, columns)
+            ]
+            if attributes:
+                lines.append("  键项：" + "；".join(attributes))
+            lines.append("  原始定义：" + (index["sql"] or "SQLite 内部索引，无独立 CREATE INDEX 语句"))
+    lines.append("仅展示现有索引；计划未明确列出不代表索引无用，不据此自动建议建索引或改写 SQL。")
+    return "\n".join(lines)
+
+
+def render_query_plan_markdown(
+    sql: str,
+    steps: Sequence[Mapping[str, Any]],
+    related_indexes: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+) -> str:
+    """生成包含 SQL、原始计划、中文解读及相关索引的 Markdown 报告。"""
+    sections = [
             "# SQLite 查询计划",
             "",
             "## SQL",
@@ -163,20 +238,28 @@ def render_query_plan_markdown(sql: str, steps: Sequence[Mapping[str, Any]]) -> 
             "",
             format_query_plan_interpretation(steps),
             "",
-        ]
-    )
+    ]
+    if related_indexes is not None:
+        sections.extend([
+            "## 相关索引",
+            "",
+            _code_block("text", format_query_plan_indexes(related_indexes, steps)),
+            "",
+        ])
+    return "\n".join(sections)
 
 
 def write_query_plan_markdown(
     destination: str | Path,
     sql: str,
     steps: Sequence[Mapping[str, Any]],
+    related_indexes: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> Path:
     """将查询计划报告保存为 UTF-8 Markdown。"""
     path = Path(destination).expanduser().resolve()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_query_plan_markdown(sql, steps), encoding="utf-8")
+        path.write_text(render_query_plan_markdown(sql, steps, related_indexes), encoding="utf-8")
     except OSError as exc:
         raise DatabaseError(f"写入 Markdown 报告失败：{path}：{exc}") from exc
     return path
