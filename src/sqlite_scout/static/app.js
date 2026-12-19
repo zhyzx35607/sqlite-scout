@@ -1666,14 +1666,16 @@
     return section;
   };
 
-  const renderQuery = (payload) => {
+  const renderQuery = (payload, { updateQueryPlan = true } = {}) => {
     const columns = payload.columns || [];
     const rows = (payload.rows || []).map((row) => [...row]);
     for (const [rowIndex, columnIndex, value] of payload.integer_cells || []) {
       rows[rowIndex][columnIndex] = BigInt(value);
     }
-    if (payload.query_plan) renderQueryPlan(payload.query_plan, payload.sql || latestSql);
-    else if (Number(payload.page || 1) === 1) clearQueryPlan();
+    if (updateQueryPlan) {
+      if (payload.query_plan) renderQueryPlan(payload.query_plan, payload.sql || latestSql);
+      else if (Number(payload.page || 1) === 1) clearQueryPlan();
+    }
     queryResult.innerHTML = `
       <div class="data-wrap"><table id="query-result-table" class="data-table query-table">
         <thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr></thead>
@@ -1953,6 +1955,7 @@
 
   const runQuery = async (requestedPage = 1, requestedSql = null, requestedParameters = null) => {
     const request = ++latestQueryRequest;
+    const queryPlanRequest = latestQueryPlanRequest;
     const sql = (requestedSql == null ? editor.value : requestedSql).trim();
     const parameters = requestedParameters == null ? collectQueryParameters() : requestedParameters;
     if (!sql) {
@@ -2002,7 +2005,9 @@
         $(selector).disabled = false;
       });
       closeQueryExportPreview();
-      renderQuery(payload);
+      renderQuery(payload, {
+        updateQueryPlan: queryPlanRequest === latestQueryPlanRequest && sql === editor.value.trim(),
+      });
       queryResultStatus.replaceChildren();
       queryResultStatus.classList.add("hidden");
       showNotice("查询完成。", "success");

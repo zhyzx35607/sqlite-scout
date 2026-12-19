@@ -154,7 +154,26 @@ jobs:
       - name: 验证结构图浏览器流程
         run: python scripts/smoke_schema_diagram_browser.py --require-browser
       - name: 验证查询计划浏览器流程
-        run: python scripts/smoke_query_plan_browser.py --require-browser
+        env:
+          TMPDIR: ${{ runner.temp }}/sqlite-scout-query-plan
+        run: python scripts/smoke_web_query_plan.py
+      - name: 保存查询计划实跑证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 查询计划浏览器实跑证据
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/sqlite-scout-query-plan/sqlite-scout-web-query-plan.log
+            ${{ runner.temp }}/sqlite-scout-query-plan/sqlite-scout-query-plan-without-index.png
+            ${{ runner.temp }}/sqlite-scout-query-plan/sqlite-scout-query-plan.png
+      - name: 记录本次工作流链接
+        if: always()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          echo "查询计划工作流运行链接：$RUN_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "查询计划日志与截图请查看本次工作流产物。" >> "$GITHUB_STEP_SUMMARY"
       - name: 清理临时文件
         if: always()
         run: python -c 'from pathlib import Path; import shutil; path = Path(".tmp"); shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else None'

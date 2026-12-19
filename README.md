@@ -861,13 +861,31 @@ cat "$demo_dir/query-plan.md"
 
 `query-plan` 以只读方式生成计划，不执行 SQL 文件中的查询，也不会自动创建或删除索引；“相关索引”仅展示已有定义，不是自动建索引建议。`create_index.py` 是单独的示例准备步骤，只有明确运行它才会修改临时示例库。命令始终在终端显示 SQLite 原始计划和中文解读；`--markdown` 另外导出包含 SQL、原始计划、解读与相关索引的 Markdown 文件。示例结束后可运行 `rm -r -- "$demo_dir"` 清理临时目录。
 
-网页入口：运行 `sqlite-scout open <数据库路径>`，在主编辑器“SQL 查询”区域输入带命名参数的只读查询并填写参数。点击“运行查询”后，结果和计划会一同显示；若只想分析计划而不查看结果，可点旁边的“查看查询计划”。CLI 的 `--explain` 会先显示计划，再执行只读查询；`--explain-only` 则只分析计划，不运行原 SQL、不显示结果，也不记录查询历史，因此可用于查看 `UPDATE` 等写入语句的执行计划，而不会执行写入。CLI 入口示例：`sqlite-scout query <数据库路径> '<SQL>' --param customer_id=37 --explain-only`。例如在查询计划示例数据库中，可用下面的 SQL，并将 `customer_id` 设为 `37`：
+网页入口：运行 `sqlite-scout open <数据库路径>`，点击顶部“查询计划”进入“执行查询并导出结果”区域，输入带命名参数的只读查询并填写参数。点击“运行查询”后，结果和计划会一同显示；若只想分析计划而不查看结果，可点旁边的“查看查询计划”。例如在临时查询计划示例数据库中打开网页，输入下面的 SQL 并将 `customer_id` 设为 `37`，再点“查看查询计划”：
 
 ```sql
 SELECT order_id, customer_name, total_amount
 FROM orders
 WHERE customer_id = :customer_id;
 ```
+
+可用以下命令准备临时示例库并打开网页。终端会打印数据库的完整路径，供后续命令使用：
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-query-plan-web.XXXXXX")"
+database="$demo_dir/orders.sqlite"
+python examples/query_plan/create_demo.py --output "$database"
+printf '数据库路径：%s\n' "$database"
+sqlite-scout open "$database"
+```
+
+无索引时计划会显示 `SCAN orders`。如需对比索引访问，在网页服务运行期间另开终端，将下面命令中的 `<数据库完整路径>` 替换为前一终端打印的实际路径：
+
+```bash
+python examples/query_plan/create_index.py --database "<数据库完整路径>"
+```
+
+然后回到网页再次点“查看查询计划”；计划会显示 `SEARCH orders USING INDEX idx_orders_customer_id`。前面的建索引命令仅修改该临时示例库；再次查看计划本身不会创建索引，也不执行待分析语句。使用完成后停止网页服务并删除该示例库所在的临时目录。
 
 ### CLI 入口用法与异常处理
 
@@ -1155,13 +1173,12 @@ python3 scripts/smoke_saved_table_views_browser.py --require-browser
 
 字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。结构图测试会创建包含多表、索引和外键的真实 SQLite 文件，检查结构读取、CLI SVG/HTML 导出、网页图、表浏览跳转及源库只读保护；还会创建没有外键的数据库，确认其独立表可正常展示。关系图测试覆盖旧入口；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
-查询计划冒烟脚本会在临时 SQLite 库上通过正式 CLI 和网页接口检查无索引全表扫描、有索引查找、命名参数与语法错误，并比较计划分析前后的表结构和数据快照。真实浏览器脚本会从查询结果页和 SQL 编辑器操作入口，核对表扫描、索引查找、左连接顺序和语法错误，逐字检查复制文本，并保存有索引计划的实际页面截图。`--require-browser` 会在 Playwright 或 Chromium 缺失时失败，不会静默跳过；截图默认保存在 `$TMPDIR/sqlite-scout-query-plan.png`，也可用 `--screenshot` 指定路径：
+查询计划冒烟脚本会在临时 SQLite 库上通过正式 CLI 和网页接口检查无索引全表扫描、有索引查找、命名参数与语法错误，并比较计划分析前后的表结构和数据快照。`scripts/smoke_web_query_plan.py` 会启动真实应用并用 Playwright 操作网页，对同一 SQL 和参数分别核对无索引与有索引计划，确认只读计划查看未执行查询且数据库文件哈希不变，并实跑正式 `query-plan` CLI 入口。脚本会在 `$TMPDIR` 保存终端实跑日志，以及无索引和有索引两张实际页面截图；需要安装 Playwright，且 Chromium 不可用时会失败而不会跳过：
 
 ```bash
 python3 -m pip install playwright
 python3 -m playwright install chromium
-python3 scripts/smoke_query_plan.py
-python3 scripts/smoke_query_plan_browser.py --require-browser
+python3 scripts/smoke_web_query_plan.py
 ```
 
 浏览器冒烟通过时会打印截图的完整路径。查询计划是 SQLite 对当前 SQL、参数和数据库结构的执行策略说明，不代表实际运行耗时或性能测量；分析及语法错误场景均使用只读连接，不会更改源库。演示索引仅在单独运行 `examples/query_plan/create_index.py` 时由用户明确创建。
