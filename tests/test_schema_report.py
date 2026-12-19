@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from sqlite_scout.data_dictionary import describe_database, render_markdown, render_mermaid
@@ -105,6 +107,8 @@ class SchemaReportTests(unittest.TestCase):
 
             edge_lines = [line for line in mermaid.splitlines() if "--" in line]
             self.assertEqual(len(edge_lines), 3)
+            for line in edge_lines:
+                self.assertRegex(line, r"^\s+-table_\d+ u--u-table_\d+ : fk_\d+$")
             self.assertFalse(
                 any(
                     re.search(r"(?:\|\||\|o|o\{|\|\{|\}o|\}\|)\s*--\s*(?:\|\||\|o|o\{|\|\{|\}o|\}\|)", line)
@@ -134,6 +138,88 @@ class SchemaReportTests(unittest.TestCase):
             self.assertNotIn("可空", integer_primary_key)
             self.assertIn("可空", nullable_text_primary_key)
 
+    def test_mermaid_matches_foreign_key_targets_with_sqlite_ascii_casing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "schema.sqlite3"
+            with closing(sqlite3.connect(database)) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE strasse (id INTEGER PRIMARY KEY);
+                    CREATE TABLE "straße" (id INTEGER PRIMARY KEY);
+                    CREATE TABLE upper_ascii (parent_id INTEGER REFERENCES STRASSE(id));
+                    CREATE TABLE lower_ascii (parent_id INTEGER REFERENCES strasse(id));
+                    CREATE TABLE upper_sharp_s (parent_id INTEGER REFERENCES "STRAßE"(id));
+                    """
+                )
+
+            for sharp_s_exists in (True, False):
+                with self.subTest(sharp_s_exists=sharp_s_exists):
+                    if not sharp_s_exists:
+                        with closing(sqlite3.connect(database)) as connection:
+                            connection.execute('DROP TABLE "straße"')
+
+                    source = render_mermaid(describe_database(database))
+                    entity_names = dict(
+                        re.findall(r'(?m)^[ \t]+(-table_\d+)\["([^"]+)"\] \{', source)
+                    )
+                    edges = re.findall(
+                        r"(?m)^[ \t]+(-table_\d+) u--u(-table_\d+) : fk_\d+$", source
+                    )
+                    self.assertCountEqual(
+                        [(entity_names[child], entity_names[parent]) for parent, child in edges],
+                        [
+                            ("upper_ascii", "strasse"),
+                            ("lower_ascii", "strasse"),
+                            ("upper_sharp_s", "straße" if sharp_s_exists else "STRAßE"),
+                        ],
+                    )
+
+    def test_mermaid_sanitizes_attributes_and_preserves_original_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "schema.sqlite3"
+            with closing(sqlite3.connect(database)) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                    CREATE TABLE "odd.table" (
+                        "PK" INTEGER PRIMARY KEY,
+                        "fk" INTEGER REFERENCES parent(id),
+                        "UK" "type.with,dot!" UNIQUE,
+                        "1.bad field" "DECIMAL(10,2)",
+                        "name.with punctuation!" "TEXT.with,dot!",
+                        "中文字段" "声明类型"
+                    );
+                    """
+                )
+
+            source = render_mermaid(describe_database(database))
+            entity = re.search(r'(?m)^\s*(-table_\d+)\["odd\.table"\] \{\n([^}]+)\}', source)
+            self.assertIsNotNone(entity)
+            table_id, attributes = entity.groups()
+            self.assertEqual(
+                [line.strip() for line in attributes.strip().splitlines()],
+                [
+                    'INTEGER field_PK PK "PK（INTEGER）"',
+                    'INTEGER field_fk FK "fk（INTEGER）"',
+                    'type_with_dot field_UK UK "UK（type.with,dot!）"',
+                    'DECIMAL_10_2 field_1_bad_field "1.bad field（DECIMAL(10,2)）"',
+                    'TEXT_with_dot name_with_punctuation "name.with punctuation!（TEXT.with,dot!）"',
+                    'text field_0006 "中文字段（声明类型）"',
+                ],
+            )
+            metadata = re.findall(rf"(?m)^\s*%% {re.escape(table_id)}\.field_\d+: (.+)$", source)
+            self.assertEqual(
+                [json.loads(entry) for entry in metadata],
+                [
+                    {"name": "PK", "type": "INTEGER"},
+                    {"name": "fk", "type": "INTEGER"},
+                    {"name": "UK", "type": "type.with,dot!"},
+                    {"name": "1.bad field", "type": "DECIMAL(10,2)"},
+                    {"name": "name.with punctuation!", "type": "TEXT.with,dot!"},
+                    {"name": "中文字段", "type": "声明类型"},
+                ],
+            )
+
     def test_empty_database_has_chinese_empty_and_no_relationship_messages(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             database = Path(temporary_directory) / "empty.sqlite3"
@@ -146,6 +232,39 @@ class SchemaReportTests(unittest.TestCase):
             self.assertRegex(markdown, r"无外键|没有外键")
             self.assertTrue(mermaid.startswith("erDiagram"))
             self.assertNotIn("--", mermaid)
+
+    def test_mermaid_export_preserves_data_and_tables_without_declared_foreign_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            database = root / "orders.sqlite3"
+            with closing(sqlite3.connect(database)) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE customers (customer_id INTEGER PRIMARY KEY, label TEXT NOT NULL);
+                    CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL);
+                    CREATE INDEX idx_orders_customer ON orders(customer_id);
+                    INSERT INTO customers VALUES (11, 'unpublished-customer-label');
+                    INSERT INTO orders VALUES (22, 11);
+                    """
+                )
+                original_dump = list(connection.iterdump())
+            original_digest = hashlib.sha256(database.read_bytes()).digest()
+
+            destination = root / "orders.mmd"
+            result = _run_cli(
+                database, "--format", "mermaid", "--output", str(destination), command="schema-map"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            source = destination.read_text(encoding="utf-8")
+            self.assertTrue(source.startswith("erDiagram\n"))
+            for name in ("customers", "orders"):
+                self.assertRegex(source, rf'\["{name}"\]\s*\{{')
+            self.assertNotRegex(source, r"(?m)^\s*[^%\n]+(?:--|\.\.)[^\n]+:")
+            self.assertNotIn("unpublished-customer-label", source)
+
+            self.assertEqual(hashlib.sha256(database.read_bytes()).digest(), original_digest)
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(list(connection.iterdump()), original_dump)
 
     def test_cli_outputs_markdown_mermaid_and_keeps_legacy_command(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -164,9 +283,13 @@ class SchemaReportTests(unittest.TestCase):
             self.assertNotIn("```", mermaid.stdout)
 
             output_path = Path(temporary_directory) / "report.mmd"
-            exported = _run_cli(database, "--format", "mermaid", "-o", str(output_path))
+            exported = _run_cli(
+                database, "--format", "mermaid", "-o", str(output_path), command="schema-map"
+            )
             self.assertEqual(exported.returncode, 0, exported.stderr)
-            self.assertTrue(output_path.read_text(encoding="utf-8").startswith("erDiagram"))
+            source = output_path.read_text(encoding="utf-8")
+            self.assertTrue(source.startswith("erDiagram"))
+            self.assertRegex(source, r"(?m)^[ \t]+INTEGER buyer_id FK, UK$")
 
             legacy_environment = os.environ.copy()
             legacy_environment["PYTHONPATH"] = os.pathsep.join(

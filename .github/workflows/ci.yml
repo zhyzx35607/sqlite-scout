@@ -37,6 +37,7 @@ jobs:
               python scripts/smoke_schema_reference_export.py
               python scripts/smoke_schema_report.py
               python scripts/smoke_schema_map.py
+              python scripts/smoke_sqlite_schema_mermaid.py
               python scripts/check_desensitization.py
               git diff --check
           - suite: 查询与导出

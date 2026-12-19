@@ -392,6 +392,9 @@ PY
 # 默认将包含 Mermaid 代码块的 Markdown 报告写到标准输出。
 sqlite-scout schema-map "$schema_map_dir/shop.sqlite"
 
+# 在终端预览独立的 Mermaid 源码。
+sqlite-scout schema-map "$schema_map_dir/shop.sqlite" --format mermaid -o -
+
 # 保存完整 Markdown 报告和独立 Mermaid 文件。
 sqlite-scout schema-map "$schema_map_dir/shop.sqlite" \
   --format markdown -o "$schema_map_dir/schema-map.md"
@@ -424,6 +427,8 @@ Markdown 报告中 `orders` 的字段信息如下（节选）：
 
 后续索引节会列出 `idx_orders_customer`，外键节会列出 `orders.customer_id → customers.customer_id`。完整 Markdown 报告还包含 `mermaid` 围栏代码块；独立 `.mmd` 文件则是以 `erDiagram` 开头的纯 Mermaid 文本，不带 Markdown 围栏。没有用户表的有效空库会明确提示空库；没有显式外键时仍列出所有表、字段和索引，并提示无外键关系，不会猜测或补建关系。
 
+字段名和声明类型使用 Mermaid 兼容的 ASCII 标识。发生转换时，图中显示 `原字段名（原类型）` 形式的属性注释。以 `%%` 开头的 JSON 注释精确保留原始表名、字段名、声明类型和复合外键的列映射。外键连线只表示 SQLite 声明的引用关系，记录数量和关系基数以实际数据及约束为准。已在 Mermaid 11.12.2 和 11.17.2 中验证渲染。
+
 ### 在本地网页查看和下载
 
 网页启动沿用现有的 `open` 命令。保持上面的终端变量后执行：
@@ -444,6 +449,7 @@ sqlite-scout open "$schema_map_dir/shop.sqlite" \
 从源码验证真实 CLI、网页下载和源库只读保护：
 
 ```bash
+python scripts/smoke_sqlite_schema_mermaid.py
 python scripts/smoke_schema_report.py
 python -m pytest
 ```
