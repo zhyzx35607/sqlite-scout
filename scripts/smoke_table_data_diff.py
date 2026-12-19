@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import csv
 import hashlib
 import json
@@ -85,9 +86,7 @@ def run_cli(
             "table-data-diff",
             str(before),
             str(after),
-            "--before-table",
-            TABLE,
-            "--after-table",
+            "--table",
             TABLE,
             "--key",
             ",".join(KEY_COLUMNS),
@@ -129,10 +128,16 @@ def verify_differences(completed: subprocess.CompletedProcess[str], output: Path
 
     rows = read_csv(output)
     require(rows, "差异 CSV 只有表头")
-    changes = set()
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        require(
+            reader.fieldnames == ["差异类型", "比较键", "字段", "变化前", "变化后"],
+            f"差异 CSV 表头不正确：{reader.fieldnames!r}",
+        )
+    changes = []
     for row in rows:
         key = json.loads(row["比较键"])
-        changes.add(
+        changes.append(
             (
                 row["差异类型"],
                 key["地区"],
@@ -142,7 +147,7 @@ def verify_differences(completed: subprocess.CompletedProcess[str], output: Path
                 row["变化后"],
             )
         )
-    expected_changes = {
+    expected_changes = [
         ("新增", "华东", 103, "名称", "（该行不存在）", "新增商品"),
         ("新增", "华东", 103, "备注", "（该行不存在）", "新记录"),
         ("新增", "华东", 103, "库存", "（该行不存在）", "0"),
@@ -153,9 +158,9 @@ def verify_differences(completed: subprocess.CompletedProcess[str], output: Path
         ("修改", "华东", 101, "备注", "（SQL NULL）", "已补录"),
         ("修改", "华东", 101, "库存", "0", "1"),
         ("修改", "华东", 102, "备注", "", "（SQL NULL）"),
-    }
+    ]
     require(
-        expected_changes == changes,
+        Counter(expected_changes) == Counter(changes),
         f"差异 CSV 内容不匹配，预期 {expected_changes!r}，实际 {changes!r}",
     )
     require(
@@ -217,7 +222,14 @@ def verify_no_changes(
     )
     require("差异总数：新增 0，删除 0，修改 0" in completed.stdout, "相同数据的差异数量不为零")
     require("数据一致" in completed.stdout, "相同数据没有显示无差异提示")
-    require(output.is_file() and read_csv(output) == [], "无差异 CSV 应只包含表头")
+    require(output.is_file(), "CLI 未创建无差异 CSV")
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        require(
+            reader.fieldnames == ["差异类型", "比较键", "字段", "变化前", "变化后"],
+            f"无差异 CSV 表头不正确：{reader.fieldnames!r}",
+        )
+        require(list(reader) == [], "无差异 CSV 不应包含数据行")
 
 
 def main() -> int:
@@ -229,6 +241,21 @@ def main() -> int:
         )
         return 2
 
+    help_result = subprocess.run(
+        [executable, "table-data-diff", "--help"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=30,
+    )
+    require(help_result.returncode == 0, f"CLI 帮助失败：\n{help_result.stderr}")
+    require(
+        "默认比较除主键外的全部公共字段" in help_result.stdout,
+        f"CLI 帮助未说明默认比较字段：\n{help_result.stdout}",
+    )
+
     with tempfile.TemporaryDirectory(prefix="sqlite-scout-table-data-diff-") as temporary:
         scratch = Path(temporary).resolve()
         before = scratch / "变化前.sqlite"
@@ -239,7 +266,7 @@ def main() -> int:
         incompatible = scratch / "不兼容结构.sqlite"
         create_database(before, BEFORE_ROWS)
         create_database(after, AFTER_ROWS)
-        identical.write_bytes(before.read_bytes())
+        create_database(identical, list(reversed(BEFORE_ROWS)))
         create_database(missing_before, primary_key=False)
         create_database(missing_after, primary_key=False)
         create_database(incompatible, note_type="INTEGER")
@@ -255,6 +282,7 @@ def main() -> int:
         input_hashes = {path: digest(path) for path in inputs}
         environment = cli_environment(scratch)
         completed_commands = []
+        completed_commands.append(("正式 CLI 帮助", help_result))
 
         difference_csv = scratch / "差异.csv"
         difference = run_cli(

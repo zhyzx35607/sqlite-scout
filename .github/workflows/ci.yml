@@ -65,6 +65,7 @@ jobs:
               python scripts/smoke_database_schema_diff.py
               python scripts/smoke_table_compare.py
               python scripts/smoke_database_compare.py
+              python scripts/smoke_table_data_diff.py
           - suite: 安装与端到端
             commands: |
               python scripts/smoke_sqlite_scout.py
