@@ -4,7 +4,7 @@ SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑�
 
 ## 安装与第一次运行
 
-建议在项目根目录创建并激活虚拟环境后安装：
+在仓库根目录执行以下命令。虚拟环境会创建在临时目录中：
 
 ```bash
 python3 -m venv "${TMPDIR:-/tmp}/venv"
@@ -591,6 +591,8 @@ python scripts/smoke_offline_data_diff_report.py --artifacts-dir "$demo_dir/验�
 也可只比较特定字段、按差异类型筛选，并导出 CSV：
 
 ```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout 初次使用.XXXXXX")"
+python3 examples/query_notebook/create_demo.py --output "$demo_dir/订单 示例.sqlite"
 sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
   --table 订单 --key 门店,单号 --column 状态 --column 备注 \
   --type 修改 --csv "$demo_dir/订单修改.csv"
