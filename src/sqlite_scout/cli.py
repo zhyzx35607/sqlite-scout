@@ -97,7 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     query.add_argument(
         "--export", "--csv", "--output", dest="output", metavar="文件",
-        help="将完整查询结果导出到文件；--csv 和 --output 为兼容别名",
+        help="将完整查询结果导出到文件；CSV 中 SQL NULL 写为空单元格，与空字符串无法区分；--csv 和 --output 为兼容别名",
     )
     query.add_argument(
         "--format", choices=("csv", "json", "markdown", "md", "html"), default=None, metavar="格式",
