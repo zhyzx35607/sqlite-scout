@@ -7,6 +7,7 @@ import csv
 import hashlib
 import os
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -86,15 +87,17 @@ def main() -> int:
         if _is_within(scratch, ROOT):
             raise RuntimeError("临时测试目录必须位于仓库之外。")
 
-        caller = scratch / "仓库外工作目录"
+        caller = scratch / "仓库外 工作目录"
         source = scratch / "source"
         venv = scratch / "venv"
+        wheelhouse = scratch / "wheelhouse"
         app_data = scratch / "app-data"
         home = scratch / "home"
         database = caller / "测试 数据库.sqlite"
         destination = caller / "查询 结果.csv"
         caller.mkdir()
         source.mkdir()
+        wheelhouse.mkdir()
         for filename in ("pyproject.toml", "README.md", "LICENSE"):
             shutil.copy2(ROOT / filename, source / filename)
         shutil.copytree(
@@ -126,10 +129,37 @@ def main() -> int:
         )
         venv_python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         run(
-            [str(venv_python), "-m", "pip", "install", str(source)],
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "wheel",
+                "--wheel-dir",
+                str(wheelhouse),
+                str(source),
+            ],
             cwd=caller,
             env=environment,
-            label="隔离构建并安装项目及依赖",
+            label="从仓库外源码快照构建发行 wheel",
+        )
+        distributions = sorted(wheelhouse.glob("sqlite_scout-*.whl"))
+        if len(distributions) != 1:
+            raise RuntimeError(f"期望恰好构建一个 sqlite-scout wheel，实际为：{distributions}")
+        distribution = distributions[0]
+        install_result = run(
+            [
+                str(venv_python),
+                "-m",
+                "pip",
+                "install",
+                "--no-index",
+                "--find-links",
+                str(wheelhouse),
+                str(distribution),
+            ],
+            cwd=caller,
+            env=environment,
+            label="从实际构建的 wheel 离线安装发行包",
         )
 
         scout = venv / (
@@ -149,6 +179,14 @@ def main() -> int:
         ).stdout.strip()
         if not _is_within(Path(installed_package), venv):
             raise RuntimeError(f"导入位置不在临时虚拟环境中：{installed_package}")
+        if _is_within(caller, ROOT) or _is_within(source, ROOT):
+            raise RuntimeError("调用目录和构建源码快照必须位于仓库之外。")
+        if not all(
+            " " in str(path)
+            and any("\u4e00" <= char <= "\u9fff" for char in str(path))
+            for path in (database, destination)
+        ):
+            raise RuntimeError("数据库和 CSV 路径必须同时含中文及空格。")
 
         help_result = run(
             [str(scout), "query", "--help"],
@@ -191,6 +229,37 @@ def main() -> int:
             raise AssertionError("CSV 应将 SQL NULL 和空字符串均写为空单元格。")
         if hashlib.sha256(database.read_bytes()).digest() != original_digest:
             raise AssertionError("查询导出改变了原始 SQLite 数据库文件。")
+
+        print(f"发行包 wheel：{distribution}")
+        print("wheel 安装结果：")
+        print(install_result.stdout.strip())
+        print(f"已安装模块：{installed_package}")
+        print(f"源码快照（不在仓库内）：{source}")
+        print(f"CLI 工作目录（不在仓库内）：{caller}")
+        print(
+            "正式 CLI 命令："
+            + shlex.join(
+                [
+                    str(scout),
+                    "query",
+                    database.name,
+                    SQL,
+                    "--export",
+                    destination.name,
+                    "--format",
+                    "csv",
+                ]
+            )
+        )
+        print(f"数据库路径：{database}")
+        print(f"CSV 路径：{destination}")
+        print(f"CSV 列名与顺序：{actual[0]!r}")
+        print(
+            f"特殊单元格校验：逗号={actual[1][0]!r}；引号={actual[1][1]!r}；"
+            f"内嵌换行={actual[1][2]!r}；SQL NULL={actual[1][-2]!r}；"
+            f"空字符串={actual[1][-1]!r}"
+        )
+        print(f"源数据库 SHA-256（查询前后相同）：{hashlib.sha256(database.read_bytes()).hexdigest()}")
 
     print(f"已安装 CLI 输出：{completed.stdout.strip()}")
     print(
