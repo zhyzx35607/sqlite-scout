@@ -82,6 +82,28 @@ class QueryPlanViewerTests(unittest.TestCase):
         self.assertEqual(connection.execute("SELECT balance FROM accounts").fetchall(), [(100,)])
         self.assertTrue(any(step["detail"] == "SCAN accounts" for step in plan))
 
+    def test_cte_coroutine_scans_are_not_reported_as_full_table_scans(self):
+        connection = sqlite3.connect(":memory:")
+        connection.execute("CREATE TABLE users(id INTEGER)")
+        queries = (
+            "WITH x AS (SELECT 1 AS n) SELECT * FROM x",
+            "WITH RECURSIVE x(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM x WHERE n<3) SELECT * FROM x",
+            "WITH x AS (SELECT id FROM users LIMIT -1 OFFSET 0) SELECT id FROM x",
+        )
+
+        for sql in queries:
+            with self.subTest(sql=sql):
+                steps = explain_query_plan(connection, sql)
+                cte_scans = [step for step in steps if step["detail"] == "SCAN x"]
+
+                self.assertTrue(cte_scans)
+                self.assertTrue(all(step["kind"] == "subquery_scan" for step in cte_scans))
+                self.assertTrue(all(not step["full_scan"] for step in cte_scans))
+
+        underlying_scan = explain_query_plan(connection, queries[-1])
+        users_scan = next(step for step in underlying_scan if step["detail"] == "SCAN users")
+        self.assertTrue(users_scan["full_scan"])
+
     def test_query_plan_tree_follows_sqlite_parent_ids(self):
         connection = sqlite3.connect(":memory:")
         connection.executescript("CREATE TABLE values_table(value INTEGER); INSERT INTO values_table VALUES (1);")

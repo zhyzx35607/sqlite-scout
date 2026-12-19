@@ -25,6 +25,7 @@ _VIRTUAL_TABLE_USAGE = re.compile(
 )
 _SUBQUERY_TARGET = re.compile(r"^(?:SUBQUERY\s+\S+|\(SUBQUERY-\d+\))$", re.IGNORECASE)
 _MATERIALIZED_TARGET = re.compile(r"^MATERIALIZE\s+(.+)$", re.IGNORECASE)
+_COROUTINE_TARGET = re.compile(r"^CO-ROUTINE\s+(.+)$", re.IGNORECASE)
 _LEFT_JOIN_SUFFIX = re.compile(r"\s+LEFT-JOIN$", re.IGNORECASE)
 _EXPLAIN_PREFIX = re.compile(
     r"EXPLAIN(?:\s+QUERY\s+PLAN)?(?:\s+|$)", re.IGNORECASE
@@ -122,6 +123,11 @@ def explain_query_plan(
         for row in rows
         if (match := _MATERIALIZED_TARGET.match(str(row[3]))) is not None
     }
+    coroutine_targets = {
+        match.group(1).strip().upper()
+        for row in rows
+        if (match := _COROUTINE_TARGET.match(str(row[3]))) is not None
+    }
     steps: list[dict[str, Any]] = []
     for row in rows:
         step_id, parent_id, not_used, raw_detail = row
@@ -130,6 +136,9 @@ def explain_query_plan(
         uses_index = index is not None
         is_subquery_scan = (
             operation == "SCAN" and bool(table) and bool(_SUBQUERY_TARGET.fullmatch(table))
+        )
+        is_coroutine_scan = (
+            operation == "SCAN" and bool(table) and table.upper() in coroutine_targets
         )
         is_materialized_scan = (
             operation == "SCAN" and bool(table) and table.upper() in materialized_targets
@@ -140,13 +149,14 @@ def explain_query_plan(
             and not uses_index
             and table != "CONSTANT ROW"
             and not is_subquery_scan
+            and not is_coroutine_scan
             and not is_materialized_scan
             and not is_virtual_table_scan
         )
         if full_scan:
             kind = "full_scan"
             summary = f"全表扫描 {table}"
-        elif is_subquery_scan:
+        elif is_subquery_scan or is_coroutine_scan:
             kind = "subquery_scan"
             summary = f"扫描子查询 {table.removeprefix('SUBQUERY ')}"
         elif is_materialized_scan:
