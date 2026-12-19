@@ -1059,6 +1059,7 @@ sqlite-scout query-notebook delete QUERY_ID
 sqlite-scout --help
 sqlite-scout open --help
 sqlite-scout query --help
+sqlite-scout query-plan --help
 sqlite-scout query-notebook --help
 sqlite-scout profile --help
 sqlite-scout column-profile --help

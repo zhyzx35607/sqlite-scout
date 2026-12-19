@@ -57,6 +57,7 @@ class QueryPlanReaderCliTests(unittest.TestCase):
         )
 
     def test_reports_scan_index_search_and_temporary_sort(self) -> None:
+        original_database = self.database.read_bytes()
         scan_sql = "SELECT * FROM records WHERE score = :score"
         scan_file = self.write_sql("scan.sql", scan_sql)
         scan = self.run_cli(
@@ -66,6 +67,10 @@ class QueryPlanReaderCliTests(unittest.TestCase):
         self.assertEqual(scan.returncode, 0, scan.stderr)
         self.assertIn("SCAN records", scan.stdout)
         self.assertIn("全表扫描", scan.stdout)
+        self.assertIn(
+            "- SCAN 全表扫描 records，是否合适取决于查询和数据规模",
+            scan.stdout,
+        )
 
         indexed_sql = "SELECT * FROM records WHERE category = :category"
         indexed_file = self.write_sql("indexed.sql", indexed_sql)
@@ -80,6 +85,10 @@ class QueryPlanReaderCliTests(unittest.TestCase):
         self.assertEqual(indexed.returncode, 0, indexed.stderr)
         self.assertIn("SEARCH records USING INDEX idx_records_category", indexed.stdout)
         self.assertIn("使用索引", indexed.stdout)
+        self.assertIn(
+            "- SEARCH 索引查找 records，使用索引 idx_records_category",
+            indexed.stdout,
+        )
 
         sort_sql = "SELECT category, score FROM records ORDER BY score DESC"
         sort_file = self.write_sql("sort.sql", sort_sql)
@@ -88,6 +97,7 @@ class QueryPlanReaderCliTests(unittest.TestCase):
         self.assertEqual(sort.returncode, 0, sort.stderr)
         self.assertIn("USE TEMP B-TREE FOR ORDER BY", sort.stdout)
         self.assertIn("使用临时 B 树排序结果", sort.stdout)
+        self.assertEqual(self.database.read_bytes(), original_database)
 
     def test_markdown_contains_sql_raw_plan_and_chinese_notes(self) -> None:
         sql = "SELECT * FROM records WHERE score = :score"
