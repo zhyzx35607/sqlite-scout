@@ -105,6 +105,92 @@ class TableDataDiffTests(unittest.TestCase):
         self.assertEqual(result["key_columns"], ["store", "number"])
         self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 1})
 
+    def test_reordered_rows_do_not_create_differences(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = "CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT)"
+            rows = [(1, "甲"), (2, "乙"), (3, "丙")]
+            create_database(before, definition, rows)
+            create_database(after, definition, list(reversed(rows)))
+
+            result = compare_tables(before, after, "records", "records")
+
+        self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 0})
+        self.assertEqual(result["records"], [])
+
+    def test_explicit_composite_key_must_follow_declared_primary_key_order(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = (
+                "CREATE TABLE records (store TEXT, number INTEGER, value TEXT, "
+                "PRIMARY KEY (store, number))"
+            )
+            create_database(before, definition)
+            create_database(after, definition)
+
+            with self.assertRaisesRegex(TableDataDiffError, "必须完整且按顺序"):
+                compare_tables(before, after, "records", "records", ["number", "store"])
+
+    def test_cli_csv_preserves_zero_null_and_empty_string_values(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            output = Path(temporary_directory) / "差异.csv"
+            definition = "CREATE TABLE records (id INTEGER PRIMARY KEY, amount NUMERIC, note TEXT)"
+            create_database(
+                before,
+                definition,
+                [(1, 0, None), (2, None, ""), (3, None, None), (4, None, "")],
+            )
+            create_database(
+                after,
+                definition,
+                [(1, None, None), (2, 0, ""), (3, None, ""), (4, None, None)],
+            )
+            result = compare_tables(before, after, "records", "records")
+            changes = {
+                record["key"]["id"]: record["changes"][0]
+                for record in result["records"]
+            }
+
+            environment = os.environ.copy()
+            environment["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + environment.get("PYTHONPATH", "")
+            completed = subprocess.run(
+                [
+                    sys.executable, "-m", "sqlite_scout", "table-data-diff",
+                    str(before), str(after), "--table", "records", "--csv", str(output),
+                ],
+                cwd=ROOT,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            with output.open(encoding="utf-8-sig", newline="") as handle:
+                csv_rows = list(csv.DictReader(handle))
+
+        self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 4})
+        self.assertEqual(changes[1], {"column": "amount", "before": 0, "after": None})
+        self.assertEqual(changes[2], {"column": "amount", "before": None, "after": 0})
+        self.assertEqual(changes[3], {"column": "note", "before": None, "after": ""})
+        self.assertEqual(changes[4], {"column": "note", "before": "", "after": None})
+        self.assertIn("新增 0，删除 0，修改 4", completed.stdout)
+        self.assertEqual(
+            {
+                (row["字段"], row["变化前"], row["变化后"])
+                for row in csv_rows
+            },
+            {
+                ("amount", "0", "（SQL NULL）"),
+                ("amount", "（SQL NULL）", "0"),
+                ("note", "（SQL NULL）", ""),
+                ("note", "", "（SQL NULL）"),
+            },
+        )
+
     def test_cli_markdown_shows_changes_null_empty_text_and_consistent_data(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             before = Path(temporary_directory) / "before.db"
