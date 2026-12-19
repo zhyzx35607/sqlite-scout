@@ -267,19 +267,24 @@ def render_mermaid(catalog: dict[str, Any]) -> str:
     tables = sorted(
         catalog.get("tables", []), key=lambda table: (table["name"].casefold(), table["name"])
     )
-    table_ids = {table["name"]: f"table_{position:04d}" for position, table in enumerate(tables, 1)}
-    table_ids_casefolded = {name.casefold(): table_id for name, table_id in table_ids.items()}
+    table_ids = {table["name"]: f"-table_{position:04d}" for position, table in enumerate(tables, 1)}
+    name_translation = str.maketrans(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+    )
+    table_ids_by_name = {
+        name.translate(name_translation): table_id for name, table_id in table_ids.items()
+    }
     missing_targets = sorted(
         {
             foreign_key["to_table"]
             for table in tables
             for foreign_key in table.get("foreign_keys", [])
-            if foreign_key["to_table"].casefold() not in table_ids_casefolded
+            if foreign_key["to_table"].translate(name_translation) not in table_ids_by_name
         },
         key=lambda name: (name.casefold(), name),
     )
     for position, name in enumerate(missing_targets, len(table_ids) + 1):
-        table_ids[name] = f"table_{position:04d}"
+        table_ids[name] = f"-table_{position:04d}"
 
     lines = ["erDiagram"]
     if not tables:
@@ -312,7 +317,10 @@ def render_mermaid(catalog: dict[str, Any]) -> str:
                 markers.append("FK")
             if column["name"] in unique_columns and not column.get("pk"):
                 markers.append("UK")
-            suffix = f" {' '.join(markers)}" if markers else ""
+            suffix = f" {', '.join(markers)}" if markers else ""
+            if column_name != column["name"] or column_type != column["type"]:
+                label = _mermaid_entity_label(f"{column['name']}（{column['type']}）")
+                suffix += f' "{label}"'
             lines.append(f"        {column_type} {column_name}{suffix}")
         lines.append("    }")
         lines.append(f"    %% {table_id}: {_comment_json({'name': table['name']})}")
@@ -348,10 +356,10 @@ def render_mermaid(catalog: dict[str, Any]) -> str:
         for foreign_key in foreign_keys:
             relation_number += 1
             relation_id = f"fk_{relation_number:04d}"
-            target_id = table_ids_casefolded.get(foreign_key["to_table"].casefold())
+            target_id = table_ids_by_name.get(foreign_key["to_table"].translate(name_translation))
             if target_id is None:
                 target_id = table_ids[foreign_key["to_table"]]
-            lines.append(f"    {target_id} -- {source_id} : {relation_id}")
+            lines.append(f"    {target_id} u--u{source_id} : {relation_id}")
             relation_comments.append(
                 f"    %% {relation_id}: "
                 f"{_comment_json({'from_table': table['name'], 'to_table': foreign_key['to_table'], 'columns': foreign_key.get('columns', []), 'on_delete': foreign_key.get('on_delete', ''), 'on_update': foreign_key.get('on_update', '')})}"
@@ -391,16 +399,14 @@ def _mermaid_entity_label(value: str) -> str:
 
 
 def _mermaid_attribute_word(value: str, fallback: str) -> str:
-    allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_[]().,*"
+    allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
     token = "".join(
-        character
-        if character in allowed or ("\u00c0" <= character <= "\uffff" and character.isprintable())
-        else "_"
+        character if character in allowed else "_"
         for character in value
     ).strip("_")
     if not token:
         return fallback
-    if token[0].isdigit():
+    if token[0].isdigit() or token.upper() in {"PK", "FK", "UK"}:
         token = f"field_{token}"
     return token
 
