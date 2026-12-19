@@ -1173,7 +1173,7 @@ python3 scripts/smoke_saved_table_views_browser.py --require-browser
 
 字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。结构图测试会创建包含多表、索引和外键的真实 SQLite 文件，检查结构读取、CLI SVG/HTML 导出、网页图、表浏览跳转及源库只读保护；还会创建没有外键的数据库，确认其独立表可正常展示。关系图测试覆盖旧入口；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
-查询计划冒烟脚本会在临时 SQLite 库上通过正式 CLI 和网页接口检查无索引全表扫描、有索引查找、命名参数与语法错误，并比较计划分析前后的表结构和数据快照。`scripts/smoke_web_query_plan.py` 会启动真实应用并用 Playwright 操作网页，对同一 SQL 和参数分别核对无索引与有索引计划，确认只读计划查看未执行查询且数据库文件哈希不变，并实跑正式 `query-plan` CLI 入口。脚本会在 `$TMPDIR` 保存终端实跑日志，以及无索引和有索引两张实际页面截图；需要安装 Playwright，且 Chromium 不可用时会失败而不会跳过：
+查询计划冒烟脚本会在临时 SQLite 库上通过正式 CLI 和网页接口检查无索引全表扫描、有索引查找、命名参数与语法错误，并比较计划分析前后的表结构和数据快照。`scripts/smoke_web_query_plan.py` 会启动真实应用并用 Playwright 操作网页，对同一 SQL 和参数分别核对无索引与有索引计划，确认只读计划查看未执行查询且数据库文件哈希不变，并实跑正式 `query-plan` CLI 入口；同时验证迟到的普通查询响应或 `EXPLAIN QUERY PLAN` 查询响应不会覆盖当前计划。脚本会在 `$TMPDIR` 保存终端实跑日志，以及无索引和有索引两张实际页面截图；需要安装 Playwright，且 Chromium 不可用时会失败而不会跳过：
 
 ```bash
 python3 -m pip install playwright

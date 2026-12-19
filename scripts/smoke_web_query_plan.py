@@ -56,6 +56,7 @@ def main() -> int:
             ],
             log,
         )
+        run([sys.executable, str(ROOT / "scripts/smoke_query_plan_response_race.py")], log)
     finally:
         log_path.write_text("\n".join(log).rstrip() + "\n", encoding="utf-8")
     print(f"实跑日志：{log_path}")
