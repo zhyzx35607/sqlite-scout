@@ -4,7 +4,7 @@ SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑�
 
 ## 安装与第一次运行
 
-建议在虚拟环境中安装：
+建议在项目根目录创建并激活虚拟环境后安装：
 
 ```bash
 python3 -m venv "${TMPDIR:-/tmp}/venv"
@@ -19,6 +19,24 @@ sqlite-scout demo
 ```
 
 `demo` 会在 `examples/shop.sqlite` 创建（或复用）示例数据库并打开本地网页。浏览器地址通常是 `http://127.0.0.1:8765`。示例包含客户、商品、订单和订单明细，可以直接点击页面中的查询样例。按终端提示使用 `Ctrl+C` 退出服务。
+
+### 安装后用命令行查询并导出 CSV
+
+完成上面的安装并保持虚拟环境已激活后，在项目根目录执行以下命令。示例会生成独立的临时目录，再从源码目录外调用已安装的 `sqlite-scout`，使用带中文和空格的数据库及 CSV 路径。`TMPDIR` 应位于源码目录之外，未设置时使用 `/tmp`；括号中的目录切换不会改变当前终端的工作目录。
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout 初次使用.XXXXXX")"
+python3 examples/query_notebook/create_demo.py --output "$demo_dir/订单 示例.sqlite"
+(
+  cd "$demo_dir" || exit
+  query_sql="SELECT order_id, customer_id, total_amount FROM orders ORDER BY order_id"
+  sqlite-scout query "订单 示例.sqlite" "$query_sql"
+  sqlite-scout query "订单 示例.sqlite" "$query_sql" --csv "订单 结果.csv"
+)
+printf 'CSV 保存位置：%s\n' "$demo_dir/订单 结果.csv"
+```
+
+`--csv` 是 `--export` 的兼容别名；CSV 默认带列名表头。CSV 中 SQL `NULL` 与空字符串都会写成空单元格，无法仅凭 CSV 区分；需要保留此区别时请导出 JSON（SQL `NULL` 写为 `null`）。
 
 ## 打开自己的数据库
 
@@ -1072,6 +1090,7 @@ python3 scripts/smoke_query_plan.py
 python3 scripts/smoke_query_plan_browser.py
 python3 scripts/smoke_query_export_browser.py
 python3 scripts/smoke_query_csv_export.py
+python3 scripts/smoke_installed_sqlite_query_export.py
 python3 scripts/smoke_schema_reference_export.py
 python scripts/smoke_schema_report.py
 python3 scripts/smoke_schema_diagram_browser.py
@@ -1082,6 +1101,8 @@ PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_relationship_diagr
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_schema_catalog.py'
 python -m pytest
 ```
+
+`smoke_installed_sqlite_query_export.py` 会在临时虚拟环境中构建并安装 wheel，从源码目录外核对中文和空格路径、CSV 内容及空值约定，并检查源数据库未改变。隔离安装会获取构建依赖和项目依赖，需有可用包源（离线时可用 `PIP_FIND_LINKS` 指定 wheelhouse），且 `TMPDIR` 须位于仓库之外。
 
 ### 一键检查关联记录导航
 

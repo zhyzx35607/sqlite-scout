@@ -65,7 +65,9 @@ jobs:
               python scripts/smoke_table_compare.py
               python scripts/smoke_database_compare.py
           - suite: 安装与端到端
-            commands: python scripts/smoke_sqlite_scout.py
+            commands: |
+              python scripts/smoke_sqlite_scout.py
+              python scripts/smoke_installed_sqlite_query_export.py
     steps:
       - uses: actions/checkout@v4
         with:
