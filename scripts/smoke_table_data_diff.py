@@ -79,6 +79,7 @@ def run_cli(
     after: Path,
     environment: dict[str, str],
     *options: str,
+    include_key: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
@@ -88,8 +89,7 @@ def run_cli(
             str(after),
             "--table",
             TABLE,
-            "--key",
-            ",".join(KEY_COLUMNS),
+            *(["--key", ",".join(KEY_COLUMNS)] if include_key else []),
             *options,
         ],
         cwd=ROOT,
@@ -252,7 +252,7 @@ def main() -> int:
     )
     require(help_result.returncode == 0, f"CLI 帮助失败：\n{help_result.stderr}")
     require(
-        "默认比较除主键外的全部公共字段" in help_result.stdout,
+        "默认比较除比较键外的全部公共字段" in help_result.stdout,
         f"CLI 帮助未说明默认比较字段：\n{help_result.stdout}",
     )
 
@@ -301,7 +301,7 @@ def main() -> int:
         verify_unchanged_inputs(input_hashes)
 
         missing_pk = run_cli(
-            executable, missing_before, missing_after, environment
+            executable, missing_before, missing_after, environment, include_key=False
         )
         verify_cli_error(missing_pk, "数据库未声明主键", "缺少主键")
         completed_commands.append(("缺少主键", missing_pk))

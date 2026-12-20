@@ -397,20 +397,20 @@ def build_parser() -> argparse.ArgumentParser:
     table_data_diff = subparsers.add_parser(
         "table-data-diff",
         help="比较两份 SQLite 数据库中指定表的数据差异",
-        description="按两侧一致的完整主键比较同名表，只读显示新增、删除和修改记录。可限制参与比较的公共字段。",
+        description="默认按两侧一致的声明主键比较同名表，也可用 --key 指定共有、非 NULL 且唯一的比较键。只读显示变化后相对变化前的新增、删除和修改，区分 NULL 与空字符串。",
     )
     table_data_diff.add_argument("before", metavar="变化前数据库", help="变化前的 SQLite 文件")
     table_data_diff.add_argument("after", metavar="变化后数据库", help="变化后的 SQLite 文件")
-    table_data_diff.add_argument("--table", metavar="表名", help="两份数据库中同名的表；主键将自动作为比较键")
+    table_data_diff.add_argument("--table", metavar="表名", help="两份数据库中同名的表；默认自动使用两侧一致的声明主键作为比较键")
     table_data_diff.add_argument("--before-table", metavar="表名", help="变化前数据库中的表名（兼容旧用法）")
     table_data_diff.add_argument("--after-table", metavar="表名", help="变化后数据库中的表名（兼容旧用法）")
     table_data_diff.add_argument(
         "--key", action="append", metavar="字段[,字段...]",
-        help="显式指定主键字段，可重复指定多个字段；也可用逗号写组合键，默认自动使用声明主键",
+        help="显式指定任意共有字段作为比较键，可重复或用逗号指定组合键；各侧键值须非 NULL 且唯一，默认使用两侧一致的声明主键",
     )
     table_data_diff.add_argument(
         "--column", "--columns", action="append", dest="columns", metavar="字段",
-        help="参与比较的公共字段，可重复或用逗号分隔；默认比较除主键外的全部公共字段",
+        help="参与比较的公共字段，可重复或用逗号分隔；默认比较除比较键外的全部公共字段",
     )
     table_data_diff.add_argument(
         "--type", dest="change_type", choices=("新增", "删除", "修改"),
@@ -681,7 +681,7 @@ def _table_data_diff(args: argparse.Namespace) -> int:
             if part.strip()
         ]
         if not key_columns:
-            raise TableDataDiffError("请至少指定一个主键字段。")
+            raise TableDataDiffError("请至少指定一个比较键字段。")
     columns = None
     if args.columns:
         columns = [
@@ -709,6 +709,7 @@ def _table_data_diff(args: argparse.Namespace) -> int:
     print(f"变化前：{result['before']}")
     print(f"变化后：{result['after']}")
     print(f"表：{result['before_table']} → {result['after_table']}；比较键：{', '.join(result['key_columns'])}")
+    print(f"记录总数：变化前 {result['before_count']}，变化后 {result['after_count']}")
     compared_columns = result.get("compare_columns", result["common_columns"])
     print(f"参与比较的公共字段：{', '.join(compared_columns) or '（无）'}")
     counts = result["counts"]
@@ -727,11 +728,11 @@ def _table_data_diff(args: argparse.Namespace) -> int:
             if record["before"] is None:
                 before_text = "（该行不存在）"
             else:
-                before_text = _table_compare_display(change["before"])
+                before_text = "（空字符串）" if change["before"] == "" else _table_compare_display(change["before"])
             if record["after"] is None:
                 after_text = "（该行不存在）"
             else:
-                after_text = _table_compare_display(change["after"])
+                after_text = "（空字符串）" if change["after"] == "" else _table_compare_display(change["after"])
             print(f"  {change['column']}：{before_text} → {after_text}")
 
     input_paths = [Path(args.before).expanduser().resolve(), Path(args.after).expanduser().resolve()]
@@ -802,7 +803,8 @@ def _table_data_diff_markdown(
         f"- 变化后：{_table_data_diff_markdown_text(result['after'])}",
         f"- 表：{_table_data_diff_markdown_text(result['before_table'])} → "
         f"{_table_data_diff_markdown_text(result['after_table'])}",
-        f"- 主键：{_table_data_diff_markdown_text(', '.join(result['key_columns']))}",
+        f"- 比较键：{_table_data_diff_markdown_text(', '.join(result['key_columns']))}",
+        f"- 记录总数：变化前 {result['before_count']}，变化后 {result['after_count']}",
         f"- 参与比较的公共字段：{_table_data_diff_markdown_text(', '.join(result.get('compare_columns', result['common_columns'])) or '（无）')}",
         f"- 差异总数：新增 {counts['新增']}，删除 {counts['删除']}，修改 {counts['修改']}",
     ]
@@ -815,7 +817,7 @@ def _table_data_diff_markdown(
     lines.extend(
         [
             "",
-            "| 差异类型 | 主键值 | 字段 | 变化前 | 变化后 |",
+            "| 差异类型 | 比较键值 | 字段 | 变化前 | 变化后 |",
             "| --- | --- | --- | --- | --- |",
         ]
     )

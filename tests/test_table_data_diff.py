@@ -80,15 +80,42 @@ class TableDataDiffTests(unittest.TestCase):
         self.assertEqual(file_digest(after), after_hash)
 
     def test_duplicate_composite_key_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            before, after = Path(temporary_directory) / "before.db", Path(temporary_directory) / "after.db"
-            for path, rows in ((before, [("甲", 1), ("甲", 1)]), (after, [("甲", 1)])):
-                with sqlite3.connect(path) as database:
-                    database.execute("CREATE TABLE 订单 (门店 TEXT, 单号 INTEGER, 状态 TEXT)")
-                    database.executemany("INSERT INTO 订单 VALUES (?, ?, '待处理')", rows)
+        for duplicate_side in ("变化前", "变化后"):
+            with self.subTest(side=duplicate_side), tempfile.TemporaryDirectory() as temporary_directory:
+                before = Path(temporary_directory) / "before.db"
+                after = Path(temporary_directory) / "after.db"
+                for side, path in (("变化前", before), ("变化后", after)):
+                    rows = [("甲", 1)] * (2 if side == duplicate_side else 1)
+                    with sqlite3.connect(path) as database:
+                        database.execute("CREATE TABLE 订单 (门店 TEXT, 单号 INTEGER, 状态 TEXT)")
+                        database.executemany("INSERT INTO 订单 VALUES (?, ?, '待处理')", rows)
+                original_hashes = (file_digest(before), file_digest(after))
 
-            with self.assertRaisesRegex(TableDataDiffError, "重复的主键值|唯一对应|重新选择"):
-                compare_tables(before, after, "订单", "订单", ["门店", "单号"])
+                with self.assertRaises(TableDataDiffError) as raised:
+                    compare_tables(before, after, "订单", "订单", ["门店", "单号"])
+
+                message = str(raised.exception)
+                self.assertIn(f"{duplicate_side}表「订单」", message)
+                self.assertIn("重复的比较键值", message)
+                self.assertIn("门店='甲'", message)
+                self.assertIn("单号=1", message)
+                self.assertEqual((file_digest(before), file_digest(after)), original_hashes)
+
+    def test_integer_and_real_keys_are_not_paired(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = "CREATE TABLE records (key BLOB, value TEXT)"
+            create_database(before, definition, [(1, "before")])
+            create_database(after, definition, [(1.0, "after")])
+
+            result = compare_tables(before, after, "records", "records", keys=["key"])
+
+        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 0})
+        self.assertEqual(
+            {(record["status"], type(record["key"]["key"])) for record in result["records"]},
+            {("新增", float), ("删除", int)},
+        )
 
     def test_primary_key_is_selected_automatically_in_declared_order(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -105,6 +132,21 @@ class TableDataDiffTests(unittest.TestCase):
         self.assertEqual(result["key_columns"], ["store", "number"])
         self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 1})
 
+    def test_counts_keep_both_side_row_totals_when_sizes_differ(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = "CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT)"
+            create_database(before, definition, [(1, "保持"), (2, "修改前"), (3, "删除"), (4, "保持")])
+            create_database(after, definition, [(1, "保持"), (2, "修改后"), (4, "保持"), (5, "新增"), (6, "新增")])
+
+            result = compare_tables(before, after, "records", "records")
+
+        self.assertEqual(result["before_count"], 4)
+        self.assertEqual(result["after_count"], 5)
+        self.assertEqual(result["counts"], {"新增": 2, "删除": 1, "修改": 1})
+        self.assertEqual(len(result["records"]), 4)
+
     def test_reordered_rows_do_not_create_differences(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             before = Path(temporary_directory) / "before.db"
@@ -118,8 +160,10 @@ class TableDataDiffTests(unittest.TestCase):
 
         self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 0})
         self.assertEqual(result["records"], [])
+        self.assertEqual(result["before_count"], 3)
+        self.assertEqual(result["after_count"], 3)
 
-    def test_explicit_composite_key_must_follow_declared_primary_key_order(self) -> None:
+    def test_explicit_composite_key_can_reorder_declared_primary_key(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             before = Path(temporary_directory) / "before.db"
             after = Path(temporary_directory) / "after.db"
@@ -127,11 +171,159 @@ class TableDataDiffTests(unittest.TestCase):
                 "CREATE TABLE records (store TEXT, number INTEGER, value TEXT, "
                 "PRIMARY KEY (store, number))"
             )
-            create_database(before, definition)
-            create_database(after, definition)
+            create_database(before, definition, [("甲店", 1, "旧值")])
+            create_database(after, definition, [("甲店", 1, "新值")])
 
-            with self.assertRaisesRegex(TableDataDiffError, "必须完整且按顺序"):
-                compare_tables(before, after, "records", "records", ["number", "store"])
+            result = compare_tables(before, after, "records", "records", ["number", "store"])
+
+        self.assertEqual(result["key_columns"], ["number", "store"])
+        self.assertEqual(result["records"][0]["key"], {"number": 1, "store": "甲店"})
+        self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 1})
+
+    def test_explicit_single_key_does_not_require_matching_declared_primary_keys(self) -> None:
+        definitions = (
+            "CREATE TABLE records (code TEXT, value TEXT)",
+            "CREATE TABLE records (code TEXT PRIMARY KEY, value TEXT)",
+            "CREATE TABLE records (code TEXT, value TEXT PRIMARY KEY)",
+        )
+        for before_definition in definitions:
+            for after_definition in definitions:
+                with self.subTest(before=before_definition, after=after_definition):
+                    with tempfile.TemporaryDirectory() as temporary_directory:
+                        before = Path(temporary_directory) / "before.db"
+                        after = Path(temporary_directory) / "after.db"
+                        create_database(before, before_definition, [("甲", "旧值"), ("乙", "删除")])
+                        create_database(after, after_definition, [("甲", "新值"), ("丙", "新增")])
+                        original_hashes = (file_digest(before), file_digest(after))
+
+                        result = compare_tables(before, after, "records", "records", "code")
+
+                        self.assertEqual(result["key_columns"], ["code"])
+                        self.assertEqual(result["compare_columns"], ["value"])
+                        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 1})
+                        self.assertEqual(result["before_count"], 2)
+                        self.assertEqual(result["after_count"], 2)
+                        self.assertEqual((file_digest(before), file_digest(after)), original_hashes)
+
+    def test_explicit_non_primary_key_compares_changes_to_primary_key_values(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = "CREATE TABLE records (id INTEGER PRIMARY KEY, code TEXT, value TEXT)"
+            create_database(before, definition, [(1, "甲", "旧值")])
+            create_database(after, definition, [(2, "甲", "新值")])
+
+            result = compare_tables(before, after, "records", "records", ["code"])
+
+        self.assertEqual(result["compare_columns"], ["id", "value"])
+        self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 1})
+        self.assertEqual(
+            result["records"][0]["changes"],
+            [
+                {"column": "id", "before": 1, "after": 2},
+                {"column": "value", "before": "旧值", "after": "新值"},
+            ],
+        )
+
+    def test_explicit_composite_key_works_without_declared_primary_key(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = "CREATE TABLE records (store TEXT, number INTEGER, value TEXT)"
+            create_database(before, definition, [("甲", 1, "旧值"), ("甲", 2, "删除"), ("乙", 1, None)])
+            create_database(after, definition, [("乙", 1, None), ("甲", 1, "新值"), ("乙", 2, "新增")])
+
+            result = compare_tables(before, after, "records", "records", ["store", "number"])
+
+        self.assertEqual(result["key_columns"], ["store", "number"])
+        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 1})
+
+    def test_explicit_key_can_use_unique_subset_of_composite_primary_key(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = (
+                "CREATE TABLE records (store TEXT, number INTEGER, value TEXT, "
+                "PRIMARY KEY (store, number))"
+            )
+            create_database(before, definition, [("甲", 1, "值")])
+            create_database(after, definition, [("甲", 2, "值")])
+
+            result = compare_tables(before, after, "records", "records", ["store"])
+
+        self.assertEqual(result["key_columns"], ["store"])
+        self.assertEqual(result["records"][0]["changes"], [{"column": "number", "before": 1, "after": 2}])
+
+    def test_missing_explicit_key_columns_identify_side_and_table(self) -> None:
+        for missing_side in ("变化前", "变化后", "两侧"):
+            with self.subTest(side=missing_side), tempfile.TemporaryDirectory() as temporary_directory:
+                before = Path(temporary_directory) / "before.db"
+                after = Path(temporary_directory) / "after.db"
+                for side, path in (("变化前", before), ("变化后", after)):
+                    column = "other" if missing_side in (side, "两侧") else "code"
+                    create_database(path, f"CREATE TABLE records ({column} TEXT, value TEXT)")
+
+                with self.assertRaises(TableDataDiffError) as raised:
+                    compare_tables(before, after, "records", "records", ["code"])
+
+                message = str(raised.exception)
+                for side in ("变化前", "变化后"):
+                    expected = f"{side}表「records」缺少比较键字段：code"
+                    if missing_side in (side, "两侧"):
+                        self.assertIn(expected, message)
+                    else:
+                        self.assertNotIn(expected, message)
+                self.assertIn("--key", message)
+
+    def test_null_keys_identify_side_field_and_value(self) -> None:
+        for null_side in ("变化前", "变化后"):
+            for keys in (None, ["store", "number"]):
+                with self.subTest(side=null_side, keys=keys):
+                    with tempfile.TemporaryDirectory() as temporary_directory:
+                        before = Path(temporary_directory) / "before.db"
+                        after = Path(temporary_directory) / "after.db"
+                        definition = (
+                            "CREATE TABLE records (store TEXT, number INTEGER, value TEXT, "
+                            "PRIMARY KEY (store, number))"
+                        )
+                        for side, path in (("变化前", before), ("变化后", after)):
+                            number = None if side == null_side else 1
+                            create_database(path, definition, [("甲店", number, "值")])
+
+                        with self.assertRaises(TableDataDiffError) as raised:
+                            compare_tables(before, after, "records", "records", keys)
+
+                        message = str(raised.exception)
+                        self.assertIn(f"{null_side}表「records」", message)
+                        self.assertIn("NULL", message)
+                        self.assertIn("store='甲店'", message)
+                        self.assertIn("number=NULL", message)
+
+    def test_empty_string_key_is_allowed(self) -> None:
+        for keys in (None, ["code"]):
+            with self.subTest(keys=keys), tempfile.TemporaryDirectory() as temporary_directory:
+                before = Path(temporary_directory) / "before.db"
+                after = Path(temporary_directory) / "after.db"
+                definition = "CREATE TABLE records (code TEXT PRIMARY KEY, value TEXT)"
+                create_database(before, definition, [("", "旧值")])
+                create_database(after, definition, [("", "新值")])
+
+                result = compare_tables(before, after, "records", "records", keys)
+
+                self.assertEqual(result["records"][0]["key"], {"code": ""})
+                self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 1})
+
+    def test_empty_or_repeated_explicit_key_columns_are_rejected(self) -> None:
+        for keys, expected in (([], "不能为空"), (" ", "不能为空"), (["code", "code"], "重复")):
+            with self.subTest(keys=keys), tempfile.TemporaryDirectory() as temporary_directory:
+                before = Path(temporary_directory) / "before.db"
+                after = Path(temporary_directory) / "after.db"
+                definition = "CREATE TABLE records (code TEXT, value TEXT)"
+                create_database(before, definition)
+                create_database(after, definition)
+
+                with self.assertRaisesRegex(TableDataDiffError, expected):
+                    compare_tables(before, after, "records", "records", keys)
 
     def test_cli_csv_preserves_zero_null_and_empty_string_values(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -178,6 +370,8 @@ class TableDataDiffTests(unittest.TestCase):
         self.assertEqual(changes[3], {"column": "note", "before": None, "after": ""})
         self.assertEqual(changes[4], {"column": "note", "before": "", "after": None})
         self.assertIn("新增 0，删除 0，修改 4", completed.stdout)
+        self.assertIn("note：（SQL NULL） → （空字符串）", completed.stdout)
+        self.assertIn("note：（空字符串） → （SQL NULL）", completed.stdout)
         self.assertEqual(
             {
                 (row["字段"], row["变化前"], row["变化后"])
@@ -293,8 +487,14 @@ class TableDataDiffTests(unittest.TestCase):
                 create_database(before, before_definition)
                 create_database(after, after_definition)
 
-                with self.assertRaisesRegex(TableDataDiffError, message):
+                with self.assertRaisesRegex(TableDataDiffError, message) as raised:
                     compare_tables(before, after, "records", "records")
+                if name in (
+                    "missing primary key",
+                    "different primary key columns",
+                    "different composite primary key order",
+                ):
+                    self.assertIn("--key", str(raised.exception))
 
 
 if __name__ == "__main__":

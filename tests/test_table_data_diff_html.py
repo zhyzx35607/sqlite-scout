@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 from sqlite_scout.cli import main
+from sqlite_scout.table_data_diff import compare_tables
+from sqlite_scout.table_data_diff.offline import write_html
 
 
 def create_database(path: Path, rows: list[tuple[int, str | None]]) -> None:
@@ -59,6 +61,9 @@ class TableDataDiffHtmlTests(unittest.TestCase):
             )
             self.assertIsNotNone(report_data)
             payload_data = json.loads(report_data.group(1))
+            self.assertEqual(payload_data["before_count"], 5)
+            self.assertEqual(payload_data["after_count"], 5)
+            self.assertIn("比较键：", report)
             self.assertEqual(payload_data["change_type"], "修改")
             self.assertEqual(
                 {record["status"] for record in payload_data["records"]},
@@ -115,6 +120,21 @@ class TableDataDiffHtmlTests(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn("不同", error.getvalue())
             self.assertEqual(report.read_bytes(), original_report)
+
+    def test_write_html_rejects_destination_that_aliases_an_input_database(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            before = root / "before.sqlite"
+            after = root / "after.sqlite"
+            create_database(before, [(1, "before")])
+            create_database(after, [(1, "after")])
+            result = compare_tables(before, after, "records", "records")
+            original_before = before.read_bytes()
+
+            with self.assertRaisesRegex(ValueError, "不能覆盖"):
+                write_html(result, result["records"], before)
+
+            self.assertEqual(before.read_bytes(), original_before)
 
 
 if __name__ == "__main__":
