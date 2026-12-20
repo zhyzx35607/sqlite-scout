@@ -149,22 +149,20 @@
           <div class="profile-heading">
             <div>
               <h2 id="profile-title">字段分析</h2>
-              <p id="profile-row-count"></p>
-              <p>字段搜索只筛选页面展示；CSV 导出包含全部字段。</p>
+              <p id="profile-row-count">选择字段并运行分析。</p>
+              <p>CSV 导出包含整张表的字段概览。</p>
             </div>
             <div class="profile-actions">
-              <label for="profile-search">搜索字段</label>
-              <input id="profile-search" type="search" placeholder="输入字段名…" autocomplete="off">
+              <label for="profile-column">分析字段</label>
+              <select id="profile-column" disabled><option value="">正在读取字段…</option></select>
+              <label for="profile-top">常见值数量</label>
+              <input id="profile-top" type="number" min="1" step="1" value="10">
+              <button id="analyze-profile" class="primary" type="button" disabled>分析字段</button>
               <button id="download-profile" type="button">导出 CSV</button>
               <button id="close-profile" class="back-button" type="button">收起</button>
             </div>
           </div>
-          <div class="data-wrap">
-            <table id="profile-table" class="data-table profile-table">
-              <thead><tr><th>字段</th><th>声明类型</th><th>实际存储类型</th><th>空值数</th><th>空值比例</th><th>唯一值数</th><th>最小值</th><th>最大值</th><th>文本常见值</th></tr></thead>
-              <tbody><tr><td class="empty" colspan="9">选择字段分析以生成概览。</td></tr></tbody>
-            </table>
-          </div>
+          <div id="profile-results" class="profile-results"><div class="result-placeholder">选择字段并运行分析。</div></div>
         </section>
         <section id="duplicate-values-panel" class="duplicate-values-panel hidden" aria-labelledby="duplicate-values-title">
           <div class="duplicate-values-heading">

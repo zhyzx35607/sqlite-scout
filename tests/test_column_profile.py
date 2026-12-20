@@ -32,6 +32,7 @@ class ColumnProfileTests(unittest.TestCase):
         column = result["columns"][0]
         self.assertEqual(column["null_count"], 1)
         self.assertEqual(column["non_null_count"], 17)
+        self.assertEqual(column["unique_count"], 8)
         self.assertEqual(column["null_ratio"], 1 / 18)
         expected_values = [
             {"value": "popular", "count": 3, "storage_type": "text"},
@@ -46,6 +47,54 @@ class ColumnProfileTests(unittest.TestCase):
         self.assertEqual(column["common_values"], expected_values)
         limited = profile_columns(self.connection, "mixed", top=4)
         self.assertEqual(limited["columns"][0]["common_values"], expected_values[:4])
+        self.assertFalse(self.connection.in_transaction)
+
+    def test_default_top_ten_is_deterministic_and_reports_occurrence_counts(self) -> None:
+        self.connection.execute('CREATE TABLE "ranked" (value TEXT)')
+        values = [""] * 2 + [f"value-{index:02d}" for index in range(12) for _ in range(2)] + [None]
+        self.connection.executemany('INSERT INTO "ranked" VALUES (?)', [(value,) for value in values])
+        self.connection.commit()
+
+        result = profile_columns(self.connection, "ranked")
+
+        self.assertEqual(result["row_count"], 27)
+        column = result["columns"][0]
+        self.assertEqual(column["null_count"], 1)
+        self.assertEqual(column["non_null_count"], 26)
+        self.assertEqual(column["unique_count"], 13)
+        self.assertEqual(
+            column["common_values"],
+            [{"value": value, "count": 2, "storage_type": "text"}
+             for value in [""] + [f"value-{index:02d}" for index in range(9)]],
+        )
+
+    def test_empty_table_has_zero_counts_and_no_common_values(self) -> None:
+        self.connection.execute('CREATE TABLE "empty" (value TEXT, other INTEGER)')
+
+        result = profile_columns(self.connection, "empty")
+
+        self.assertEqual(result["row_count"], 0)
+        self.assertEqual(
+            result["columns"],
+            [
+                {
+                    "name": "value",
+                    "null_count": 0,
+                    "null_ratio": 0.0,
+                    "non_null_count": 0,
+                    "unique_count": 0,
+                    "common_values": [],
+                },
+                {
+                    "name": "other",
+                    "null_count": 0,
+                    "null_ratio": 0.0,
+                    "non_null_count": 0,
+                    "unique_count": 0,
+                    "common_values": [],
+                },
+            ],
+        )
         self.assertFalse(self.connection.in_transaction)
 
     def test_quoted_identifiers_and_case_insensitive_selection_preserve_order(self) -> None:
@@ -144,6 +193,7 @@ class ColumnProfileTests(unittest.TestCase):
                         "null_count": 1,
                         "null_ratio": 0.5,
                         "non_null_count": 1,
+                        "unique_count": 1,
                         "common_values": [
                             {"value": "main", "count": 1, "storage_type": "text"},
                         ],
@@ -153,6 +203,7 @@ class ColumnProfileTests(unittest.TestCase):
                         "null_count": 0,
                         "null_ratio": 0.0,
                         "non_null_count": 2,
+                        "unique_count": 2,
                         "common_values": [
                             {"value": 10, "count": 1, "storage_type": "integer"},
                             {"value": 20, "count": 1, "storage_type": "integer"},

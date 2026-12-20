@@ -1,0 +1,675 @@
+{
+  "status": "passed",
+  "fixture": "synthetic-only",
+  "checks": [
+    {
+      "name": "cli/mixed-default",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/mixed-top-1",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/mixed-top-3",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/changed-column",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/ranked-default",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/ranked-top-3",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/empty-table",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/help",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/invalid-1",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/invalid-2",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/invalid-3",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/invalid-4",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/invalid-5",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/invalid-6",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "cli/invalid-7",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/mixed-default",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/mixed-top-1",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/mixed-top-3",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/changed-column",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/ranked-default",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/ranked-top-3",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/empty-table",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/missing-table",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/missing-column",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/top-0",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/top--1",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "http/top-invalid",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "browser/real-chromium",
+      "status": "passed",
+      "result": null
+    },
+    {
+      "name": "database/schema-content-and-sha256-unchanged",
+      "status": "passed",
+      "result": null
+    }
+  ],
+  "browser": {
+    "engine": "chromium",
+    "real_browser": true,
+    "diagnostics": {
+      "console_errors": [],
+      "page_errors": [],
+      "http_5xx": []
+    },
+    "cases": {
+      "mixed-default": {
+        "cells": {
+          "字段": "value",
+          "声明类型": "未声明",
+          "实际类型": "integer、text",
+          "行数": "12",
+          "空值数（NULL）": "1",
+          "空值比例（NULL）": "8.3%",
+          "非空值数": "11",
+          "非空唯一值数": "8",
+          "最小值": "0",
+          "最大值": "0"
+        },
+        "common_values": [
+          [
+            "alpha",
+            "text · 2 次"
+          ],
+          [
+            "beta",
+            "text · 2 次"
+          ],
+          [
+            "华东",
+            "text · 2 次"
+          ],
+          [
+            "0",
+            "integer · 1 次"
+          ],
+          [
+            "\"\"（空字符串）",
+            "text · 1 次"
+          ],
+          [
+            "0",
+            "text · 1 次"
+          ],
+          [
+            "华北",
+            "text · 1 次"
+          ],
+          [
+            "华南",
+            "text · 1 次"
+          ]
+        ]
+      },
+      "mixed-top-1": {
+        "cells": {
+          "字段": "value",
+          "声明类型": "未声明",
+          "实际类型": "integer、text",
+          "行数": "12",
+          "空值数（NULL）": "1",
+          "空值比例（NULL）": "8.3%",
+          "非空值数": "11",
+          "非空唯一值数": "8",
+          "最小值": "0",
+          "最大值": "0"
+        },
+        "common_values": [
+          [
+            "alpha",
+            "text · 2 次"
+          ]
+        ]
+      },
+      "mixed-top-3": {
+        "cells": {
+          "字段": "value",
+          "声明类型": "未声明",
+          "实际类型": "integer、text",
+          "行数": "12",
+          "空值数（NULL）": "1",
+          "空值比例（NULL）": "8.3%",
+          "非空值数": "11",
+          "非空唯一值数": "8",
+          "最小值": "0",
+          "最大值": "0"
+        },
+        "common_values": [
+          [
+            "alpha",
+            "text · 2 次"
+          ],
+          [
+            "beta",
+            "text · 2 次"
+          ],
+          [
+            "华东",
+            "text · 2 次"
+          ]
+        ]
+      },
+      "changed-column": {
+        "cells": {
+          "字段": "category",
+          "声明类型": "未声明",
+          "实际类型": "text",
+          "行数": "12",
+          "空值数（NULL）": "0",
+          "空值比例（NULL）": "0.0%",
+          "非空值数": "12",
+          "非空唯一值数": "2",
+          "最小值": "—",
+          "最大值": "—"
+        },
+        "common_values": [
+          [
+            "south",
+            "text · 8 次"
+          ],
+          [
+            "north",
+            "text · 4 次"
+          ]
+        ]
+      },
+      "ranked-default": {
+        "cells": {
+          "字段": "value",
+          "声明类型": "TEXT",
+          "实际类型": "text",
+          "行数": "92",
+          "空值数（NULL）": "1",
+          "空值比例（NULL）": "1.1%",
+          "非空值数": "91",
+          "非空唯一值数": "13",
+          "最小值": "—",
+          "最大值": "—"
+        },
+        "common_values": [
+          [
+            "rank-01",
+            "text · 13 次"
+          ],
+          [
+            "rank-02",
+            "text · 12 次"
+          ],
+          [
+            "rank-03",
+            "text · 11 次"
+          ],
+          [
+            "rank-04",
+            "text · 10 次"
+          ],
+          [
+            "rank-05",
+            "text · 9 次"
+          ],
+          [
+            "rank-06",
+            "text · 8 次"
+          ],
+          [
+            "rank-07",
+            "text · 7 次"
+          ],
+          [
+            "rank-08",
+            "text · 6 次"
+          ],
+          [
+            "rank-09",
+            "text · 5 次"
+          ],
+          [
+            "rank-10",
+            "text · 4 次"
+          ]
+        ]
+      },
+      "ranked-top-3": {
+        "cells": {
+          "字段": "value",
+          "声明类型": "TEXT",
+          "实际类型": "text",
+          "行数": "92",
+          "空值数（NULL）": "1",
+          "空值比例（NULL）": "1.1%",
+          "非空值数": "91",
+          "非空唯一值数": "13",
+          "最小值": "—",
+          "最大值": "—"
+        },
+        "common_values": [
+          [
+            "rank-01",
+            "text · 13 次"
+          ],
+          [
+            "rank-02",
+            "text · 12 次"
+          ],
+          [
+            "rank-03",
+            "text · 11 次"
+          ]
+        ]
+      },
+      "empty-table": {
+        "cells": {
+          "字段": "value",
+          "声明类型": "未声明",
+          "实际类型": "—",
+          "行数": "0",
+          "空值数（NULL）": "0",
+          "空值比例（NULL）": "0.0%",
+          "非空值数": "0",
+          "非空唯一值数": "0",
+          "最小值": "—",
+          "最大值": "—"
+        },
+        "common_values": []
+      }
+    },
+    "version": "161.0.8219.4"
+  },
+  "read_only": true,
+  "sql_oracles": {
+    "mixed-default": {
+      "table": "profile_values",
+      "row_count": 12,
+      "columns": [
+        {
+          "name": "value",
+          "type": "未声明",
+          "declared_type": null,
+          "observed_types": [
+            "integer",
+            "text"
+          ],
+          "null_count": 1,
+          "null_ratio": 0.08333333333333333,
+          "non_null_count": 11,
+          "unique_count": 8,
+          "min_value": 0,
+          "max_value": 0,
+          "common_values": [
+            {
+              "storage_type": "text",
+              "value": "alpha",
+              "count": 2
+            },
+            {
+              "storage_type": "text",
+              "value": "beta",
+              "count": 2
+            },
+            {
+              "storage_type": "text",
+              "value": "华东",
+              "count": 2
+            },
+            {
+              "storage_type": "integer",
+              "value": 0,
+              "count": 1
+            },
+            {
+              "storage_type": "text",
+              "value": "",
+              "count": 1
+            },
+            {
+              "storage_type": "text",
+              "value": "0",
+              "count": 1
+            },
+            {
+              "storage_type": "text",
+              "value": "华北",
+              "count": 1
+            },
+            {
+              "storage_type": "text",
+              "value": "华南",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    },
+    "mixed-top-1": {
+      "table": "profile_values",
+      "row_count": 12,
+      "columns": [
+        {
+          "name": "value",
+          "type": "未声明",
+          "declared_type": null,
+          "observed_types": [
+            "integer",
+            "text"
+          ],
+          "null_count": 1,
+          "null_ratio": 0.08333333333333333,
+          "non_null_count": 11,
+          "unique_count": 8,
+          "min_value": 0,
+          "max_value": 0,
+          "common_values": [
+            {
+              "storage_type": "text",
+              "value": "alpha",
+              "count": 2
+            }
+          ]
+        }
+      ]
+    },
+    "mixed-top-3": {
+      "table": "profile_values",
+      "row_count": 12,
+      "columns": [
+        {
+          "name": "value",
+          "type": "未声明",
+          "declared_type": null,
+          "observed_types": [
+            "integer",
+            "text"
+          ],
+          "null_count": 1,
+          "null_ratio": 0.08333333333333333,
+          "non_null_count": 11,
+          "unique_count": 8,
+          "min_value": 0,
+          "max_value": 0,
+          "common_values": [
+            {
+              "storage_type": "text",
+              "value": "alpha",
+              "count": 2
+            },
+            {
+              "storage_type": "text",
+              "value": "beta",
+              "count": 2
+            },
+            {
+              "storage_type": "text",
+              "value": "华东",
+              "count": 2
+            }
+          ]
+        }
+      ]
+    },
+    "changed-column": {
+      "table": "profile_values",
+      "row_count": 12,
+      "columns": [
+        {
+          "name": "category",
+          "type": "未声明",
+          "declared_type": null,
+          "observed_types": [
+            "text"
+          ],
+          "null_count": 0,
+          "null_ratio": 0.0,
+          "non_null_count": 12,
+          "unique_count": 2,
+          "min_value": null,
+          "max_value": null,
+          "common_values": [
+            {
+              "storage_type": "text",
+              "value": "south",
+              "count": 8
+            },
+            {
+              "storage_type": "text",
+              "value": "north",
+              "count": 4
+            }
+          ]
+        }
+      ]
+    },
+    "ranked-default": {
+      "table": "ranked_profile",
+      "row_count": 92,
+      "columns": [
+        {
+          "name": "value",
+          "type": "TEXT",
+          "declared_type": "TEXT",
+          "observed_types": [
+            "text"
+          ],
+          "null_count": 1,
+          "null_ratio": 0.010869565217391304,
+          "non_null_count": 91,
+          "unique_count": 13,
+          "min_value": null,
+          "max_value": null,
+          "common_values": [
+            {
+              "storage_type": "text",
+              "value": "rank-01",
+              "count": 13
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-02",
+              "count": 12
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-03",
+              "count": 11
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-04",
+              "count": 10
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-05",
+              "count": 9
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-06",
+              "count": 8
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-07",
+              "count": 7
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-08",
+              "count": 6
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-09",
+              "count": 5
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-10",
+              "count": 4
+            }
+          ]
+        }
+      ]
+    },
+    "ranked-top-3": {
+      "table": "ranked_profile",
+      "row_count": 92,
+      "columns": [
+        {
+          "name": "value",
+          "type": "TEXT",
+          "declared_type": "TEXT",
+          "observed_types": [
+            "text"
+          ],
+          "null_count": 1,
+          "null_ratio": 0.010869565217391304,
+          "non_null_count": 91,
+          "unique_count": 13,
+          "min_value": null,
+          "max_value": null,
+          "common_values": [
+            {
+              "storage_type": "text",
+              "value": "rank-01",
+              "count": 13
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-02",
+              "count": 12
+            },
+            {
+              "storage_type": "text",
+              "value": "rank-03",
+              "count": 11
+            }
+          ]
+        }
+      ]
+    },
+    "empty-table": {
+      "table": "empty_profile",
+      "row_count": 0,
+      "columns": [
+        {
+          "name": "value",
+          "type": "未声明",
+          "declared_type": null,
+          "observed_types": [],
+          "null_count": 0,
+          "null_ratio": 0.0,
+          "non_null_count": 0,
+          "unique_count": 0,
+          "min_value": null,
+          "max_value": null,
+          "common_values": []
+        }
+      ]
+    }
+  },
+  "failures": []
+}

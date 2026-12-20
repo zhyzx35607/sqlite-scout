@@ -131,11 +131,38 @@ def main() -> int:
                 wait_for_server(server, base, log)
                 _, page = get(base + "/")
                 page = page.decode("utf-8", errors="replace")
-                assert all(marker in page for marker in ('id="open-profile"', 'id="profile-search"', 'id="download-profile"'))
+                assert all(marker in page for marker in (
+                    'id="open-profile"', 'id="profile-column"', 'id="profile-top"',
+                    'id="analyze-profile"', 'id="profile-results"', 'id="download-profile"',
+                ))
+                assert 'id="profile-top" type="number" min="1" step="1" value="10"' in page
                 _, app_js = get(base + "/static/app.js")
                 app_js = app_js.decode("utf-8")
-                assert '$("#profile-search").addEventListener("input", filterProfileFields);' in app_js
-                assert 'row.dataset.profileField.toLowerCase().includes(needle)' in app_js
+                assert '$("#open-profile").addEventListener("click", openProfile);' in app_js
+                assert '$("#analyze-profile").addEventListener("click", loadProfile);' in app_js
+                open_profile = app_js.split("const openProfile = () => {", 1)[1].split("\n  };", 1)[0]
+                assert "fetch(" not in open_profile and "loadProfile(" not in open_profile
+                assert "new URLSearchParams({ table, column, top })" in app_js
+
+                _, selected_content = get(base + f"/api/profile?{urlencode({'table': 'orders', 'column': 'region'})}")
+                selected = json.loads(selected_content)
+                assert selected["table"] == "orders" and selected["row_count"] == 8
+                assert len(selected["columns"]) == 1
+                region = selected["columns"][0]
+                assert region["name"] == "region"
+                assert (region["null_count"], region["non_null_count"], region["unique_count"]) == (1, 7, 3)
+                check_close(region["null_ratio"], 0.125, "单字段 region 空值比例")
+                assert region["common_values"] == [
+                    {"value": "华东", "count": 4, "storage_type": "text"},
+                    {"value": "华南", "count": 2, "storage_type": "text"},
+                    {"value": "华北", "count": 1, "storage_type": "text"},
+                ]
+                _, limited_content = get(base + f"/api/profile?{urlencode({'table': 'orders', 'column': 'region', 'top': '1'})}")
+                limited = json.loads(limited_content)["columns"][0]
+                assert limited["common_values"] == region["common_values"][:1]
+                assert all(limited[key] == region[key] for key in (
+                    "null_count", "null_ratio", "non_null_count", "unique_count",
+                ))
 
                 _, payload = get(base + f"/api/profile?{urlencode({'table': 'orders'})}")
                 check_api(json.loads(payload))

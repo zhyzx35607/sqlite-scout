@@ -120,9 +120,9 @@ def profile_columns(
     connection: sqlite3.Connection,
     table: str,
     columns: list[str] | tuple[str, ...] | None = None,
-    top: int = 5,
+    top: int = 10,
 ) -> dict[str, Any]:
-    """Count nulls and exact common values for a main-database table.
+    """Count nulls, unique values, and exact common values for a main table.
 
     Common-value groups exclude SQL NULL and distinguish SQLite storage types,
     so values such as integer ``0``, real ``0.0``, and empty text remain separate.
@@ -176,6 +176,16 @@ def profile_columns(
             ).fetchone()
             null_count = int(aggregate[0] or 0)
             non_null_count = int(aggregate[1] or 0)
+            unique_count = int(
+                connection.execute(
+                    f"""SELECT COUNT(*) FROM (
+                            SELECT 1
+                            FROM main.{quoted_table}
+                            WHERE {quoted_column} IS NOT NULL
+                            GROUP BY typeof({quoted_column}), {quoted_column} COLLATE BINARY
+                        )"""
+                ).fetchone()[0]
+            )
             common_values = [
                 {
                     "value": value,
@@ -200,6 +210,7 @@ def profile_columns(
                     "null_count": null_count,
                     "null_ratio": null_count / row_count if row_count else 0.0,
                     "non_null_count": non_null_count,
+                    "unique_count": unique_count,
                     "common_values": common_values,
                 }
             )

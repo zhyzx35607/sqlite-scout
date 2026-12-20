@@ -179,18 +179,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     column_profile = subparsers.add_parser(
         "column-profile",
-        help="查看 SQLite 表各字段的空值比例和常见值",
-        description="精确扫描整张表，统计总行数、每字段非空数、空值数、空值比例及常见值；不抽样、不修改数据库。",
+        help="查看 SQLite 表指定字段的空值概览和常见值",
+        description="精确统计指定表和字段的总行数、非空数、空值数、空值比例、非空唯一值数及常见值；不抽样、不修改数据库。",
     )
     column_profile.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     column_profile.add_argument("--table", required=True, metavar="表", help="要分析的表名")
     column_profile.add_argument(
-        "--column", action="append", dest="columns", metavar="字段",
-        help="要分析的字段名，可重复指定；默认分析全部字段",
+        "--column", required=True, metavar="字段",
+        help="要分析的字段名",
     )
     column_profile.add_argument(
-        "--top", type=int, default=5, metavar="数量",
-        help="每个字段显示的常见值数量（默认：5；只限制展示，不限制统计范围）",
+        "--top", type=int, default=10, metavar="数量",
+        help="显示的常见值数量（默认：10；只限制展示，不限制统计范围）",
     )
 
     duplicate_values = subparsers.add_parser(
@@ -1358,41 +1358,41 @@ def _column_profile(args: argparse.Namespace) -> int:
         profile = profile_columns(
             reader.connection,
             args.table,
-            columns=args.columns,
+            columns=[args.column],
             top=args.top,
         )
 
     rows = []
     for column in profile["columns"]:
-        common_text = "、".join(
-            _column_profile_value(item["value"], item["storage_type"], item["count"])
-            for item in column["common_values"]
-        ) or "—"
         rows.append(
             [
                 column["name"],
                 column["non_null_count"],
                 column["null_count"],
                 f"{column['null_ratio']:.2%}",
-                common_text,
+                column["unique_count"],
             ]
         )
 
     print(f"表：{profile['table']}，总行数：{profile['row_count']}")
     if profile["row_count"] == 0:
         print("数据表为空；空值比例按 0.00% 展示。")
-    print(
-        f"统计范围：全表精确统计（共 {profile['row_count']} 行）；"
-        f"--top {args.top} 仅限制常见值的展示数量，不抽样。"
-    )
+    print(f"统计范围：指定字段精确统计（所在表共 {profile['row_count']} 行）；--top {args.top} 仅限制常见值的展示数量，不抽样。")
     print(
         format_table(
             QueryResult(
-                ["字段", "非空数", "空值数（NULL）", "空值比例", "常见值（值及出现次数）"],
+                ["字段", "非空数", "空值数（NULL）", "空值比例", "非空唯一值数"],
                 rows,
             )
         )
     )
+    for column in profile["columns"]:
+        print(f"常见值（{column['name']}，按出现次数排序）：")
+        if not column["common_values"]:
+            print("  —")
+            continue
+        for rank, item in enumerate(column["common_values"], start=1):
+            print(f"  {rank}. {_column_profile_value(item['value'], item['storage_type'], item['count'])}")
     return 0
 
 
