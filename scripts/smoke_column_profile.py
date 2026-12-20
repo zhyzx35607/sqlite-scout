@@ -449,7 +449,8 @@ def main() -> int:
 
     evidence["status"] = "failed" if failures else "passed"
     evidence["failures"] = failures
-    (artifacts / "cli-output.txt").write_text("\n".join(cli_output), encoding="utf-8")
+    cli_evidence = "\n".join("\n".join(line.rstrip() for line in block.splitlines()) for block in cli_output)
+    (artifacts / "cli-output.txt").write_text(cli_evidence, encoding="utf-8")
     (artifacts / "summary.json").write_text(
         sanitize(json.dumps(evidence, ensure_ascii=False, indent=2)) + "\n", encoding="utf-8"
     )

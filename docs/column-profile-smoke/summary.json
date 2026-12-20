@@ -1,41 +1,41 @@
 {
-  "status": "failed",
+  "status": "passed",
   "fixture": "synthetic-only",
   "checks": [
     {
       "name": "cli/mixed-default",
-      "status": "failed",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '11', '1', '8.33%', '8', '文本 \"alpha\"（2 次）、文本 \"beta\"（2 次）、文本 \"华东\"（2 次）、整数 0（1 次）、\\'\\'（空字符']] != [['value', '11', '1', '8.33%', '8']]"
+      "status": "passed",
+      "result": null
     },
     {
       "name": "cli/mixed-top-1",
-      "status": "failed",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '11', '1', '8.33%', '8', '文本 \"alpha\"（2 次）']] != [['value', '11', '1', '8.33%', '8']]"
+      "status": "passed",
+      "result": null
     },
     {
       "name": "cli/mixed-top-3",
-      "status": "failed",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '11', '1', '8.33%', '8', '文本 \"alpha\"（2 次）、文本 \"beta\"（2 次）、文本 \"华东\"（2 次）']] != [['value', '11', '1', '8.33%', '8']]"
+      "status": "passed",
+      "result": null
     },
     {
       "name": "cli/changed-column",
-      "status": "failed",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['category', '12', '0', '0.00%', '2', '文本 \"south\"（8 次）、文本 \"north\"（4 次）']] != [['category', '12', '0', '0.00%', '2']]"
+      "status": "passed",
+      "result": null
     },
     {
       "name": "cli/ranked-default",
-      "status": "failed",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '91', '1', '1.09%', '13', '文本 \"rank-01\"（13 次）、文本 \"rank-02\"（12 次）、文本 \"rank-03\"（11 次）、文本']] != [['value', '91', '1', '1.09%', '13']]"
+      "status": "passed",
+      "result": null
     },
     {
       "name": "cli/ranked-top-3",
-      "status": "failed",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '91', '1', '1.09%', '13', '文本 \"rank-01\"（13 次）、文本 \"rank-02\"（12 次）、文本 \"rank-03\"（11 次）']] != [['value', '91', '1', '1.09%', '13']]"
+      "status": "passed",
+      "result": null
     },
     {
       "name": "cli/empty-table",
-      "status": "failed",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '0', '0', '0.00%', '0', '—']] != [['value', '0', '0', '0.00%', '0']]"
+      "status": "passed",
+      "result": null
     },
     {
       "name": "cli/help",
@@ -377,7 +377,7 @@
         "common_values": []
       }
     },
-    "version": "160.0.8195.19"
+    "version": "161.0.8219.4"
   },
   "read_only": true,
   "sql_oracles": {
@@ -671,34 +671,5 @@
       ]
     }
   },
-  "failures": [
-    {
-      "name": "cli/mixed-default",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '11', '1', '8.33%', '8', '文本 \"alpha\"（2 次）、文本 \"beta\"（2 次）、文本 \"华东\"（2 次）、整数 0（1 次）、\\'\\'（空字符']] != [['value', '11', '1', '8.33%', '8']]"
-    },
-    {
-      "name": "cli/mixed-top-1",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '11', '1', '8.33%', '8', '文本 \"alpha\"（2 次）']] != [['value', '11', '1', '8.33%', '8']]"
-    },
-    {
-      "name": "cli/mixed-top-3",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '11', '1', '8.33%', '8', '文本 \"alpha\"（2 次）、文本 \"beta\"（2 次）、文本 \"华东\"（2 次）']] != [['value', '11', '1', '8.33%', '8']]"
-    },
-    {
-      "name": "cli/changed-column",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['category', '12', '0', '0.00%', '2', '文本 \"south\"（8 次）、文本 \"north\"（4 次）']] != [['category', '12', '0', '0.00%', '2']]"
-    },
-    {
-      "name": "cli/ranked-default",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '91', '1', '1.09%', '13', '文本 \"rank-01\"（13 次）、文本 \"rank-02\"（12 次）、文本 \"rank-03\"（11 次）、文本']] != [['value', '91', '1', '1.09%', '13']]"
-    },
-    {
-      "name": "cli/ranked-top-3",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '91', '1', '1.09%', '13', '文本 \"rank-01\"（13 次）、文本 \"rank-02\"（12 次）、文本 \"rank-03\"（11 次）']] != [['value', '91', '1', '1.09%', '13']]"
-    },
-    {
-      "name": "cli/empty-table",
-      "error": "AssertionError: CLI 字段统计与独立 SQL 不符：[['value', '0', '0', '0.00%', '0', '—']] != [['value', '0', '0', '0.00%', '0']]"
-    }
-  ]
+  "failures": []
 }
