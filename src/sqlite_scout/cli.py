@@ -31,7 +31,7 @@ from .query_plan_reader import (
     write_query_plan_markdown,
 )
 from .data_profile import profile_columns, profile_table
-from .duplicate_values import find_duplicate_values
+from .duplicate_values import find_duplicate_records, find_duplicate_values
 
 DEFAULT_PORT = 8765
 
@@ -213,6 +213,28 @@ def build_parser() -> argparse.ArgumentParser:
     duplicate_values.add_argument(
         "--csv", "--output", dest="csv", metavar="文件",
         help="导出重复值、出现次数和记录样例的 UTF-8 CSV",
+    )
+
+    duplicate_records = subparsers.add_parser(
+        "duplicate-records",
+        aliases=["duplicate-record", "重复记录"],
+        help="按字段组合查找重复记录并展示完整组内原始行",
+        description=(
+            "按一个或多个字段分组，展示重复键、出现次数和完整组内原始行。"
+            "多个 NULL 值会归为同一组；文本按 BINARY 规则区分大小写，A 与 a 分属不同组。"
+            "原始行优先用非空声明主键定位；没有可靠显式主键时会明确说明，且不会伪造 ID。"
+            "数据库以只读方式打开。"
+        ),
+    )
+    duplicate_records.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    duplicate_records.add_argument("--table", required=True, metavar="表", help="要检查的表名")
+    duplicate_records.add_argument(
+        "--field", "--column", dest="fields", action="append", required=True, metavar="字段",
+        help="分组字段；可重复指定，--field 与 --column 可混用",
+    )
+    duplicate_records.add_argument(
+        "--csv", "--output", dest="csv", metavar="文件",
+        help="导出重复键、次数和完整组内原始行的 UTF-8 CSV",
     )
 
     catalog = subparsers.add_parser(
@@ -460,6 +482,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _column_profile(args)
         if args.command in {"duplicate-values", "duplicates", "duplicate_values", "duplicate", "重复值"}:
             return _duplicate_values(args)
+        if args.command in {"duplicate-records", "duplicate-record", "重复记录"}:
+            return _duplicate_records(args)
         if args.command in {"catalog", "schema-catalog", "data-dictionary", "dictionary"}:
             return _schema_catalog(args)
         if args.command in {"schema-map", "schema-report"}:
@@ -1470,6 +1494,78 @@ def _duplicate_values(args: argparse.Namespace) -> int:
             csv_path,
         )
         print(f"已导出重复值 CSV：{csv_path}")
+    return 0
+
+
+def _duplicate_records(args: argparse.Namespace) -> int:
+    with SQLiteReader(args.database) as reader:
+        csv_path = Path(args.csv).expanduser().resolve() if args.csv else None
+        if csv_path is not None and (
+            csv_path == reader.path
+            or (csv_path.exists() and os.path.samefile(csv_path, reader.path))
+        ):
+            raise ValueError("重复记录 CSV 导出路径不能覆盖源数据库文件")
+        result = find_duplicate_records(reader.connection, args.table, args.fields)
+
+    csv_rows = []
+    for duplicate in result["duplicates"]:
+        records = []
+        for record in duplicate["records"]:
+            identified = {"原始行": record["row"]}
+            if record["primary_key"] is not None:
+                identified["主键"] = record["primary_key"]
+            else:
+                identified["定位说明"] = record["identification_note"]
+            records.append(identified)
+        key_text = json.dumps(
+            duplicate["key"], ensure_ascii=False, default=_duplicate_json_value
+        )
+        records_text = json.dumps(
+            records, ensure_ascii=False, default=_duplicate_json_value
+        )
+        csv_rows.append([result["table"], key_text, duplicate["count"], records_text])
+
+    print(f"表：{result['table']}，分组字段：{'、'.join(result['fields'])}")
+    if result["primary_key_columns"]:
+        print(
+            "原始行定位：非空声明主键字段 "
+            f"{'、'.join(result['primary_key_columns'])}；主键值为 NULL 的行会标注为不可可靠定位。"
+        )
+    else:
+        print("原始行定位：未声明可靠显式主键；无法保证唯一定位，不会生成替代 ID。")
+    if not csv_rows:
+        if result["message"].startswith("表为空"):
+            print("表为空，没有重复记录。")
+        else:
+            print("没有重复记录。")
+    else:
+        print(
+            f"共发现 {result['duplicate_count']} 个重复组，涉及 "
+            f"{result['duplicate_row_count']} 条原始记录。"
+        )
+        for duplicate in result["duplicates"]:
+            key_text = json.dumps(
+                duplicate["key"], ensure_ascii=False, default=_duplicate_json_value
+            )
+            print(f"重复键：{key_text}；出现次数：{duplicate['count']}")
+            for index, record in enumerate(duplicate["records"], start=1):
+                if record["primary_key"] is not None:
+                    locator = "主键：" + json.dumps(
+                        record["primary_key"], ensure_ascii=False, default=_duplicate_json_value
+                    )
+                else:
+                    locator = "定位说明：" + record["identification_note"]
+                row_text = json.dumps(
+                    record["row"], ensure_ascii=False, default=_duplicate_json_value
+                )
+                print(f"  - 组内第 {index} 条，{locator}；原始行：{row_text}")
+
+    if csv_path is not None:
+        result_to_csv(
+            QueryResult(["表", "重复键", "出现次数", "完整组内原始行"], csv_rows),
+            csv_path,
+        )
+        print(f"已导出重复记录 CSV：{csv_path}")
     return 0
 
 

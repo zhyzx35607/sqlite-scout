@@ -178,6 +178,47 @@ sqlite-scout duplicate-values examples/data_profile/orders.sqlite --table orders
 
 比较遵循 SQLite `BINARY` 文本比较规则，所以 `A` 与 `a` 分开计数；重复的 `NULL` 也作为一个重复值组返回。空字符串作为普通值参与比较。
 
+### 检查重复记录
+
+`duplicate-records` 按一个或多个字段组成的键分组，输出重复键、出现次数和每个重复组的全部原始行。下面的示例假设已经按上文安装项目并激活虚拟环境；复制整段命令即可在临时目录创建联系人数据库、运行正式 CLI 并导出 CSV：
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-duplicate-records.XXXXXX")"
+database="$demo_dir/contacts.sqlite"
+python3 - "$database" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as connection:
+    connection.execute(
+        "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT, email TEXT, region TEXT)"
+    )
+    connection.executemany(
+        "INSERT INTO contacts VALUES (?, ?, ?, ?)",
+        [
+            (1, "林晓", "lin@example.test", "上海"),
+            (2, "林明", "lin@example.test", "上海"),
+            (3, "林华", "LIN@example.test", "上海"),
+            (4, "周宁", None, "杭州"),
+            (5, "周平", None, "杭州"),
+        ],
+    )
+PY
+
+sqlite-scout duplicate-records "$database" \
+  --table contacts \
+  --field email \
+  --field region \
+  --csv "$demo_dir/duplicate-records.csv"
+printf 'CSV 保存位置：%s\n' "$demo_dir/duplicate-records.csv"
+```
+
+这个样例会找到两组重复记录：`lin@example.test` 与 `上海` 的组合，以及 `NULL` 与 `杭州` 的组合，共 4 条原始记录。`--field` 可重复指定分组字段；`--column` 是兼容别名，也可重复使用，两个选项可以混用。
+
+文本分组显式使用 SQLite `BINARY` 规则，即使字段声明了 `COLLATE NOCASE`，大小写不同的文本仍分属不同组。因此 `LIN@example.test` 不会并入 `lin@example.test` 组。分组键中的多个 `NULL` 会归入同一组，CSV 的 JSON 键值中写为 `null`；空字符串 `''` 则作为普通文本值与 `NULL` 分开比较。
+
+命令会返回重复组内的全部原始行。表声明了主键时，每行会附带非空主键列和值，复合主键会附带所有主键列；样例中的 `id` 可用于回到原表定位记录。没有显式主键，或声明的主键值中有 `NULL` 时，结果会提供定位说明，不会用 SQLite 隐式 `rowid` 伪造行 ID。CSV 的列为表名、重复键、出现次数和 JSON 格式的完整组内原始行。
+
 ## 分组汇总
 
 在表详情中打开“分组汇总”，选择一个或两个分组字段，再选择记录数、指定字段的非空计数、合计或平均值。结果可按列排序、复制生成的只读 SQL，并下载完整汇总 CSV。分组字段的 `NULL` 会作为独立分组显示；记录数统计全部行，非空计数、合计和平均值按 SQLite 规则忽略聚合字段中的 `NULL`。

@@ -105,6 +105,106 @@ def query_duplicate_values(
     return find_duplicate_values(connection, table, column, sample_limit)
 
 
+def find_duplicate_records(
+    connection: sqlite3.Connection,
+    table: str,
+    fields: list[str] | tuple[str, ...],
+) -> dict[str, Any]:
+    """按一个或多个字段查找重复组，并返回组内完整原始行。
+
+    分组键使用 ``BINARY`` 文本比较，``NULL`` 参与分组。每行只在存在
+    非空声明主键时携带可靠定位键；不会使用隐式 rowid 代替主键。
+    """
+
+    _validate_identifier(table, "表名")
+    if not isinstance(fields, (list, tuple)) or not fields:
+        raise ValueError("至少需要一个分组字段")
+    for field in fields:
+        _validate_identifier(field, "字段名")
+    if len(set(fields)) != len(fields):
+        raise ValueError("分组字段不能重复")
+
+    actual_table = _resolve_relation(connection, table)
+    relation_type = _relation_type(connection, actual_table)
+    available_columns = _columns(connection, actual_table)
+    actual_fields = [_resolve_column(field, available_columns) for field in fields]
+    if len(set(actual_fields)) != len(actual_fields):
+        raise ValueError("分组字段不能重复")
+    primary_key_columns = (
+        _primary_key_columns(connection, actual_table)
+        if relation_type == "table"
+        else []
+    )
+
+    quoted_table = _quote(actual_table)
+    quoted_fields = [_quote(field) for field in actual_fields]
+    group_sql = ", ".join(f"{field} COLLATE BINARY" for field in quoted_fields)
+    sql = (
+        f"SELECT {', '.join(quoted_fields)}, COUNT(*) AS count "
+        f"FROM {quoted_table} "
+        f"GROUP BY {group_sql} "
+        f"HAVING COUNT(*) > 1 "
+        f"ORDER BY COUNT(*) DESC, {group_sql}"
+    )
+    duplicate_groups = connection.execute(sql).fetchall()
+    sample_cursor = connection.execute(f"SELECT * FROM {quoted_table} LIMIT 0")
+    columns = [str(description[0]) for description in (sample_cursor.description or [])]
+
+    duplicates: list[dict[str, Any]] = []
+    for group in duplicate_groups:
+        key_values = list(group[: len(actual_fields)])
+        predicates = " AND ".join(
+            f"{quoted_field} COLLATE BINARY IS ?" for quoted_field in quoted_fields
+        )
+        row_sql = f"SELECT * FROM {quoted_table} WHERE {predicates}"
+        if primary_key_columns:
+            row_sql += " ORDER BY " + ", ".join(_quote(name) for name in primary_key_columns)
+        source_rows = connection.execute(row_sql, key_values).fetchall()
+        records = []
+        for source_row in source_rows:
+            row = dict(zip(columns, source_row))
+            primary_key = {name: row[name] for name in primary_key_columns}
+            reliable = bool(primary_key_columns) and all(
+                value is not None for value in primary_key.values()
+            )
+            records.append(
+                {
+                    "primary_key": primary_key if reliable else None,
+                    "identification_note": (
+                        ""
+                        if reliable
+                        else _unreliable_identification_note(primary_key_columns)
+                    ),
+                    "row": row,
+                }
+            )
+        duplicates.append(
+            {
+                "key": dict(zip(actual_fields, key_values)),
+                "count": int(group[len(actual_fields)]),
+                "records": records,
+            }
+        )
+
+    if duplicates:
+        message = ""
+    else:
+        row_count = int(connection.execute(f"SELECT COUNT(*) FROM {quoted_table}").fetchone()[0])
+        message = "表为空，未发现重复记录。" if row_count == 0 else "未发现重复记录。"
+
+    return {
+        "table": table,
+        "fields": actual_fields,
+        "columns": columns,
+        "primary_key_columns": primary_key_columns,
+        "duplicate_count": len(duplicates),
+        "duplicate_row_count": sum(item["count"] for item in duplicates),
+        "duplicates": duplicates,
+        "message": message,
+        "sql": sql,
+    }
+
+
 def _resolve_relation(connection: sqlite3.Connection, table: str) -> str:
     if table.casefold().startswith("sqlite_"):
         raise KeyError(f"找不到表：{table}")
@@ -122,6 +222,26 @@ def _resolve_relation(connection: sqlite3.Connection, table: str) -> str:
     if relation is None:
         raise KeyError(f"找不到表：{table}")
     return str(relation[0])
+
+
+def _relation_type(connection: sqlite3.Connection, table: str) -> str:
+    relation = connection.execute(
+        "SELECT type FROM sqlite_master WHERE name = ? COLLATE NOCASE LIMIT 1",
+        (table,),
+    ).fetchone()
+    return str(relation[0]) if relation else ""
+
+
+def _primary_key_columns(connection: sqlite3.Connection, table: str) -> list[str]:
+    rows = connection.execute(f"PRAGMA table_xinfo({_quote(table)})").fetchall()
+    primary_key = [(int(row[5]), str(row[1])) for row in rows if len(row) > 5 and int(row[5]) > 0]
+    return [name for _, name in sorted(primary_key)]
+
+
+def _unreliable_identification_note(primary_key_columns: list[str]) -> str:
+    if primary_key_columns:
+        return "声明主键包含 NULL，无法可靠定位此原始行；未生成替代 ID。"
+    return "未声明可靠显式主键，无法可靠定位此原始行；未生成替代 ID。"
 
 
 def _columns(connection: sqlite3.Connection, table: str) -> list[str]:
@@ -156,4 +276,9 @@ def _quote(identifier: str) -> str:
     return '"' + identifier.replace('"', '""') + '"'
 
 
-__all__ = ["find_duplicate_values", "run_duplicate_values", "query_duplicate_values"]
+__all__ = [
+    "find_duplicate_values",
+    "run_duplicate_values",
+    "query_duplicate_values",
+    "find_duplicate_records",
+]
