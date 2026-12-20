@@ -375,7 +375,7 @@ def build_parser() -> argparse.ArgumentParser:
     table_data_diff = subparsers.add_parser(
         "table-data-diff",
         help="比较两份 SQLite 数据库中指定表的数据差异",
-        description="按唯一键比较两张表，只读显示新增、删除和修改记录。可选择多列组成键，并限制参与比较的公共字段。",
+        description="按两侧一致的完整主键比较同名表，只读显示新增、删除和修改记录。可限制参与比较的公共字段。",
     )
     table_data_diff.add_argument("before", metavar="变化前数据库", help="变化前的 SQLite 文件")
     table_data_diff.add_argument("after", metavar="变化后数据库", help="变化后的 SQLite 文件")
@@ -388,7 +388,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     table_data_diff.add_argument(
         "--column", "--columns", action="append", dest="columns", metavar="字段",
-        help="参与比较的公共字段，可重复或用逗号分隔；默认比较全部公共字段",
+        help="参与比较的公共字段，可重复或用逗号分隔；默认比较除主键外的全部公共字段",
     )
     table_data_diff.add_argument(
         "--type", dest="change_type", choices=("新增", "删除", "修改"),
