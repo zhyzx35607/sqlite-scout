@@ -102,9 +102,11 @@ def validate_csv(
         require(row["表"] == TABLE, f"CSV 表名错误：{row!r}")
         key = json.loads(row["重复键"])
         records = json.loads(row["完整组内原始行"])
+        count = int(row["出现次数"])
+        require(count == len(records), f"CSV 次数与完整原始行数量不一致：{row!r}")
         tuple_key = tuple(key.values())
         require(tuple_key not in actual, f"CSV 包含重复键：{key!r}")
-        actual[tuple_key] = (int(row["出现次数"]), records)
+        actual[tuple_key] = (count, records)
     require(actual == expected, f"CSV 分组、计数或完整原始行不正确：{actual!r} != {expected!r}")
 
 
@@ -235,7 +237,7 @@ def main() -> int:
         check_multiple_fields(database, scratch, executable)
         check_no_duplicates(database, executable)
 
-    print("SQLite Scout duplicate-records CLI smoke test 通过。")
+    print("重复记录 CLI 冒烟测试全部通过。")
     return 0
 
 
