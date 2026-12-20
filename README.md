@@ -178,6 +178,38 @@ sqlite-scout duplicate-values examples/data_profile/orders.sqlite --table orders
 
 比较遵循 SQLite `BINARY` 文本比较规则，所以 `A` 与 `a` 分开计数；重复的 `NULL` 也作为一个重复值组返回。空字符串作为普通值参与比较。
 
+### 检查重复记录
+
+要查找指定字段组合完全相同的重复记录，可使用 `duplicate-records`。下面会在临时目录创建一份小型联系人数据库，再按 `email` 和 `region` 两个字段查找重复组：
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-duplicate-records.XXXXXX")"
+python3 - "$demo_dir/contacts.sqlite" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as connection:
+    connection.execute(
+        "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT, email TEXT, region TEXT)"
+    )
+    connection.executemany(
+        "INSERT INTO contacts VALUES (?, ?, ?, ?)",
+        [
+            (1, "林晓", "lin@example.test", "上海"),
+            (2, "林明", "lin@example.test", "上海"),
+            (3, "林华", "LIN@example.test", "上海"),
+            (4, "周宁", None, "杭州"),
+            (5, "周平", None, "杭州"),
+        ],
+    )
+PY
+
+sqlite-scout duplicate-records "$demo_dir/contacts.sqlite" --table contacts \
+  --column email --column region
+```
+
+每个字段参数指定一个分组字段，可重复指定；命令列出重复组及其原始行，并优先给出非空主键值，方便回到表中定位记录。若表没有可靠的显式主键，命令会明确说明无法可靠定位，不会伪造行 ID。文本按 SQLite `BINARY` 规则比较，因此 `lin@example.test` 和 `LIN@example.test` 分属不同组；分组字段中的多个 `NULL` 会归为同一组。
+
 ## 分组汇总
 
 在表详情中打开“分组汇总”，选择一个或两个分组字段，再选择记录数、指定字段的非空计数、合计或平均值。结果可按列排序、复制生成的只读 SQL，并下载完整汇总 CSV。分组字段的 `NULL` 会作为独立分组显示；记录数统计全部行，非空计数、合计和平均值按 SQLite 规则忽略聚合字段中的 `NULL`。

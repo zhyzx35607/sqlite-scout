@@ -58,6 +58,7 @@ jobs:
               python scripts/smoke_table_json_export.py
               python examples/data_profile/smoke.py
               python scripts/smoke_duplicate_values.py
+              python scripts/smoke_duplicate_records.py
           - suite: 数据库比较
             commands: |
               python scripts/smoke_schema_diff.py
