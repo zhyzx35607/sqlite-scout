@@ -64,6 +64,15 @@ def write_html(
 ) -> Path:
     """Write a standalone HTML report to ``destination`` and return its path."""
     path = Path(destination).expanduser().resolve()
+    input_paths = (
+        Path(result["before"]).expanduser().resolve(),
+        Path(result["after"]).expanduser().resolve(),
+    )
+    if path in input_paths or (
+        path.exists()
+        and any(input_path.exists() and path.samefile(input_path) for input_path in input_paths)
+    ):
+        raise ValueError("HTML 报告路径不能覆盖变化前或变化后的数据库。")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render_html(result, records, change_type), encoding="utf-8")
     return path

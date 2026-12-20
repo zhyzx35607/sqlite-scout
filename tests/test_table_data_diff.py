@@ -101,6 +101,22 @@ class TableDataDiffTests(unittest.TestCase):
                 self.assertIn("单号=1", message)
                 self.assertEqual((file_digest(before), file_digest(after)), original_hashes)
 
+    def test_integer_and_real_keys_are_not_paired(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = "CREATE TABLE records (key BLOB, value TEXT)"
+            create_database(before, definition, [(1, "before")])
+            create_database(after, definition, [(1.0, "after")])
+
+            result = compare_tables(before, after, "records", "records", keys=["key"])
+
+        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 0})
+        self.assertEqual(
+            {(record["status"], type(record["key"]["key"])) for record in result["records"]},
+            {("新增", float), ("删除", int)},
+        )
+
     def test_primary_key_is_selected_automatically_in_declared_order(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             before, after = Path(temporary_directory) / "before.db", Path(temporary_directory) / "after.db"

@@ -258,7 +258,7 @@ def _read_rows(reader: SQLiteReader, table: str) -> list[dict[str, Any]]:
 
 def _index_rows(
     rows: list[dict[str, Any]], keys: list[str], table: str, side: str
-) -> dict[tuple[Any, ...], dict[str, Any]]:
+) -> dict[tuple[tuple[str, Any], ...], dict[str, Any]]:
     indexed = {}
     for row in rows:
         value = tuple(row[name] for name in keys)
@@ -267,12 +267,15 @@ def _index_rows(
                 f"{side}表「{table}」的比较键存在 NULL 值（{_format_key_value(keys, value)}），"
                 "无法唯一对应记录；请补全键值或使用 --key 选择其他字段。"
             )
-        if value in indexed:
+        # Python treats values such as 1 and 1.0 as equal, while this diff
+        # preserves SQLite's stored value types when comparing fields.
+        identity = tuple((type(item).__name__, item) for item in value)
+        if identity in indexed:
             raise TableDataDiffError(
                 f"{side}表「{table}」存在重复的比较键值（{_format_key_value(keys, value)}），"
                 "无法唯一对应记录；请检查键值或使用 --key 选择其他字段。"
             )
-        indexed[value] = row
+        indexed[identity] = row
     return indexed
 
 
@@ -284,8 +287,8 @@ def _format_key_value(keys: list[str], value: tuple[Any, ...]) -> str:
 
 
 def _diff_rows(
-    before: dict[tuple[Any, ...], dict[str, Any]],
-    after: dict[tuple[Any, ...], dict[str, Any]],
+    before: dict[tuple[tuple[str, Any], ...], dict[str, Any]],
+    after: dict[tuple[tuple[str, Any], ...], dict[str, Any]],
     keys: list[str],
     columns: list[str],
 ) -> list[dict[str, Any]]:
@@ -314,10 +317,12 @@ def _diff_rows(
             if not changes:
                 continue
             status = "修改"
+        key_row = old_row if old_row is not None else new_row
+        key_values = tuple(key_row[name] for name in keys)
         records.append(
             {
                 "status": status,
-                "key": dict(zip(keys, key)),
+                "key": dict(zip(keys, key_values)),
                 "before": old_row,
                 "after": new_row,
                 "changes": changes,
