@@ -40,7 +40,7 @@ class TableDataDiffTests(unittest.TestCase):
             columns=["客户姓名", "状态", "备注"],
         )
 
-        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 2})
+        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 2, "未变化": 1})
         self.assertEqual(result["compare_columns"], ["客户姓名", "状态", "备注"])
         changed = [record for record in result["records"] if record["status"] == "修改"]
         null_change = next(record for record in changed if record["before"]["单号"] == 101)
@@ -87,8 +87,19 @@ class TableDataDiffTests(unittest.TestCase):
                     database.execute("CREATE TABLE 订单 (门店 TEXT, 单号 INTEGER, 状态 TEXT)")
                     database.executemany("INSERT INTO 订单 VALUES (?, ?, '待处理')", rows)
 
-            with self.assertRaisesRegex(TableDataDiffError, "重复的主键值|唯一对应|重新选择"):
+            with self.assertRaisesRegex(TableDataDiffError, "必须完整且按顺序"):
                 compare_tables(before, after, "订单", "订单", ["门店", "单号"])
+
+    def test_duplicate_explicit_key_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before, after = Path(temporary_directory) / "before.db", Path(temporary_directory) / "after.db"
+            for path, rows in ((before, [("重复",), ("重复",)]), (after, [("唯一",)])):
+                with sqlite3.connect(path) as database:
+                    database.execute("CREATE TABLE records (id INTEGER PRIMARY KEY, external_code TEXT)")
+                    database.executemany("INSERT INTO records (external_code) VALUES (?)", rows)
+
+            with self.assertRaisesRegex(TableDataDiffError, "重复的主键值|唯一对应|重新选择"):
+                compare_tables(before, after, "records", "records", ["external_code"])
 
     def test_primary_key_is_selected_automatically_in_declared_order(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -103,7 +114,34 @@ class TableDataDiffTests(unittest.TestCase):
             result = compare_tables(before, after, "records", "records")
 
         self.assertEqual(result["key_columns"], ["store", "number"])
-        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 1})
+        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 1, "未变化": 0})
+
+    def test_explicit_non_primary_unique_key_reports_counts_and_sorted_records(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = (
+                "CREATE TABLE records (id INTEGER PRIMARY KEY, external_code TEXT UNIQUE, value TEXT)"
+            )
+            create_database(
+                before,
+                definition,
+                [(2, "b", "old"), (3, "a", "removed"), (4, "c", "same")],
+            )
+            create_database(
+                after,
+                definition,
+                [(2, "b", "new"), (4, "c", "same"), (5, "d", "added")],
+            )
+
+            result = compare_tables(before, after, "records", "records", ["external_code"])
+
+        self.assertEqual(result["key_columns"], ["external_code"])
+        self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 1, "未变化": 1})
+        self.assertEqual(
+            [(record["key"]["external_code"], record["status"]) for record in result["records"]],
+            [("a", "删除"), ("b", "修改"), ("d", "新增")],
+        )
 
     def test_reordered_rows_do_not_create_differences(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -116,7 +154,7 @@ class TableDataDiffTests(unittest.TestCase):
 
             result = compare_tables(before, after, "records", "records")
 
-        self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 0})
+        self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 0, "未变化": 3})
         self.assertEqual(result["records"], [])
 
     def test_explicit_composite_key_must_follow_declared_primary_key_order(self) -> None:
@@ -132,6 +170,40 @@ class TableDataDiffTests(unittest.TestCase):
 
             with self.assertRaisesRegex(TableDataDiffError, "必须完整且按顺序"):
                 compare_tables(before, after, "records", "records", ["number", "store"])
+
+    def test_blank_and_duplicate_explicit_keys_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = "CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT)"
+            create_database(before, definition)
+            create_database(after, definition)
+
+            for keys, message in (([""], "键不能为空"), (["id", "id"], "不能重复")):
+                with self.subTest(keys=keys), self.assertRaisesRegex(TableDataDiffError, message):
+                    compare_tables(before, after, "records", "records", keys)
+
+    def test_null_value_in_explicit_unique_key_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = "CREATE TABLE records (id INTEGER PRIMARY KEY, external_code TEXT UNIQUE, value TEXT)"
+            create_database(before, definition, [(1, None, "before")])
+            create_database(after, definition, [(1, "code", "after")])
+
+            with self.assertRaisesRegex(TableDataDiffError, "NULL 主键值|NULL.*键值"):
+                compare_tables(before, after, "records", "records", ["external_code"])
+
+    def test_blank_value_in_explicit_unique_key_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            before = Path(temporary_directory) / "before.db"
+            after = Path(temporary_directory) / "after.db"
+            definition = "CREATE TABLE records (id INTEGER PRIMARY KEY, external_code TEXT UNIQUE, value TEXT)"
+            create_database(before, definition, [(1, " ", "before")])
+            create_database(after, definition, [(1, "code", "after")])
+
+            with self.assertRaisesRegex(TableDataDiffError, "空或纯空白比较键值"):
+                compare_tables(before, after, "records", "records", ["external_code"])
 
     def test_cli_csv_preserves_zero_null_and_empty_string_values(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -172,7 +244,7 @@ class TableDataDiffTests(unittest.TestCase):
             with output.open(encoding="utf-8-sig", newline="") as handle:
                 csv_rows = list(csv.DictReader(handle))
 
-        self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 4})
+        self.assertEqual(result["counts"], {"新增": 0, "删除": 0, "修改": 4, "未变化": 0})
         self.assertEqual(changes[1], {"column": "amount", "before": 0, "after": None})
         self.assertEqual(changes[2], {"column": "amount", "before": None, "after": 0})
         self.assertEqual(changes[3], {"column": "note", "before": None, "after": ""})

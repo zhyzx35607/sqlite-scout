@@ -576,41 +576,57 @@ sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.
 
 `compare` 按唯一键比较两份 SQLite 文件中的同一张表，也支持两侧表名不同。选择两侧都存在、非空且唯一的字段作为行键后，可查看新增、删除和修改记录；展开差异可逐字段核对前后值。若字段只在一侧存在或字段定义变化，命令和页面会单独提示表结构差异；只有同名共有字段参与修改判断。比较过程以只读方式打开输入文件，不会生成或执行修改数据库的 SQL。CSV 使用 UTF-8 编码；SQL `NULL` 显示并导出为 `（SQL NULL）`，与文本值 `NULL`、空字符串及不存在的整行区分。
 
-`table-data-diff` 提供比较两份数据库中同名表的独立工作流，并可选择参与比较的公共字段。键必须是两侧表都声明的完整主键，字段及顺序必须一致；省略 `--key` 时自动使用该主键，显式指定组合键时按主键顺序用逗号分隔。主键值不能为 SQL `NULL`，但空字符串合法，且每个主键组合必须唯一。普通比较列中的 SQL `NULL` 与 `NULL` 相同，`NULL` 与非空值则算作修改。网页可从导航中的“表数据差异”打开，也可直接访问 `/table-data-diff/`。先在临时目录生成合成订单快照，再导出 CSV；样例包含中文、空值、各一条新增和删除记录，以及两条修改记录。`门店` 和 `单号` 单独都不能唯一定位记录，因此使用组合主键：
+`table-data-diff` 用来比较两份数据库中同名表的数据，分别统计新增、删除、修改、未变化四类记录，并可将差异保存为 CSV、Markdown 或可离线打开的 HTML 报告。显式指定单列 `--key` 时，可选择两侧共有的字段，无需声明为主键，但它在两侧数据中都必须非空且唯一；多列键须完整且按顺序对应两侧声明的复合主键。省略 `--key` 时会自动使用两侧字段及顺序一致的声明主键。匹配键中出现 SQL `NULL`、空字符串、纯空白字符串或重复值时，程序会拒绝比较，避免把不同记录错误配对。普通比较字段允许空值，SQL `NULL` 与 `NULL` 相同，与文本 `NULL` 或空字符串则不同。
+
+下面从项目根目录开始，创建干净的 Python 环境、安装项目、生成两份示例 SQLite 文件并比较联系人表。示例使用单列主键 `id`；比较结果会显示在终端，并保存到本机的 Markdown 文件：
 
 ```bash
+set -eu
+venv_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-venv.XXXXXX")"
 demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-table-data-diff.XXXXXX")"
-python3 examples/table_data_diff/create_demo.py --output-dir "$demo_dir"
+python3 -m venv "$venv_dir"
+source "$venv_dir/bin/activate"
+python -m pip install .
+python3 examples/create_contacts_demo.py --output-dir "$demo_dir"
 sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
-  --table 订单 --key 门店,单号 --csv "$demo_dir/订单差异.csv"
+  --table contacts --key id --markdown "$demo_dir/contacts-diff.md"
+printf 'Markdown 报告：%s\n' "$demo_dir/contacts-diff.md"
 ```
 
-`--table 订单` 会在变化前、变化后数据库中选择同名的 `订单` 表；旧式 `--before-table` 与 `--after-table` 参数仍可使用，但两侧表名仍须相同。CSV 为 UTF-8 格式，含“差异类型、比较键、字段、变化前、变化后”表头；每个变化字段占一行，`比较键` 列以 JSON 对象记录单列或组合键，新增/删除记录的缺失侧标记为“（该行不存在）”，SQL `NULL` 标记为“（SQL NULL）”，与空字符串区分。`--column` 可重复指定要比较的公共字段；`--type 修改` 可仅导出修改项。
+终端预览最多显示 50 条差异；超过上限时会提示预览已截断及符合筛选条件的差异总数。`--markdown` 会将完整的筛选结果另存为 UTF-8 Markdown 文件，不受终端预览上限影响；CSV 导出也保留完整筛选结果。未指定 `--type` 时，新增、删除、修改都会包含在差异列表中。示例的四项记录计数应为：新增 1、删除 1、修改 1、未变化 1；未变化记录只计数，不列为差异，同一条记录修改多个字段也只计为一条修改。也可用 `--column` 限定参与比较的公共字段，或用 `--type 修改` 只查看修改项。
 
-当前仅支持两侧表具有相同字段名集合和兼容的 SQLite 类型亲和性；不支持表结构不同、字段重命名、任意唯一字段或部分主键作为匹配键。需要比较表结构时请使用 `schema-compare`。输入数据库均以只读方式打开，比较不会修改源库，也不会生成或执行数据迁移 SQL；原有 `compare`/`table-compare` 命令继续可用。示例数据由生成器创建，均为虚构内容。**注意：对真实数据库运行时，报告会包含实际业务记录及字段的前后值，HTML 文件本身不加密。**分享前请确认数据获准分享，并先排除敏感记录或字段、做好脱敏。
+原有复合主键工作流仍可使用。下面的合成订单快照包含中文、空值、各一条新增和删除记录，以及两条修改记录；`门店` 和 `单号` 单独都不能唯一定位记录，因此按声明顺序使用组合主键，并同时导出 CSV 和离线 HTML：
+
+```bash
+orders_demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-orders-diff.XXXXXX")"
+python3 examples/table_data_diff/create_demo.py --output-dir "$orders_demo_dir"
+sqlite-scout table-data-diff "$orders_demo_dir/before.db" "$orders_demo_dir/after.db" \
+  --table 订单 --key 门店,单号 --csv "$orders_demo_dir/订单差异.csv" \
+  --html "$orders_demo_dir/订单差异.html"
+```
+
+`--table 订单` 会在变化前、变化后数据库中选择同名的 `订单` 表；旧式 `--before-table` 与 `--after-table` 参数仍可使用，但两侧表名仍须相同。网页可从导航中的“表数据差异”打开，也可直接访问 `/table-data-diff/`。CSV 为 UTF-8 格式，含“差异类型、比较键、字段、变化前、变化后”表头；每个变化字段占一行，`比较键` 列以 JSON 对象记录单列或组合键，新增/删除记录的缺失侧标记为“（该行不存在）”，SQL `NULL` 标记为“（SQL NULL）”，与空字符串区分。离线 HTML 报告支持类别筛选和单列或复合主键搜索，不依赖正在运行的网页服务；`--type` 只设置 HTML 的初始筛选，文件仍包含全部差异。
+
+也可只比较特定字段、按差异类型筛选，并导出 CSV：
+
+```bash
+sqlite-scout table-data-diff "$orders_demo_dir/before.db" "$orders_demo_dir/after.db" \
+  --table 订单 --key 门店,单号 --column 状态 --column 备注 \
+  --type 修改 --csv "$orders_demo_dir/订单修改.csv"
+```
+
+两侧同名表还需具有相同的字段名集合和兼容的 SQLite 类型亲和性；多列匹配键不支持任意字段组合，必须是两侧完整且顺序一致的声明复合主键。此命令不用于比较表结构或字段重命名；需要比较表结构时请使用 `schema-compare`。输入数据库均以只读方式打开，比较不会修改源库，也不会生成或执行数据迁移 SQL；原有 `compare`/`table-compare` 命令继续可用。示例数据由生成器创建，均为虚构内容。**注意：对真实数据库运行时，报告会包含实际业务记录及字段的前后值，HTML 文件本身不加密。**分享前请确认数据获准分享，并先排除敏感记录或字段、做好脱敏。
 
 完成项目安装和浏览器依赖准备后，可用真实 Chromium 冒烟验证正式 CLI、离线打开、筛选、复合主键搜索和只读保护。安装 Playwright Python 包；若当前环境没有预装 Chromium，再按 Playwright 指引安装浏览器。未指定证据目录时，脚本会在 `${TMPDIR:-/tmp}/sqlite-scout-offline-data-diff/` 保留验收截图；指定 `--artifacts-dir` 时，会将报告、合成数据库和截图保存在该目录：
 
 ```bash
 python -m pip install . playwright
-python scripts/smoke_offline_data_diff_report.py --artifacts-dir "$demo_dir/验收证据"
+python scripts/smoke_offline_data_diff_report.py --artifacts-dir "$orders_demo_dir/验收证据"
 ```
 
 若本机尚未安装 Chromium，先运行 `python -m playwright install chromium`；已预装浏览器的环境无需重复下载。
 
 本仓库的真实浏览器验收日志、截图、对应 HTML 报告和 CI 环境失败根因审计见[表数据差异离线报告验收记录](docs/table-data-diff-offline-acceptance.md)。
-
-也可只比较特定字段、按差异类型筛选，并导出 CSV：
-
-```bash
-demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout 初次使用.XXXXXX")"
-python3 examples/query_notebook/create_demo.py --output "$demo_dir/订单 示例.sqlite"
-sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
-  --table 订单 --key 门店,单号 --column 状态 --column 备注 \
-  --type 修改 --csv "$demo_dir/订单修改.csv"
-```
-
-匹配键重复或包含空值时，程序会拒绝比较并提示重新选择键，避免把不同记录错误地配对。普通字段中的 SQL `NULL` 会按 SQLite 空值处理，不会与文本 `NULL` 或空字符串混淆。原有 `compare`/`table-compare` 命令继续可用。
 
 仓库附带联系人前后快照：`examples/before.db` 中 `id=2` 会被删除，`id=4` 会被新增，`id=1` 的 `status` 和 `note` 会修改。可运行以下命令重新生成样例并逐项查看差异：
 

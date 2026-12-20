@@ -34,6 +34,7 @@ from .data_profile import profile_columns, profile_table
 from .duplicate_values import find_duplicate_values
 
 DEFAULT_PORT = 8765
+TABLE_DATA_DIFF_PREVIEW_LIMIT = 50
 
 
 class ChineseArgumentParser(argparse.ArgumentParser):
@@ -375,20 +376,20 @@ def build_parser() -> argparse.ArgumentParser:
     table_data_diff = subparsers.add_parser(
         "table-data-diff",
         help="比较两份 SQLite 数据库中指定表的数据差异",
-        description="按两侧一致的完整主键比较同名表，只读显示新增、删除和修改记录。可限制参与比较的公共字段。",
+        description="按两侧一致的匹配键比较同名表，只读显示新增、删除和修改记录。可限制参与比较的公共字段。",
     )
     table_data_diff.add_argument("before", metavar="变化前数据库", help="变化前的 SQLite 文件")
     table_data_diff.add_argument("after", metavar="变化后数据库", help="变化后的 SQLite 文件")
-    table_data_diff.add_argument("--table", metavar="表名", help="两份数据库中同名的表；主键将自动作为比较键")
+    table_data_diff.add_argument("--table", metavar="表名", help="两份数据库中同名的表；声明主键将自动作为比较键")
     table_data_diff.add_argument("--before-table", metavar="表名", help="变化前数据库中的表名（兼容旧用法）")
     table_data_diff.add_argument("--after-table", metavar="表名", help="变化后数据库中的表名（兼容旧用法）")
     table_data_diff.add_argument(
         "--key", action="append", metavar="字段[,字段...]",
-        help="显式指定主键字段，可重复指定多个字段；也可用逗号写组合键，默认自动使用声明主键",
+        help="显式指定匹配键；单列字段须在两侧非空且唯一，多列须为完整声明主键；默认自动使用声明主键",
     )
     table_data_diff.add_argument(
         "--column", "--columns", action="append", dest="columns", metavar="字段",
-        help="参与比较的公共字段，可重复或用逗号分隔；默认比较除主键外的全部公共字段",
+        help="参与比较的公共字段，可重复或用逗号分隔；默认比较除匹配键外的全部公共字段",
     )
     table_data_diff.add_argument(
         "--type", dest="change_type", choices=("新增", "删除", "修改"),
@@ -657,7 +658,7 @@ def _table_data_diff(args: argparse.Namespace) -> int:
             if part.strip()
         ]
         if not key_columns:
-            raise TableDataDiffError("请至少指定一个主键字段。")
+            raise TableDataDiffError("请至少指定一个匹配键字段。")
     columns = None
     if args.columns:
         columns = [
@@ -681,6 +682,7 @@ def _table_data_diff(args: argparse.Namespace) -> int:
         record for record in result["records"]
         if args.change_type is None or record["status"] == args.change_type
     ]
+    preview_records = records[:TABLE_DATA_DIFF_PREVIEW_LIMIT]
     print("SQLite 表数据差异")
     print(f"变化前：{result['before']}")
     print(f"变化后：{result['after']}")
@@ -688,15 +690,20 @@ def _table_data_diff(args: argparse.Namespace) -> int:
     compared_columns = result.get("compare_columns", result["common_columns"])
     print(f"参与比较的公共字段：{', '.join(compared_columns) or '（无）'}")
     counts = result["counts"]
-    print(f"差异总数：新增 {counts['新增']}，删除 {counts['删除']}，修改 {counts['修改']}")
+    print(
+        f"差异总数：新增 {counts['新增']}，删除 {counts['删除']}，"
+        f"修改 {counts['修改']}，未变化 {counts['未变化']}"
+    )
     if args.change_type:
         print(f"当前筛选：{args.change_type}（{len(records)} 条）")
     if not records:
-        if not any(counts.values()):
+        if args.change_type is None and not any(
+            counts[status] for status in ("新增", "删除", "修改")
+        ):
             print("数据一致")
         else:
             print("（没有符合当前筛选条件的差异）")
-    for record in records:
+    for record in preview_records:
         key_text = json.dumps(record["key"], ensure_ascii=False, default=_table_compare_json_value)
         print(f"\n【{record['status']}】比较键 {key_text}")
         for change in record["changes"]:
@@ -709,6 +716,11 @@ def _table_data_diff(args: argparse.Namespace) -> int:
             else:
                 after_text = _table_compare_display(change["after"])
             print(f"  {change['column']}：{before_text} → {after_text}")
+    if len(records) > len(preview_records):
+        print(
+            f"\n终端预览已截断：仅显示前 {len(preview_records)} 条，"
+            f"共 {len(records)} 条符合条件的差异；CSV 和 Markdown 导出保留全部符合条件的差异。"
+        )
 
     input_paths = [Path(args.before).expanduser().resolve(), Path(args.after).expanduser().resolve()]
     output_paths = [
@@ -778,20 +790,27 @@ def _table_data_diff_markdown(
         f"- 变化后：{_table_data_diff_markdown_text(result['after'])}",
         f"- 表：{_table_data_diff_markdown_text(result['before_table'])} → "
         f"{_table_data_diff_markdown_text(result['after_table'])}",
-        f"- 主键：{_table_data_diff_markdown_text(', '.join(result['key_columns']))}",
+        f"- 匹配键：{_table_data_diff_markdown_text(', '.join(result['key_columns']))}",
         f"- 参与比较的公共字段：{_table_data_diff_markdown_text(', '.join(result.get('compare_columns', result['common_columns'])) or '（无）')}",
-        f"- 差异总数：新增 {counts['新增']}，删除 {counts['删除']}，修改 {counts['修改']}",
+        f"- 差异总数：新增 {counts['新增']}，删除 {counts['删除']}，"
+        f"修改 {counts['修改']}，未变化 {counts['未变化']}",
     ]
     if change_type:
         lines.append(f"- 当前筛选：{_table_data_diff_markdown_text(change_type)}")
     if not records:
-        lines.extend(["", "数据一致。" if not any(counts.values()) else "当前筛选下没有符合条件的差异。"])
+        unchanged_message = (
+            change_type is None
+            and not any(counts[status] for status in ("新增", "删除", "修改"))
+        )
+        lines.extend(
+            ["", "数据一致。" if unchanged_message else "当前筛选下没有符合条件的差异。"]
+        )
         return "\n".join(lines) + "\n"
 
     lines.extend(
         [
             "",
-            "| 差异类型 | 主键值 | 字段 | 变化前 | 变化后 |",
+            "| 差异类型 | 匹配键值 | 字段 | 变化前 | 变化后 |",
             "| --- | --- | --- | --- | --- |",
         ]
     )
