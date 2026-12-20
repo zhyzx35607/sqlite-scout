@@ -933,7 +933,7 @@ sqlite-scout query "$demo_db" \
   --param customer_id=37 --explain-only
 ```
 
-该命令只让 SQLite 生成计划，不会执行 `UPDATE`、输出查询结果或记录查询历史。运行 `python scripts/smoke_query_plan_view.py` 可在临时数据库中验证全表扫描、索引检索和该只读保证。
+该命令只让 SQLite 生成计划，不会执行 `UPDATE`、输出查询结果或记录查询历史。运行 `python scripts/smoke_query_plan_view.py` 可在临时数据库中验证全表扫描、索引检索和该只读保证；运行 `python scripts/smoke_plan_index_navigation.py` 可验证索引导航诊断、覆盖索引及相关索引字段顺序；运行 `python scripts/smoke_query_plan_guide.py` 可通过正式 CLI 端到端检查计划线索及分析前后的数据库只读状态。
 
 示例 SQL 保存在[无索引查询](examples/query_plan/without_index.sql)和[有索引查询](examples/query_plan/with_index.sql)中；`create_index.py` 是需要用户主动运行的建索引脚本，运行 `python examples/query_plan/create_demo.py --help` 可查看数据库生成脚本用法。网页和 CLI 会将 SQLite 的连接顺序、嵌套循环步骤及左连接标注为易读说明，同时保留逐步原始计划文本。
 
