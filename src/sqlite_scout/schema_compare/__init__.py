@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 from urllib.parse import quote
 
 
@@ -37,7 +37,11 @@ def describe_database(database: str | Path) -> dict[str, Any]:
         connection.close()
 
 
-def compare_databases(before: str | Path, after: str | Path) -> dict[str, Any]:
+def compare_databases(
+    before: str | Path,
+    after: str | Path,
+    tables: Sequence[str] | None = None,
+) -> dict[str, Any]:
     """只读比较两个 SQLite 文件中的表、字段、声明类型和索引。"""
     before_path = _resolve_database(before)
     after_path = _resolve_database(after)
@@ -51,8 +55,21 @@ def compare_databases(before: str | Path, after: str | Path) -> dict[str, Any]:
     try:
         before_names = _table_names(before_db)
         after_names = _table_names(after_db)
+        available_names = set(before_names) | set(after_names)
+        if tables is None:
+            selected_names = available_names
+        else:
+            requested_names = set(tables)
+            if not requested_names or "" in requested_names:
+                raise SchemaCompareError("请至少指定一个非空表名。")
+            missing_names = requested_names - available_names
+            if missing_names:
+                missing_text = "、".join(sorted(missing_names))
+                raise SchemaCompareError(f"两份数据库中均不存在指定表：{missing_text}")
+            selected_names = requested_names
+
         comparisons = []
-        for name in sorted(set(before_names) | set(after_names)):
+        for name in sorted(selected_names):
             before_exists = name in before_names
             after_exists = name in after_names
             before_columns = _table_columns(before_db, name) if before_exists else []

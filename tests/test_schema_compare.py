@@ -42,6 +42,20 @@ def database_hash(path: Path) -> bytes:
 
 
 class SchemaCompareSmokeTests(unittest.TestCase):
+    def test_table_filter_keeps_added_and_deleted_tables_and_rejects_unknown_names(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sqlite-scout-schema-table-filter-test-") as temporary_directory:
+            root = Path(temporary_directory)
+            before, after = create_databases(root)
+
+            result = compare_databases(before, after, tables=["customers", "new_orders", "retired_orders"])
+            self.assertEqual(
+                [(table["name"], table["status"]) for table in result["tables"]],
+                [("customers", "字段和索引变化"), ("new_orders", "新增表"), ("retired_orders", "删除表")],
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "两份数据库中均不存在指定表：missing"):
+                compare_databases(before, after, tables=["missing"])
+
     def test_cli_and_web_compare_real_schemas_and_export_reports(self) -> None:
         with tempfile.TemporaryDirectory(prefix="sqlite-scout-schema-compare-test-") as temporary_directory:
             root = Path(temporary_directory)

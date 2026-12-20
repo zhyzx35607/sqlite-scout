@@ -402,10 +402,14 @@ def build_parser() -> argparse.ArgumentParser:
         "schema-compare",
         aliases=["结构对比"],
         help="只读比较两个 SQLite 数据库的表结构和索引",
-        description="比较两份数据库的表、字段、声明类型和索引差异，并可导出 CSV、Markdown 或离线 HTML 报告。",
+        description="比较两份数据库的表、字段、声明类型和索引差异；可用 --table 限定同名表，并导出 CSV、Markdown 或离线 HTML 报告。",
     )
     schema_compare.add_argument("before", metavar="基准数据库", help="作为基准的 SQLite 文件")
     schema_compare.add_argument("after", metavar="对比数据库", help="用于比较的 SQLite 文件")
+    schema_compare.add_argument(
+        "--table", metavar="表名", action="append",
+        help="只比较指定表；可重复使用，默认比较所有表",
+    )
     schema_compare.add_argument("--csv", metavar="文件", help="导出结构差异 CSV（UTF-8）")
     schema_compare.add_argument("--html", metavar="文件", help="导出离线 HTML 审阅报告")
     schema_compare.add_argument("--markdown", "--md", metavar="文件", help="导出 Markdown 结构差异报告（UTF-8）")
@@ -530,7 +534,7 @@ def _schema_compare(args: argparse.Namespace) -> int:
             raise ValueError("报告导出路径不能覆盖任一源数据库文件")
 
     try:
-        result = compare_databases(args.before, args.after)
+        result = compare_databases(args.before, args.after, tables=args.table)
     except SchemaCompareError as exc:
         print(f"结构比较失败：{exc}", file=sys.stderr)
         return 2

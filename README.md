@@ -463,7 +463,7 @@ python -m pytest
 
 ## 比较两个 SQLite 数据库的表结构
 
-`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，明确列出新增、删除及定义变化。字段差异会显示声明类型、非空约束、默认值、主键属性、生成列表达式和字段顺序；索引差异会显示唯一性、字段、排序规则及索引定义。命令默认在终端显示报告，也可以将同一份比较结果导出为 CSV、Markdown 或可离线打开的 HTML 报告。比较只读取结构元数据，不读取业务行，也不会修改源数据库；它不推测字段重命名，不生成未经验证的迁移 SQL。结构相同时会显示“两个数据库的表结构一致。”。
+`schema-compare` 并排比较两个 SQLite 文件中的表、字段、声明类型和索引，明确列出新增、删除及定义变化。字段差异会显示声明类型、非空约束、默认值、主键属性、生成列表达式和字段顺序；显式索引差异会显示唯一性、字段、排序规则及索引定义。命令默认比较全部表，也可重复使用 `--table 表名` 只核对指定表（表只存在于一侧时仍会显示新增或删除）。命令默认在终端显示报告，也可以将同一份比较结果导出为 CSV、Markdown 或可离线打开的 HTML 报告。比较只读取结构元数据，不读取业务行，也不会修改源数据库；它不推测字段重命名，不生成未经验证的迁移 SQL。结构相同时会显示“两个数据库的表结构一致。”。
 
 先用示例脚本生成两份真实 SQLite 文件。`customers` 表包含字段和索引变更，`retired_notes` 表会被删除，`invoices` 表会被新增：
 
@@ -479,7 +479,12 @@ sqlite-scout schema-compare "$demo_dir/before.sqlite" "$demo_dir/after.sqlite"
 sqlite-scout schema-compare "$demo_dir/before.sqlite" "$demo_dir/after.sqlite" \
   --csv "$demo_dir/schema-diff.csv" --html "$demo_dir/schema-diff.html" \
   --markdown "$demo_dir/schema-diff.md"
+sqlite-scout schema-compare "$demo_dir/before.sqlite" "$demo_dir/after.sqlite" \
+  --table customers --table invoices --markdown "$demo_dir/selected-schema-diff.md"
+cat "$demo_dir/schema-diff.md"
 ```
+
+第一条比较命令会在终端列出全部差异；第二条把报告写入文件，第三条只核对 `customers` 和 `invoices` 两张表。最后一条将 Markdown 报告打印到终端，也可以用常见 Markdown 阅读器打开该文件。
 
 第一条命令的终端输出示例（为便于阅读，数据库路径缩写为 `...`）：
 
@@ -535,7 +540,7 @@ python -m pip install playwright
 python scripts/smoke_schema_compare_browser.py
 ```
 
-`smoke_schema_diff.py` 会创建临时 SQLite 文件，通过已安装的 `sqlite-scout schema-compare` 控制台命令检查表与字段的新增、删除及变更、结构一致和数据库不可读时的中文提示，并验证源文件未改变。CLI/HTTP 脚本还会检查 CSV/HTML 报告和源文件哈希。单元测试覆盖网页上传比较及报告导出。Chromium 脚本会操作上传控件、切换变化类型筛选、核对字段前后值，并验证差异详情跳转和源文件只读保护。
+`smoke_schema_diff.py` 会创建带中文和空格标识符的临时 SQLite 文件，通过安装后的 `sqlite-scout schema-compare` 控制台命令检查表、字段属性和索引新增/删除/定义变化、指定表筛选、结构一致提示、Markdown 报告及错误提示，并验证输入文件字节内容未改变。CLI/HTTP 脚本还会检查 CSV/HTML 报告和源文件哈希。单元测试覆盖网页上传比较及报告导出。Chromium 脚本会操作上传控件、切换变化类型筛选、核对字段前后值，并验证差异详情跳转和源文件只读保护。
 
 ## 比较数据库结构和表数据
 
