@@ -237,6 +237,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="导出重复键、次数和完整组内原始行的 UTF-8 CSV",
     )
 
+    foreign_key_check = subparsers.add_parser(
+        "foreign-key-check",
+        help="检查已声明的外键失联记录并展开子表原始行",
+        description=(
+            "只读检查数据库已声明的外键，按全库或指定子表显示违规数量、"
+            "子字段与父字段映射、缺少的父键及失联原始行；不会自动修复数据。"
+        ),
+    )
+    foreign_key_check.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    foreign_key_check.add_argument("--table", metavar="表", help="只检查指定子表")
+
     catalog = subparsers.add_parser(
         "data-dictionary",
         aliases=["catalog", "schema-catalog", "dictionary"],
@@ -484,6 +495,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _duplicate_values(args)
         if args.command in {"duplicate-records", "duplicate-record", "重复记录"}:
             return _duplicate_records(args)
+        if args.command == "foreign-key-check":
+            return _foreign_key_check(args)
         if args.command in {"catalog", "schema-catalog", "data-dictionary", "dictionary"}:
             return _schema_catalog(args)
         if args.command in {"schema-map", "schema-report"}:
@@ -1583,6 +1596,74 @@ def _duplicate_json_value(value: object) -> object:
     if isinstance(value, bytes):
         return value.hex()
     raise TypeError(f"无法导出值：{value!r}")
+
+
+def _foreign_key_check(args: argparse.Namespace) -> int:
+    with SQLiteReader(args.database) as reader:
+        tables = reader.foreign_key_check(args.table)
+
+    print("外键完整性检查：仅检查数据库已声明的外键；数据库以只读方式打开。")
+    for table_result in tables:
+        print(f"\n表：{table_result['table']}")
+        foreign_keys = table_result["foreign_keys"]
+        if not foreign_keys:
+            print("未声明外键（无外键）。")
+            continue
+
+        summary_rows = []
+        for foreign_key in foreign_keys:
+            mappings = [
+                f"{column['child']} → {column['parent'] or '父表主键字段未知'}"
+                for column in foreign_key["columns"]
+            ]
+            summary_rows.append(
+                [
+                    foreign_key["id"],
+                    "、".join(mappings),
+                    foreign_key["parent"],
+                    len(foreign_key["violations"]),
+                ]
+            )
+        print(
+            format_table(
+                QueryResult(
+                    ["外键编号", "子字段 → 父字段", "父表", "违规数量"],
+                    summary_rows,
+                )
+            )
+        )
+
+        for foreign_key in foreign_keys:
+            columns = foreign_key["columns"]
+            violations = foreign_key["violations"]
+            if not violations:
+                print("  已声明外键，未发现违规。")
+                continue
+
+            for index, violation in enumerate(violations, start=1):
+                print(f"  失联记录 {index}：")
+                raw_row = violation["raw_row"]
+                if raw_row is None:
+                    print("    缺少的父表记录键：无法读取子表字段值。")
+                    print("    原始行：无法可靠定位；违规计数仍已保留。")
+                else:
+                    parent_key = {
+                        str(column["parent"]): raw_row.get(str(column["child"]))
+                        for column in columns
+                        if column["parent"] is not None
+                    }
+                    print(
+                        "    缺少的父表记录键："
+                        f"{foreign_key['parent']} "
+                        f"{json.dumps(parent_key, ensure_ascii=False, default=_duplicate_json_value)}"
+                    )
+                    print(
+                        "    原始行："
+                        f"{json.dumps(raw_row, ensure_ascii=False, default=_duplicate_json_value)}"
+                    )
+                if violation["location_note"] != "SQLite rowid":
+                    print(f"    定位说明：{violation['location_note']}。")
+    return 0
 
 
 def _query_notebook(args: argparse.Namespace) -> int:

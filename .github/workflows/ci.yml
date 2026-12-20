@@ -72,6 +72,7 @@ jobs:
             commands: |
               python scripts/smoke_sqlite_scout.py
               python scripts/smoke_installed_sqlite_query_export.py
+              python scripts/smoke_foreign_key_orphans.py
     steps:
       - uses: actions/checkout@v4
         with:

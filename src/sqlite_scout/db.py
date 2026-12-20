@@ -102,6 +102,166 @@ class SQLiteReader:
             for row in rows
         ]
 
+    def foreign_key_check(self, table: str | None = None) -> list[dict[str, Any]]:
+        """返回外键声明、违规计数及可定位的失联原始行。"""
+        tables = self.list_tables()
+        if table is not None:
+            row = self.connection.execute(
+                """SELECT name FROM sqlite_master
+                   WHERE type = 'table' AND name = ? COLLATE NOCASE
+                     AND name NOT GLOB 'sqlite_*'""",
+                (table,),
+            ).fetchone()
+            if row is None:
+                raise DatabaseError(f"找不到用户表：{table}")
+            tables = [str(row[0])]
+
+        specs: list[dict[str, Any]] = []
+        table_results = [{"table": name, "foreign_keys": []} for name in tables]
+        try:
+            for table_result in table_results:
+                child_table = str(table_result["table"])
+                rows = self.connection.execute(
+                    f"PRAGMA foreign_key_list({self._identifier(child_table)})"
+                ).fetchall()
+                grouped: dict[int, list[sqlite3.Row]] = {}
+                for row in rows:
+                    grouped.setdefault(int(row[0]), []).append(row)
+
+                for identifier, group in sorted(grouped.items()):
+                    group.sort(key=lambda row: int(row[1]))
+                    declared_parent = str(group[0][2])
+                    parent_row = self.connection.execute(
+                        """SELECT name FROM sqlite_master
+                           WHERE type = 'table' AND name = ? COLLATE NOCASE""",
+                        (declared_parent,),
+                    ).fetchone()
+                    parent_table = str(parent_row[0]) if parent_row else declared_parent
+                    parent_primary_key = [
+                        column["name"]
+                        for column in sorted(
+                            self.table_info(parent_table), key=lambda item: item["pk_order"]
+                        )
+                        if column["pk_order"] > 0
+                    ] if parent_row else []
+                    columns = []
+                    for row in group:
+                        sequence = int(row[1])
+                        parent_column = row[4]
+                        if parent_column is None and sequence < len(parent_primary_key):
+                            parent_column = parent_primary_key[sequence]
+                        columns.append(
+                            {
+                                "child": str(row[3]),
+                                "parent": None if parent_column is None else str(parent_column),
+                            }
+                        )
+                    spec = {
+                        "table": child_table,
+                        "id": identifier,
+                        "parent": parent_table,
+                        "columns": columns,
+                        "violations": [],
+                    }
+                    table_result["foreign_keys"].append(spec)
+                    specs.append(spec)
+
+            pragma = "PRAGMA foreign_key_check"
+            if table is not None:
+                pragma += f"({self._identifier(str(tables[0]))})"
+            violations = self.connection.execute(pragma).fetchall()
+        except sqlite3.Error as exc:
+            raise DatabaseError(f"检查外键失败：{exc}") from exc
+
+        specs_by_key = {
+            (str(spec["table"]), int(spec["id"])): spec for spec in specs
+        }
+        for row in violations:
+            key = (str(row[0]), int(row[3]))
+            spec = specs_by_key.get(key)
+            if spec is not None:
+                spec["violations"].append({"rowid": row[1]})
+
+        for spec in specs:
+            violation_rows = spec["violations"]
+            if not violation_rows:
+                continue
+            alias = self._rowid_alias(str(spec["table"]))
+            if alias is not None and all(item["rowid"] is not None for item in violation_rows):
+                for item in violation_rows:
+                    item["raw_row"] = self._row_by_rowid(str(spec["table"]), alias, item["rowid"])
+                    item["location_note"] = (
+                        "SQLite rowid" if item["raw_row"] is not None
+                        else "无法通过 rowid 读取该条原始行"
+                    )
+            else:
+                raw_rows = self._unmatched_foreign_key_rows(spec)
+                if raw_rows is not None and len(raw_rows) == len(violation_rows):
+                    for item, raw_row in zip(violation_rows, raw_rows):
+                        item["raw_row"] = raw_row
+                        item["location_note"] = "无法通过 rowid 定位；已按外键字段核验并展开原始行"
+                else:
+                    note = "无法可靠定位具体原始行；仍保留 SQLite 检出的违规计数"
+                    if raw_rows is not None:
+                        note += f"（外键字段核验得到 {len(raw_rows)} 行，与 SQLite 的 {len(violation_rows)} 条违规不一致）"
+                    for item in violation_rows:
+                        item["raw_row"] = None
+                        item["location_note"] = note
+
+        return table_results
+
+    def _rowid_alias(self, table: str) -> str | None:
+        columns = {str(column["name"]).casefold() for column in self.table_info(table)}
+        return next(
+            (name for name in ("rowid", "_rowid_", "oid") if name.casefold() not in columns),
+            None,
+        )
+
+    def _row_by_rowid(self, table: str, alias: str, rowid: Any) -> dict[str, Any] | None:
+        try:
+            cursor = self.connection.execute(
+                f"SELECT * FROM {self._identifier(table)} WHERE {self._identifier(alias)} = ?",
+                (rowid,),
+            )
+            row = cursor.fetchone()
+        except sqlite3.Error:
+            return None
+        if row is None:
+            return None
+        return {str(column[0]): row[index] for index, column in enumerate(cursor.description or [])}
+
+    def _unmatched_foreign_key_rows(self, foreign_key: dict[str, Any]) -> list[dict[str, Any]] | None:
+        parent_table = str(foreign_key["parent"])
+        columns = foreign_key["columns"]
+        if not columns or any(column["parent"] is None for column in columns):
+            return None
+        child_alias = "child_row"
+        parent_alias = "parent_row"
+        child_identifier = self._identifier(str(foreign_key["table"]))
+        parent_identifier = self._identifier(parent_table)
+        non_null = " AND ".join(
+            f"{child_alias}.{self._identifier(str(column['child']))} IS NOT NULL"
+            for column in columns
+        )
+        matches = " AND ".join(
+            f"{parent_alias}.{self._identifier(str(column['parent']))} = "
+            f"{child_alias}.{self._identifier(str(column['child']))}"
+            for column in columns
+        )
+        sql = (
+            f"SELECT {child_alias}.* FROM {child_identifier} AS {child_alias} "
+            f"WHERE {non_null} AND NOT EXISTS ("
+            f"SELECT 1 FROM {parent_identifier} AS {parent_alias} WHERE {matches})"
+        )
+        try:
+            cursor = self.connection.execute(sql)
+            return [
+                {str(column[0]): row[index] for index, column in enumerate(cursor.description or [])}
+                for row in cursor.fetchall()
+            ]
+        except sqlite3.Error:
+            return None
+
     def table_indexes(self, table: str) -> list[dict[str, Any]]:
         """读取索引键的声明顺序、属性和原始定义，不包含辅助存储列。"""
         name = self._identifier(table)

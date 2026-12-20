@@ -219,6 +219,39 @@ printf 'CSV 保存位置：%s\n' "$demo_dir/duplicate-records.csv"
 
 命令会返回重复组内的全部原始行。表声明了主键时，每行会附带非空主键列和值，复合主键会附带所有主键列；样例中的 `id` 可用于回到原表定位记录。没有显式主键，或声明的主键值中有 `NULL` 时，结果会提供定位说明，不会用 SQLite 隐式 `rowid` 伪造行 ID。CSV 的列为表名、重复键、出现次数和 JSON 格式的完整组内原始行。
 
+### 检查外键失联记录
+
+`foreign-key-check` 只检查 SQLite 数据库中已声明的外键，不会按字段名称推断关系。下面的命令会在临时目录用 Python 创建含组合外键的示例数据库，再运行正式 CLI；其中一条子记录引用不存在的父记录：
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-foreign-key-check.XXXXXX")"
+database="$demo_dir/projects.sqlite"
+python3 - "$database" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as connection:
+    connection.execute("PRAGMA foreign_keys = OFF")
+    connection.execute(
+        "CREATE TABLE projects (tenant_id INTEGER, code TEXT, PRIMARY KEY (tenant_id, code))"
+    )
+    connection.execute(
+        "CREATE TABLE tasks (id INTEGER PRIMARY KEY, tenant_id INTEGER, project_code TEXT, "
+        "FOREIGN KEY (tenant_id, project_code) REFERENCES projects (tenant_id, code))"
+    )
+    connection.execute("INSERT INTO projects VALUES (1, 'alpha')")
+    connection.executemany(
+        "INSERT INTO tasks VALUES (?, ?, ?)",
+        [(1, 1, "alpha"), (2, None, None), (3, None, "unused"), (4, 9, "missing")],
+    )
+PY
+
+sqlite-scout foreign-key-check "$database"
+sqlite-scout foreign-key-check "$database" --table tasks
+```
+
+组合外键要求字段组合匹配父表键；只要子记录的外键字段中有 `NULL`，该外键值就合法，不要求匹配父记录。示例中的两条空值记录不会报错，只有 `(9, 'missing')` 会被列为失联记录。可用 `--table TABLE` 只检查指定子表。对于没有 `rowid` 的 `WITHOUT ROWID` 表，SQLite 无法提供行号，结果会说明该行无法按 `rowid` 定位，不会伪造行 ID。命令以只读方式检查数据库，只报告问题，不会修复或改写数据。
+
 ## 分组汇总
 
 在表详情中打开“分组汇总”，选择一个或两个分组字段，再选择记录数、指定字段的非空计数、合计或平均值。结果可按列排序、复制生成的只读 SQL，并下载完整汇总 CSV。分组字段的 `NULL` 会作为独立分组显示；记录数统计全部行，非空计数、合计和平均值按 SQLite 规则忽略聚合字段中的 `NULL`。
