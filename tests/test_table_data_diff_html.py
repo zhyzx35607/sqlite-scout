@@ -59,6 +59,9 @@ class TableDataDiffHtmlTests(unittest.TestCase):
             )
             self.assertIsNotNone(report_data)
             payload_data = json.loads(report_data.group(1))
+            self.assertEqual(payload_data["before_count"], 5)
+            self.assertEqual(payload_data["after_count"], 5)
+            self.assertIn("比较键：", report)
             self.assertEqual(payload_data["change_type"], "修改")
             self.assertEqual(
                 {record["status"] for record in payload_data["records"]},

@@ -43,16 +43,17 @@ def compare_tables(
     keys: str | Sequence[str] | None = None,
     columns: str | Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """按两侧同名表显式声明的主键比较并返回数据差异。
+    """按主键或用户指定的匹配键比较两侧同名表并返回数据差异。
 
-    两表必须有相同且顺序一致的主键，并且字段名集合一致。传入的
-    ``keys`` 省略时自动使用声明主键，传入时必须按声明顺序完整列出该
-    主键。主键值不能为 NULL，但可以为空串，且每个主键元组须唯一。两侧字段
-    名集合及 SQLite 类型亲和性必须一致。未指定 ``columns`` 时，比较除
-    主键外的所有字段；指定时只比较所选字段。NULL 与空串始终作为不同值
-    处理。数据库以只读模式打开，比较过程不会更改源文件。
+    ``keys`` 省略时，两表必须有相同且顺序一致的声明主键；显式指定时，
+    可使用两侧共有的任意单字段或组合字段，无需声明主键。比较键不能含
+    NULL，但可以为空串，且每个键元组在各侧须唯一。两侧字段名集合及
+    SQLite 类型亲和性必须一致。未指定 ``columns`` 时，比较除匹配键外
+    的所有字段；指定时只比较所选字段。NULL 与空串始终作为不同值处理。
+    数据库以只读模式打开，比较过程不会更改源文件。
     """
     keys = _normalize_columns(keys)
+    key_label = "主键" if keys is None else "比较键"
     selected_columns = None if columns is None else _normalize_columns(columns)
     if not _valid_identifier(before_table):
         raise TableDataDiffError("请选择有效的变化前表名。")
@@ -83,35 +84,42 @@ def compare_tables(
             before_set, after_set = set(before_columns), set(after_columns)
             before_primary_key = _primary_key(before_info)
             after_primary_key = _primary_key(after_info)
-            if not before_primary_key or not after_primary_key:
-                missing_sides = []
-                if not before_primary_key:
-                    missing_sides.append("变化前")
-                if not after_primary_key:
-                    missing_sides.append("变化后")
-                raise TableDataDiffError(
-                    "表「"
-                    + before_table
-                    + "」的"
-                    + "和".join(missing_sides)
-                    + "数据库未声明主键；当前仅支持按显式主键比较，请重新选择比较表。"
-                )
-
-            if before_primary_key != after_primary_key:
-                raise TableDataDiffError(
-                    "两侧表的主键字段或复合主键顺序不一致；当前仅支持主键字段及顺序完全一致的表。"
-                    f"变化前主键：{_format_columns(before_primary_key)}；"
-                    f"变化后主键：{_format_columns(after_primary_key)}。"
-                )
             if keys is None:
+                if not before_primary_key or not after_primary_key:
+                    missing_sides = []
+                    if not before_primary_key:
+                        missing_sides.append("变化前")
+                    if not after_primary_key:
+                        missing_sides.append("变化后")
+                    raise TableDataDiffError(
+                        "表「"
+                        + before_table
+                        + "」的"
+                        + "和".join(missing_sides)
+                        + "数据库未声明主键；请使用 --key 指定两侧共有、非 NULL 且唯一的单字段或组合字段。"
+                    )
+                if before_primary_key != after_primary_key:
+                    raise TableDataDiffError(
+                        f"表「{before_table}」的两侧主键字段或复合主键顺序不一致，无法自动选择比较键；"
+                        "请使用 --key 指定两侧共有、非 NULL 且唯一的字段。"
+                        f"变化前主键：{_format_columns(before_primary_key)}；"
+                        f"变化后主键：{_format_columns(after_primary_key)}。"
+                    )
                 keys = before_primary_key
             elif not keys:
-                raise TableDataDiffError("比较键不能为空；省略 keys 时将自动使用显式主键。")
-            elif keys != before_primary_key:
+                raise TableDataDiffError("比较键不能为空；请使用 --key 指定字段，或省略以自动使用两侧一致的声明主键。")
+
+            missing_keys = []
+            for side, table, names in (
+                ("变化前", before_table, before_set),
+                ("变化后", after_table, after_set),
+            ):
+                missing = [name for name in keys if name not in names]
+                if missing:
+                    missing_keys.append(f"{side}表「{table}」缺少比较键字段：{_format_columns(missing)}")
+            if missing_keys:
                 raise TableDataDiffError(
-                    "比较键必须完整且按顺序等于两侧表显式声明的主键；"
-                    f"当前主键为：{_format_columns(before_primary_key)}。"
-                    "当前不支持使用其他唯一字段或主键子集匹配。"
+                    "；".join(missing_keys) + "；请使用 --key 指定两侧共有的字段。"
                 )
 
             before_only = [name for name in before_columns if name not in after_set]
@@ -142,15 +150,15 @@ def compare_tables(
                         f"{name}（变化前 {before_type or '未声明'}，"
                         f"变化后 {after_type or '未声明'}）"
                     )
-                    if name in before_primary_key:
+                    if name in keys:
                         incompatible_key_types.append(detail)
                     else:
                         incompatible_types.append(detail)
             if incompatible_key_types:
                 raise TableDataDiffError(
-                    "两侧表的主键字段类型亲和性不兼容；"
-                    "当前仅支持主键字段的 SQLite 类型亲和性一致。"
-                    + "不兼容主键字段："
+                    f"两侧表的{key_label}字段类型亲和性不兼容；"
+                    f"当前仅支持{key_label}字段的 SQLite 类型亲和性一致。"
+                    + f"不兼容{key_label}字段："
                     + "、".join(incompatible_key_types)
                     + "。"
                 )
@@ -190,6 +198,8 @@ def compare_tables(
                 "after": str(after_reader.path),
                 "before_table": before_table,
                 "after_table": after_table,
+                "before_count": len(before_rows),
+                "after_count": len(after_rows),
                 "key_columns": keys,
                 "common_columns": common_columns,
                 "compare_columns": compared,
@@ -254,14 +264,23 @@ def _index_rows(
         value = tuple(row[name] for name in keys)
         if any(item is None for item in value):
             raise TableDataDiffError(
-                f"{side}表「{table}」存在 NULL 主键值，无法唯一对应记录；请补全主键值。"
+                f"{side}表「{table}」的比较键存在 NULL 值（{_format_key_value(keys, value)}），"
+                "无法唯一对应记录；请补全键值或使用 --key 选择其他字段。"
             )
         if value in indexed:
             raise TableDataDiffError(
-                f"{side}表「{table}」存在重复的主键值，无法唯一对应记录；请检查主键数据。"
+                f"{side}表「{table}」存在重复的比较键值（{_format_key_value(keys, value)}），"
+                "无法唯一对应记录；请检查键值或使用 --key 选择其他字段。"
             )
         indexed[value] = row
     return indexed
+
+
+def _format_key_value(keys: list[str], value: tuple[Any, ...]) -> str:
+    return "、".join(
+        f"{name}={item!r}" if item is not None else f"{name}=NULL"
+        for name, item in zip(keys, value)
+    )
 
 
 def _diff_rows(

@@ -21,6 +21,8 @@ def render_html(
         "after": str(result["after"]),
         "before_table": str(result["before_table"]),
         "after_table": str(result["after_table"]),
+        "before_count": result["before_count"],
+        "after_count": result["after_count"],
         "key_columns": list(result["key_columns"]),
         "compare_columns": list(result.get("compare_columns", result["common_columns"])),
         "counts": dict(result["counts"]),
@@ -150,12 +152,12 @@ _DOCUMENT = """<!doctype html>
       <h1>表数据差异报告</h1>
       <p class="muted">报告文件可离线打开；筛选和搜索仅在本地浏览器中执行。</p>
       <div class="sources">
-        <div class="source"><strong>变化前数据库</strong><div id="before-source" class="source-path"></div></div>
-        <div class="source"><strong>变化后数据库</strong><div id="after-source" class="source-path"></div></div>
+        <div class="source"><strong>变化前数据库</strong><div id="before-source" class="source-path"></div><div id="before-count" class="muted"></div></div>
+        <div class="source"><strong>变化后数据库</strong><div id="after-source" class="source-path"></div><div id="after-count" class="muted"></div></div>
       </div>
       <div class="metadata">
         <span>比较表：<strong id="table-label"></strong></span>
-        <span>主键：<strong id="key-label"></strong></span>
+        <span>比较键：<strong id="key-label"></strong></span>
         <span>参与比较字段：<strong id="column-label"></strong></span>
       </div>
       <div id="counts" class="counts"></div>
@@ -166,8 +168,8 @@ _DOCUMENT = """<!doctype html>
         <label>差异类型
           <select id="category-filter"><option value="全部">全部</option><option value="新增">新增</option><option value="删除">删除</option><option value="修改">修改</option></select>
         </label>
-        <label class="search">搜索主键字段或值
-          <input id="key-search" type="search" placeholder="输入主键字段名或值">
+        <label class="search">搜索比较键字段或值
+          <input id="key-search" type="search" placeholder="输入比较键字段名或值">
         </label>
       </div>
       <p id="result-count" class="muted"></p>
@@ -290,6 +292,8 @@ _DOCUMENT = """<!doctype html>
       };
       document.getElementById("before-source").textContent = report.before;
       document.getElementById("after-source").textContent = report.after;
+      document.getElementById("before-count").textContent = `记录总数：${report.before_count}`;
+      document.getElementById("after-count").textContent = `记录总数：${report.after_count}`;
       document.getElementById("table-label").textContent = report.before_table === report.after_table
         ? report.before_table : `${report.before_table} → ${report.after_table}`;
       document.getElementById("key-label").textContent = report.key_columns.join("、");
