@@ -180,11 +180,12 @@ sqlite-scout duplicate-values examples/data_profile/orders.sqlite --table orders
 
 ### 检查重复记录
 
-要查找指定字段组合完全相同的重复记录，可使用 `duplicate-records`。下面会在临时目录创建一份小型联系人数据库，再按 `email` 和 `region` 两个字段查找重复组：
+`duplicate-records` 用一个或多个字段组合分组，输出重复键、出现次数和每个重复组的全部原始行。下面是一段可以直接复制执行的完整示例。它会先在临时目录创建联系人样例库，再调用已安装的正式 `sqlite-scout duplicate-records` 命令，并把同一结果导出为 CSV：
 
 ```bash
 demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-duplicate-records.XXXXXX")"
-python3 - "$demo_dir/contacts.sqlite" <<'PY'
+database="$demo_dir/contacts.sqlite"
+python3 - "$database" <<'PY'
 import sqlite3
 import sys
 
@@ -204,11 +205,15 @@ with sqlite3.connect(sys.argv[1]) as connection:
     )
 PY
 
-sqlite-scout duplicate-records "$demo_dir/contacts.sqlite" --table contacts \
-  --column email --column region
+sqlite-scout duplicate-records "$database" \
+  --table contacts \
+  --column email \
+  --column region \
+  --csv "$demo_dir/duplicate-records.csv"
+printf 'CSV 保存位置：%s\n' "$demo_dir/duplicate-records.csv"
 ```
 
-每个字段参数指定一个分组字段，可重复指定；命令列出重复组及其原始行，并优先给出非空主键值，方便回到表中定位记录。若表没有可靠的显式主键，命令会明确说明无法可靠定位，不会伪造行 ID。文本按 SQLite `BINARY` 规则比较，因此 `lin@example.test` 和 `LIN@example.test` 分属不同组；分组字段中的多个 `NULL` 会归为同一组。
+这个样例会找到两组重复记录：`lin@example.test` 与 `上海` 的组合，以及 `NULL` 与 `杭州` 的组合。每个 `--column` 参数指定一个分组字段，可以重复指定多个字段。文本按 SQLite `BINARY` 规则比较，所以 `lin@example.test` 和 `LIN@example.test` 分属不同组；多个 `NULL` 会归为同一组。样例表声明了 `id` 主键，输出会带上主键值，方便回到表中定位原始记录。没有可靠显式主键时，命令会明确说明无法可靠定位，并且不会伪造行 ID。CSV 列为表名、重复键、出现次数和 JSON 格式的完整组内原始行。
 
 ## 分组汇总
 
