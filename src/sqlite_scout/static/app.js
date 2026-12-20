@@ -79,6 +79,8 @@
   let summarySort = { column: -1, direction: 1 };
   let latestDuplicateValuesRequest = 0;
   let latestDuplicateColumnsRequest = 0;
+  let profileFields = [];
+  let latestProfileRequest = 0;
 
   const escapeHtml = (value) => {
     const node = document.createElement("span");
@@ -277,70 +279,84 @@
   };
 
   const renderProfile = (payload) => {
-    const columns = payload.columns || [];
-    const rows = columns.map((column) => {
-      const observedTypes = (column.observed_types || []).join("、") || "—";
-      const commonValues = (column.common_values || []).map((item) =>
-        `${valueText(item.value)}（${item.count}）`
-      ).join("、") || "—";
-      const nullPercent = (Number(column.null_ratio || 0) * 100).toFixed(1);
-      const minValue = column.min_value == null ? "—" : valueText(column.min_value);
-      const maxValue = column.max_value == null ? "—" : valueText(column.max_value);
-      return `<tr data-profile-field="${escapeAttribute(column.name)}">
-        <td>${escapeHtml(column.name)}</td>
-        <td>${escapeHtml(column.type || "未声明")}</td>
-        <td>${escapeHtml(observedTypes)}</td>
-        <td>${escapeHtml(column.null_count)}</td>
-        <td>${nullPercent}%</td>
-        <td>${escapeHtml(column.unique_count)}</td>
-        <td>${escapeHtml(minValue)}</td>
-        <td>${escapeHtml(maxValue)}</td>
-        <td>${escapeHtml(commonValues)}</td>
-      </tr>`;
-    }).join("");
-    const emptyRow = columns.length
-      ? '<tr id="profile-no-match" class="hidden"><td class="empty" colspan="9">没有匹配的字段。</td></tr>'
-      : '<tr><td class="empty" colspan="9">该表没有字段。</td></tr>';
-    $("#profile-table tbody").innerHTML = rows + emptyRow;
+    const column = (payload.columns || [])[0];
+    if (!column) {
+      $("#profile-results").innerHTML = '<div class="result-placeholder">没有可显示的字段分析结果。</div>';
+      return;
+    }
+    const emptyTable = Number(payload.row_count) === 0;
+    const commonValues = (column.common_values || []).map((item) =>
+      `<li><span>${escapeHtml(item.value === "" ? '""（空字符串）' : valueText(item.value))}</span><small>${escapeHtml(item.storage_type || "未知类型")} · ${escapeHtml(item.count)} 次</small></li>`
+    ).join("");
+    const nullPercent = (Number(column.null_ratio || 0) * 100).toFixed(1);
+    const observedTypes = (column.observed_types || []).join("、") || "—";
+    const minValue = column.min_value == null ? "—" : valueText(column.min_value);
+    const maxValue = column.max_value == null ? "—" : valueText(column.max_value);
+    const values = commonValues
+      ? `<ol class="profile-values">${commonValues}</ol>`
+      : `<span class="profile-no-values">${emptyTable ? "空表没有可统计值。" : "该字段没有非空值。"}</span>`;
     $("#profile-row-count").textContent = `共 ${payload.row_count} 行`;
-    $("#profile-search").value = "";
+    $("#profile-results").innerHTML = `${emptyTable ? '<p class="profile-empty-table">该表为空，以下计数均为 0。</p>' : ""}
+      <div class="data-wrap"><table id="profile-table" class="data-table profile-table">
+        <thead><tr><th>字段</th><th>声明类型</th><th>实际类型</th><th>行数</th><th>空值数（NULL）</th><th>空值比例（NULL）</th><th>非空值数</th><th>非空唯一值数</th><th>最小值</th><th>最大值</th><th>出现次数最高的值</th></tr></thead>
+        <tbody><tr data-profile-field="${escapeAttribute(column.name)}">
+          <td>${escapeHtml(column.name)}</td>
+          <td>${escapeHtml(column.type || "未声明")}</td>
+          <td>${escapeHtml(observedTypes)}</td>
+          <td>${escapeHtml(payload.row_count)}</td>
+          <td>${escapeHtml(column.null_count)}</td>
+          <td>${nullPercent}%</td>
+          <td>${escapeHtml(column.non_null_count)}</td>
+          <td>${escapeHtml(column.unique_count)}</td>
+          <td>${escapeHtml(minValue)}</td>
+          <td>${escapeHtml(maxValue)}</td>
+          <td>${values}</td>
+        </tr></tbody>
+      </table></div>`;
   };
 
-  const loadProfile = async () => {
+  const openProfile = () => {
     if (!activeTable) return;
-    const table = activeTable;
     const openButton = $("#open-profile");
     if (openButton.hidden) return;
     profilePanel.classList.remove("hidden");
-    $("#profile-table tbody").innerHTML = '<tr><td class="empty" colspan="9">正在分析字段…</td></tr>';
-    $("#profile-search").value = "";
+    if (!profileFields.length) {
+      $("#profile-results").innerHTML = '<div class="result-placeholder">该表没有可分析的字段。</div>';
+      $("#profile-row-count").textContent = "";
+      $("#profile-column").disabled = true;
+      $("#analyze-profile").disabled = true;
+    }
+    profilePanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const loadProfile = async () => {
+    if (!activeTable || !profileFields.length) return;
+    const table = activeTable;
+    const column = $("#profile-column").value;
+    const top = $("#profile-top").value;
+    const profileRequest = ++latestProfileRequest;
+    $("#profile-results").innerHTML = '<div class="result-placeholder">正在分析字段…</div>';
+    $("#profile-row-count").textContent = "";
     showNotice("正在分析字段…");
     try {
-      const response = await fetch(`/api/profile?table=${encodeURIComponent(table)}`);
+      const params = new URLSearchParams({ table, column, top });
+      const response = await fetch(`/api/profile?${params}`);
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "字段分析失败");
-      if (activeTable !== table) return;
+      if (activeTable !== table || profileRequest !== latestProfileRequest) return;
       renderProfile(payload);
       showNotice("字段分析已完成。", "success");
-      profilePanel.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
-      if (activeTable !== table) return;
-      profilePanel.classList.add("hidden");
+      if (activeTable !== table || profileRequest !== latestProfileRequest) return;
+      $("#profile-results").innerHTML = `<div class="result-placeholder error">${escapeHtml(error.message)}</div>`;
       showNotice(error.message, "error");
     }
   };
 
-  const filterProfileFields = () => {
-    const needle = $("#profile-search").value.trim().toLowerCase();
-    const rows = [...$("#profile-table tbody").querySelectorAll("tr[data-profile-field]")];
-    let visible = 0;
-    rows.forEach((row) => {
-      const matches = row.dataset.profileField.toLowerCase().includes(needle);
-      row.hidden = !matches;
-      if (matches) visible += 1;
-    });
-    const noMatch = $("#profile-no-match");
-    if (noMatch) noMatch.classList.toggle("hidden", visible > 0 || !needle);
+  const resetProfile = (message = "选择字段并运行分析。") => {
+    latestProfileRequest += 1;
+    $("#profile-row-count").textContent = "";
+    $("#profile-results").innerHTML = `<div class="result-placeholder">${escapeHtml(message)}</div>`;
   };
 
   const duplicateValuesPlaceholder = (message = "选择表和字段后生成重复值结果。") => {
@@ -615,9 +631,11 @@
     if (tableChanged) {
       groupSummaryPanel.classList.add("hidden");
       profilePanel.classList.add("hidden");
-      $("#profile-table tbody").innerHTML = '<tr><td class="empty" colspan="9">选择字段分析以生成概览。</td></tr>';
-      $("#profile-row-count").textContent = "";
-      $("#profile-search").value = "";
+      profileFields = [];
+      $("#profile-column").innerHTML = '<option value="">正在读取字段…</option>';
+      $("#profile-column").disabled = true;
+      $("#analyze-profile").disabled = true;
+      resetProfile();
       $("#table-search-keyword").value = "";
     }
     activeTable = table;
@@ -638,7 +656,19 @@
       ]);
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "读取表失败");
+      if (activeTable !== table) return;
       activeForeignKeys = foreignKeys;
+      if (tableChanged) {
+        profileFields = (payload.fields || []).map((field) => field.name);
+        $("#profile-column").innerHTML = profileFields.length
+          ? profileFields.map((field) => `<option value="${escapeAttribute(field)}">${escapeHtml(field)}</option>`).join("")
+          : '<option value="">该表没有字段</option>';
+        $("#profile-column").disabled = profileFields.length === 0;
+        $("#analyze-profile").disabled = profileFields.length === 0;
+        if (!profileFields.length && !profilePanel.classList.contains("hidden")) {
+          $("#profile-results").innerHTML = '<div class="result-placeholder">该表没有可分析的字段。</div>';
+        }
+      }
       renderSchema(payload.fields);
       configureRowFilter(payload.columns || (payload.fields || []).map((field) => field.name), tableChanged);
       $("#filter-sql").classList.add("hidden");
@@ -2605,9 +2635,11 @@
     groupSummaryPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   });
   $("#close-group-summary").addEventListener("click", () => groupSummaryPanel.classList.add("hidden"));
-  $("#open-profile").addEventListener("click", loadProfile);
+  $("#open-profile").addEventListener("click", openProfile);
   $("#close-profile").addEventListener("click", () => profilePanel.classList.add("hidden"));
-  $("#profile-search").addEventListener("input", filterProfileFields);
+  $("#analyze-profile").addEventListener("click", loadProfile);
+  $("#profile-column").addEventListener("change", () => resetProfile());
+  $("#profile-top").addEventListener("input", () => resetProfile());
   $("#download-profile").addEventListener("click", async () => {
     if (!activeTable || $("#open-profile").hidden) return;
     try {

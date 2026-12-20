@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 from urllib.error import URLError
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 
 
@@ -300,12 +301,18 @@ def main() -> int:
                         console_errors: list[str] = []
                         page_errors: list[str] = []
                         server_errors: list[tuple[int, str]] = []
+                        profile_requests: list[str] = []
                         page.on(
                             "console",
                             lambda message: console_errors.append(message.text)
                             if message.type == "error" else None,
                         )
                         page.on("pageerror", lambda error: page_errors.append(str(error)))
+                        page.on(
+                            "request",
+                            lambda request: profile_requests.append(request.url)
+                            if urlsplit(request.url).path.startswith("/api/profile") else None,
+                        )
                         page.on(
                             "response",
                             lambda response: server_errors.append((response.status, response.url))
@@ -317,22 +324,77 @@ def main() -> int:
                             "document.querySelector('#table-title').textContent === 'stats_fixture'"
                         )
                         page.locator("#open-profile").click()
-                        page.locator('#profile-table tbody tr[data-profile-field="amount"]').wait_for()
-                        assert page.locator("#profile-row-count").inner_text() == "共 7 行"
+                        page.locator("#profile-column:not([disabled])").wait_for()
+                        page.wait_for_load_state("networkidle")
+                        assert profile_requests == [], profile_requests
+                        assert page.locator("#profile-table").count() == 0
+                        assert page.locator("#profile-top").input_value() == "10"
+                        assert page.locator("#profile-column option").evaluate_all(
+                            "options => options.map(option => option.value)"
+                        ) == ["id", "category", "amount"]
 
-                        displayed_rows = page.locator(
-                            "#profile-table tbody tr[data-profile-field]"
-                        ).evaluate_all(
-                            "rows => rows.map(row => [...row.cells].map(cell => cell.innerText.trim()))"
+                        expected_fields = {
+                            "id": (
+                                ["id", "INTEGER", "integer", "7", "0", "0.0%", "7", "7", "1", "7"],
+                                [str(value) for value in range(1, 8)],
+                                ["integer · 1 次"] * 7,
+                            ),
+                            "category": (
+                                ["category", "TEXT", "text", "7", "2", "28.6%", "5", "2", "—", "—"],
+                                ["alpha", "beta"],
+                                ["text · 3 次", "text · 2 次"],
+                            ),
+                            "amount": (
+                                ["amount", "INTEGER", "integer", "7", "2", "28.6%", "5", "3", "10", "40"],
+                                ["10", "30", "40"],
+                                ["integer · 2 次", "integer · 2 次", "integer · 1 次"],
+                            ),
+                        }
+                        for field, (expected_cells, expected_values, expected_counts) in expected_fields.items():
+                            page.locator("#profile-column").select_option(field)
+                            assert page.locator("#profile-table").count() == 0
+                            request_count = len(profile_requests)
+                            page.wait_for_load_state("networkidle")
+                            assert len(profile_requests) == request_count
+                            with page.expect_response(
+                                lambda response: urlsplit(response.url).path == "/api/profile"
+                            ) as profile_response:
+                                page.locator("#analyze-profile").click()
+                            assert profile_response.value.status == 200
+                            assert parse_qs(urlsplit(profile_response.value.url).query) == {
+                                "table": [TABLE], "column": [field], "top": ["10"],
+                            }
+                            payload = profile_response.value.json()
+                            assert payload["row_count"] == 7
+                            assert [column["name"] for column in payload["columns"]] == [field]
+                            row = page.locator(f'#profile-table tbody tr[data-profile-field="{field}"]')
+                            row.wait_for()
+                            assert page.locator("#profile-table tbody tr[data-profile-field]").count() == 1
+                            assert page.locator("#profile-row-count").inner_text() == "共 7 行"
+                            displayed_cells = row.evaluate(
+                                "row => [...row.cells].slice(0, 10).map(cell => cell.innerText.trim())"
+                            )
+                            assert displayed_cells == expected_cells, displayed_cells
+                            assert row.locator(".profile-values li > span").all_text_contents() == expected_values
+                            assert row.locator(".profile-values li > small").all_text_contents() == expected_counts
+
+                        request_count = len(profile_requests)
+                        page.locator("#profile-top").fill("1")
+                        assert page.locator("#profile-table").count() == 0
+                        page.wait_for_load_state("networkidle")
+                        assert len(profile_requests) == request_count
+                        with page.expect_response(
+                            lambda response: urlsplit(response.url).path == "/api/profile"
+                        ) as limited_response:
+                            page.locator("#analyze-profile").click()
+                        assert limited_response.value.status == 200
+                        limited_column = limited_response.value.json()["columns"][0]
+                        assert limited_column["common_values"] == payload["columns"][0]["common_values"][:1]
+                        for key in ("null_count", "null_ratio", "non_null_count", "unique_count"):
+                            assert limited_column[key] == payload["columns"][0][key]
+                        page.wait_for_function(
+                            "document.querySelectorAll('#profile-table .profile-values li').length === 1"
                         )
-                        assert displayed_rows == [
-                            ["id", "INTEGER", "integer", "0", "0.0%", "7", "1", "7", "—"],
-                            [
-                                "category", "TEXT", "text", "2", "28.6%", "2", "—", "—",
-                                "alpha（3）、beta（2）",
-                            ],
-                            ["amount", "INTEGER", "integer", "2", "28.6%", "3", "10", "40", "—"],
-                        ], displayed_rows
                         field_screenshot = field_screenshot.resolve()
                         save_screenshot(
                             page,

@@ -1,0 +1,102 @@
+$ sqlite-scout column-profile <fixture.sqlite> --table profile_values --column value
+exit=0
+表：profile_values，总行数：12
+统计范围：指定字段精确统计（所在表共 12 行）；--top 10 仅限制常见值的展示数量，不抽样。
+字段    | 非空数 | 空值数（NULL） | 空值比例  | 非空唯一值数 | 常见值（值及出现次数）                                                 
+------+-----+-----------+-------+--------+-------------------------------------------------------------
+value | 11  | 1         | 8.33% | 8      | 文本 "alpha"（2 次）、文本 "beta"（2 次）、文本 "华东"（2 次）、整数 0（1 次）、''（空字符
+
+$ sqlite-scout column-profile <fixture.sqlite> --table profile_values --column value --top 1
+exit=0
+表：profile_values，总行数：12
+统计范围：指定字段精确统计（所在表共 12 行）；--top 1 仅限制常见值的展示数量，不抽样。
+字段    | 非空数 | 空值数（NULL） | 空值比例  | 非空唯一值数 | 常见值（值及出现次数）    
+------+-----+-----------+-------+--------+----------------
+value | 11  | 1         | 8.33% | 8      | 文本 "alpha"（2 次）
+
+$ sqlite-scout column-profile <fixture.sqlite> --table profile_values --column value --top 3
+exit=0
+表：profile_values，总行数：12
+统计范围：指定字段精确统计（所在表共 12 行）；--top 3 仅限制常见值的展示数量，不抽样。
+字段    | 非空数 | 空值数（NULL） | 空值比例  | 非空唯一值数 | 常见值（值及出现次数）                                
+------+-----+-----------+-------+--------+--------------------------------------------
+value | 11  | 1         | 8.33% | 8      | 文本 "alpha"（2 次）、文本 "beta"（2 次）、文本 "华东"（2 次）
+
+$ sqlite-scout column-profile <fixture.sqlite> --table profile_values --column category --top 3
+exit=0
+表：profile_values，总行数：12
+统计范围：指定字段精确统计（所在表共 12 行）；--top 3 仅限制常见值的展示数量，不抽样。
+字段       | 非空数 | 空值数（NULL） | 空值比例  | 非空唯一值数 | 常见值（值及出现次数）                    
+---------+-----+-----------+-------+--------+--------------------------------
+category | 12  | 0         | 0.00% | 2      | 文本 "south"（8 次）、文本 "north"（4 次）
+
+$ sqlite-scout column-profile <fixture.sqlite> --table ranked_profile --column value
+exit=0
+表：ranked_profile，总行数：92
+统计范围：指定字段精确统计（所在表共 92 行）；--top 10 仅限制常见值的展示数量，不抽样。
+字段    | 非空数 | 空值数（NULL） | 空值比例  | 非空唯一值数 | 常见值（值及出现次数）                                                 
+------+-----+-----------+-------+--------+-------------------------------------------------------------
+value | 91  | 1         | 1.09% | 13     | 文本 "rank-01"（13 次）、文本 "rank-02"（12 次）、文本 "rank-03"（11 次）、文本 
+
+$ sqlite-scout column-profile <fixture.sqlite> --table ranked_profile --column value --top 3
+exit=0
+表：ranked_profile，总行数：92
+统计范围：指定字段精确统计（所在表共 92 行）；--top 3 仅限制常见值的展示数量，不抽样。
+字段    | 非空数 | 空值数（NULL） | 空值比例  | 非空唯一值数 | 常见值（值及出现次数）                                             
+------+-----+-----------+-------+--------+---------------------------------------------------------
+value | 91  | 1         | 1.09% | 13     | 文本 "rank-01"（13 次）、文本 "rank-02"（12 次）、文本 "rank-03"（11 次）
+
+$ sqlite-scout column-profile <fixture.sqlite> --table empty_profile --column value
+exit=0
+表：empty_profile，总行数：0
+数据表为空；空值比例按 0.00% 展示。
+统计范围：指定字段精确统计（所在表共 0 行）；--top 10 仅限制常见值的展示数量，不抽样。
+字段    | 非空数 | 空值数（NULL） | 空值比例  | 非空唯一值数 | 常见值（值及出现次数）
+------+-----+-----------+-------+--------+------------
+value | 0   | 0         | 0.00% | 0      | —          
+
+$ sqlite-scout column-profile --help
+exit=0
+用法： sqlite-scout column-profile [-h] --table 表 --column 字段 [--top 数量] 数据库
+
+精确统计指定表和字段的总行数、非空数、空值数、空值比例、非空唯一值数及常见值；不抽样、不修改数据库。
+
+位置参数：
+  数据库          SQLite 数据库路径
+
+选项：
+  -h, --help   显示此帮助信息并退出
+  --table 表    要分析的表名
+  --column 字段  要分析的字段名
+  --top 数量     显示的常见值数量（默认：10；只限制展示，不限制统计范围）
+
+$ sqlite-scout column-profile <fixture.sqlite> --table missing_profile --column value
+exit=2
+错误：找不到数据表：missing_profile
+
+$ sqlite-scout column-profile <fixture.sqlite> --table profile_values --column missing_value
+exit=2
+错误：找不到字段：missing_value（数据表：profile_values）
+
+$ sqlite-scout column-profile <fixture.sqlite> --table profile_values
+exit=2
+用法： sqlite-scout column-profile [-h] --table 表 --column 字段 [--top 数量] 数据库
+sqlite-scout column-profile: 错误：the following arguments are required: --column
+
+$ sqlite-scout column-profile <fixture.sqlite> --column value
+exit=2
+用法： sqlite-scout column-profile [-h] --table 表 --column 字段 [--top 数量] 数据库
+sqlite-scout column-profile: 错误：the following arguments are required: --table
+
+$ sqlite-scout column-profile <fixture.sqlite> --table profile_values --column value --top 0
+exit=2
+错误：top 必须是正整数
+
+$ sqlite-scout column-profile <fixture.sqlite> --table profile_values --column value --top -1
+exit=2
+错误：top 必须是正整数
+
+$ sqlite-scout column-profile <fixture.sqlite> --table profile_values --column value --top invalid
+exit=2
+用法： sqlite-scout column-profile [-h] --table 表 --column 字段 [--top 数量] 数据库
+sqlite-scout column-profile: 错误：argument --top: invalid int value: 'invalid'

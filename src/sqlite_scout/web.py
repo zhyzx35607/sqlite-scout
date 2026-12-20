@@ -37,7 +37,7 @@ from .query_notebook import QueryNotebookStore
 from .query_bookmarks import QueryBookmarkStore
 from .relationship_diagram import _name_key
 from .saved_table_views import SavedTableViewsStore
-from .data_profile import profile_table
+from .data_profile import profile_columns, profile_table
 from .duplicate_values import find_duplicate_values
 from .schema_diagram import build_diagram
 from .schema_diagram.render import render_html as render_schema_diagram_html
@@ -838,20 +838,65 @@ def create_app(db_path: str | Path) -> Flask:
         table = table or request.args.get("table", "")
         try:
             with _connect(database) as connection:
-                payload = profile_table(connection, table)
-            payload["columns"] = [
-                {
-                    **column,
-                    "min_value": _json_value(column.get("min_value")),
-                    "max_value": _json_value(column.get("max_value")),
-                    "common_values": [
-                        {**item, "value": _json_value(item.get("value"))}
-                        for item in column.get("common_values", [])
-                    ],
-                }
-                for column in payload["columns"]
-            ]
-        except (KeyError, ValueError, sqlite3.Error) as exc:
+                if "column" in request.args:
+                    try:
+                        top = int(request.args.get("top", "10"))
+                    except ValueError as exc:
+                        raise ValueError("top 必须是正整数") from exc
+                    connection.execute("BEGIN")
+                    payload = profile_columns(connection, table, columns=[request.args.get("column", "")], top=top)
+                    declared_types = {
+                        str(field[1]): str(field[2] or "")
+                        for field in connection.execute(f"PRAGMA main.table_xinfo({_identifier(table)})")
+                    }
+                    for column in payload["columns"]:
+                        quoted_column = _identifier(column["name"])
+                        details = connection.execute(
+                            f"""SELECT
+                                    MIN(CASE WHEN typeof({quoted_column}) IN ('integer', 'real') THEN {quoted_column} END),
+                                    MAX(CASE WHEN typeof({quoted_column}) IN ('integer', 'real') THEN {quoted_column} END),
+                                    MAX(typeof({quoted_column}) = 'integer'),
+                                    MAX(typeof({quoted_column}) = 'real'),
+                                    MAX(typeof({quoted_column}) = 'text'),
+                                    MAX(typeof({quoted_column}) = 'blob')
+                                FROM main.{_identifier(table)}"""
+                        ).fetchone()
+                        column.update({
+                            "type": declared_types[column["name"]] or "未声明",
+                            "declared_type": declared_types[column["name"]] or None,
+                            "observed_types": [
+                                storage_type
+                                for index, storage_type in enumerate(("integer", "real", "text", "blob"), start=2)
+                                if details[index]
+                            ],
+                            "min_value": _json_value(details[0]),
+                            "max_value": _json_value(details[1]),
+                        })
+                    payload["columns"] = [
+                        {
+                            **column,
+                            "common_values": [
+                                {**item, "value": _json_value(item.get("value"))}
+                                for item in column.get("common_values", [])
+                            ],
+                        }
+                        for column in payload["columns"]
+                    ]
+                else:
+                    payload = profile_table(connection, table)
+                    payload["columns"] = [
+                        {
+                            **column,
+                            "min_value": _json_value(column.get("min_value")),
+                            "max_value": _json_value(column.get("max_value")),
+                            "common_values": [
+                                {**item, "value": _json_value(item.get("value"))}
+                                for item in column.get("common_values", [])
+                            ],
+                        }
+                        for column in payload["columns"]
+                    ]
+        except (KeyError, ValueError, OverflowError, sqlite3.Error) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(payload)
 

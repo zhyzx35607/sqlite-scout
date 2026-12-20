@@ -51,7 +51,7 @@ sqlite-scout open /path/to/your.sqlite
 - 从“表数据差异”选择两份数据库中的表，以单列或组合键比较新增、删除及字段修改，筛选差异类型并导出 CSV；
 - 按字段筛选空值或指定值，并将当前筛选结果导出为 CSV；
 - 在表详情中按等于、包含、数值范围、日期文本范围及空值筛选记录，多个条件取交集；
-- 在表详情页查看字段分布，按字段名搜索，并下载空值比例、唯一值、数值范围和文本常见值统计 CSV；
+- 在表详情页选择单个字段查看精确分布，并下载包含整张表空值比例、唯一值、数值范围和文本常见值的字段概览 CSV；
 - 选择结果列、排序和分页，查看带参数的实际 SQL，并将全部匹配记录导出为 CSV；
 - 在记录详情中打开外键指向的记录，也可查看引用当前记录的记录；
 - 对具有唯一定位键的记录进入编辑模式，修改文本、数字、空值或布尔值，先查看字段级前后值，再确认写入并查看更新后的记录与受影响行数；
@@ -114,7 +114,7 @@ sqlite-scout open examples/row_filter/orders.db
 
 ## 字段分布与数据质量
 
-`profile` 可查看表行数及各字段的声明类型、SQLite 亲和类型、实际存储类型、空值数量与比例、唯一值数量、数值最小值和最大值，以及出现频率最高的 10 个文本值。空值比例按表总行数计算，唯一值数量不计 `NULL`；唯一值和文本频次均按 `BINARY` 排序规则比较，因此声明为 `NOCASE` 的文本字段中 `A` 与 `a` 仍分别统计。数值范围只统计实际存储为整数或实数的值，文本常见值只统计实际存储为文本的值（包括空字符串）。命令行支持导出 CSV；本地网页的表详情页也提供“字段分析”入口，可按字段名搜索并下载 CSV。整个分析以只读方式访问数据库。
+`profile` 可查看表行数及各字段的声明类型、SQLite 亲和类型、实际存储类型、空值数量与比例、唯一值数量、数值最小值和最大值，以及出现频率最高的 10 个文本值。空值比例按表总行数计算，唯一值数量不计 `NULL`；唯一值和文本频次均按 `BINARY` 排序规则比较，因此声明为 `NOCASE` 的文本字段中 `A` 与 `a` 仍分别统计。数值范围只统计实际存储为整数或实数的值，文本常见值只统计实际存储为文本的值（包括空字符串）。命令行支持导出 CSV；本地网页的表详情页也提供“字段分析”入口，可选择单个字段查看统计，并下载包含整张表字段概览的 CSV。整个分析以只读方式访问数据库。
 
 仓库已附带 `examples/data_profile/orders.sqlite` 示例数据库，包含整数、实数、文本、重复值和空值。查看 `orders` 表并导出 CSV：
 
@@ -123,25 +123,32 @@ sqlite-scout profile examples/data_profile/orders.sqlite --table orders
 sqlite-scout profile examples/data_profile/orders.sqlite --table orders --csv "${TMPDIR:-/tmp}/orders-profile.csv"
 ```
 
-需要查看各列的非空数、空值数、空值比例和常见值出现次数时，可用 `column-profile`。它以只读方式精确统计整张表，不会抽样。不指定 `--column` 时分析全部可见字段；指定一次可分析单列，重复指定可分析多列：
+需要查看指定字段的非空数、空值数、空值比例、非空唯一值数和常见值出现次数时，可用 `column-profile`。每次都必须指定一个 `--table` 和一个 `--column`，仅分析单个表的单个字段；命令以只读方式精确统计该字段在表的全部行，不会抽样。下面先生成一份临时示例数据库，再查看 `orders` 表的 `region` 字段，并最多显示 10 个常见值：
 
 ```bash
-sqlite-scout column-profile examples/data_profile/orders.sqlite --table orders
-sqlite-scout column-profile examples/data_profile/orders.sqlite --table orders --column region --top 5
-sqlite-scout column-profile examples/data_profile/orders.sqlite --table orders --column region --column note --top 3
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-column-profile.XXXXXX")"
+trap 'rm -rf "$demo_dir"' EXIT
+database="$demo_dir/orders.sqlite"
+python3 examples/data_profile/create_demo.py --output "$database"
+sqlite-scout column-profile "$database" --table orders --column region --top 10
 ```
+
+示例表有 8 行；`region` 字段会显示 7 个非空值、1 个 `NULL`、12.50% 的空值比例和 3 个非空唯一值。常见值同时显示出现次数：华东 4 次、华南 2 次、华北 1 次。`--top 10` 是最多显示 10 种常见值；示例中只有 3 种非空值，因此会全部显示。
 
 空值只指 SQL `NULL`，空值比例为该列的 `NULL` 数除以表总行数；空表的空值比例显示为 `0.00%`。空字符串 `''` 和数值 `0` 都计入非空数，不会与 `NULL` 合并。常见值排除 `NULL`，并区分 SQLite 存储类型，因此整数 `0`、实数 `0.0` 和文本 `'0'` 分别统计；文本按 `BINARY` 比较，`A` 与 `a` 也分别统计。
 
-`--top N` 必须是正整数，默认每列显示 5 个常见值，按出现次数降序排列；次数相同时先按 SQLite 存储类型名、再按值升序排列，文本使用 `BINARY` 排序规则。它只限制展示数量，不会限制参与统计的行数，也不会减少完整分组的计算范围。大表或字段较多时，全表扫描与分组可能耗时较长，可用 `--column` 只分析需要的字段。
+`--top N` 必须是正整数，默认显示 10 个常见值，按出现次数降序排列；次数相同时先按 SQLite 存储类型名、再按值升序排列，文本使用 `BINARY` 排序规则。它只限制展示数量，不会限制参与统计的行数，也不会减少完整分组的计算范围。大表扫描与分组可能耗时较长；每次选择一个 `--column`，可避免额外统计不需要的字段。
 
-安装项目后，可运行专用冒烟脚本，验证真实 CLI、全表精确计数、空表、错误提示和源数据库只读保护：
+先在已激活的 Python 环境中安装项目和 Playwright。冒烟脚本会运行 `column-profile` CLI、启动本地 HTTP 服务，并用真实 Chromium 检查网页交互、统计结果和源数据库只读保护；同时覆盖混合类型、排序截断、空表及参数错误。没有可用的 Playwright Chromium 时，先安装浏览器：
 
 ```bash
+python -m pip install . playwright
+# 仅当当前环境没有可用的 Playwright Chromium 时执行：
+python -m playwright install chromium
 python scripts/smoke_column_profile.py
 ```
 
-运行 `python examples/data_profile/create_demo.py` 可重新生成该示例数据库。
+如果当前环境已有 Playwright Chromium，可跳过带注释的浏览器安装命令。默认的脱敏日志和截图保存在 `docs/column-profile-smoke/`：包括 `summary.json`、`cli-output.txt`，以及混合值、排序和空表场景的三张 PNG 截图。可用 `--artifacts` 指定其他证据目录，例如 `python scripts/smoke_column_profile.py --artifacts "${TMPDIR:-/tmp}/column-profile-evidence"`。脚本会清理其自行创建的临时数据库和应用数据；证据文件会保留在所选目录，重复运行时会替换脚本生成的同名证据文件。
 
 也可以在网页中查看字段概览：
 
@@ -149,7 +156,7 @@ python scripts/smoke_column_profile.py
 sqlite-scout open examples/data_profile/orders.sqlite
 ```
 
-打开 `orders` 表详情后选择“字段分析”，可搜索字段、查看统计并下载 CSV。安装项目后，仓库提供的真实命令冒烟脚本会运行 CLI、启动本地网页，并核对字段统计、CSV 导出和源数据库未被修改：
+打开 `orders` 表详情后选择“字段分析”，选定字段并运行分析，可查看统计；常见值数量默认显示 10 项。CSV 导出沿用 `profile` 的整张表字段概览，不受所选字段或常见值数量影响。安装项目后，仓库提供的真实命令冒烟脚本会运行 CLI、启动本地网页，并核对字段统计、CSV 导出和源数据库未被修改：
 
 ```bash
 python examples/data_profile/smoke.py
