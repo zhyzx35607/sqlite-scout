@@ -56,6 +56,14 @@ class QueryPlanReaderCliTests(unittest.TestCase):
             text=True,
         )
 
+    def test_help_includes_copyable_query_plan_example(self) -> None:
+        result = self.run_cli("query-plan", "--help")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("只读取 SQL 文件并生成 SQLite 查询计划", result.stdout)
+        self.assertIn("examples/query_plan/without_index.sql", result.stdout)
+        self.assertIn("--param customer_id=37", result.stdout)
+
     def test_reports_scan_index_search_and_temporary_sort(self) -> None:
         original_database = self.database.read_bytes()
         scan_sql = "SELECT * FROM records WHERE score = :score"
