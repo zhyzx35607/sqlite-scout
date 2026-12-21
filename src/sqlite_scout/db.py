@@ -211,7 +211,12 @@ class SQLiteReader:
         return table_results
 
     def _rowid_alias(self, table: str) -> str | None:
-        columns = {str(column["name"]).casefold() for column in self.table_info(table)}
+        columns = {
+            str(column[1]).casefold()
+            for column in self.connection.execute(
+                f"PRAGMA table_xinfo({self._identifier(table)})"
+            ).fetchall()
+        }
         return next(
             (name for name in ("rowid", "_rowid_", "oid") if name.casefold() not in columns),
             None,
@@ -245,7 +250,7 @@ class SQLiteReader:
         )
         matches = " AND ".join(
             f"{parent_alias}.{self._identifier(str(column['parent']))} = "
-            f"{child_alias}.{self._identifier(str(column['child']))}"
+            f"+{child_alias}.{self._identifier(str(column['child']))}"
             for column in columns
         )
         sql = (

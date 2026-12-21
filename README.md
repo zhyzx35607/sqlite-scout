@@ -252,6 +252,8 @@ sqlite-scout foreign-key-check "$database" --table tasks
 
 组合外键要求字段组合匹配父表键；只要子记录的外键字段中有 `NULL`，该外键值就合法，不要求匹配父记录。示例中的两条空值记录不会报错，只有 `(9, 'missing')` 会被列为失联记录。可用 `--table TABLE` 只检查指定子表。对于没有 `rowid` 的 `WITHOUT ROWID` 表，SQLite 无法提供行号，结果会说明该行无法按 `rowid` 定位，不会伪造行 ID。命令以只读方式检查数据库，只报告问题，不会修复或改写数据。
 
+结果会明确区分“未声明外键”和“已声明外键，未发现违规”。发现违规时，会列出子字段与父字段映射、违规数量、缺少的父键及原始行；普通表可用的 SQLite `rowid` 会一并显示。无法使用 `rowid` 时，仅在外键字段核验结果与 SQLite 违规数量一致时展开原始行，否则保留违规计数并说明定位限制。
+
 ## 分组汇总
 
 在表详情中打开“分组汇总”，选择一个或两个分组字段，再选择记录数、指定字段的非空计数、合计或平均值。结果可按列排序、复制生成的只读 SQL，并下载完整汇总 CSV。分组字段的 `NULL` 会作为独立分组显示；记录数统计全部行，非空计数、合计和平均值按 SQLite 规则忽略聚合字段中的 `NULL`。
@@ -1218,6 +1220,7 @@ python3 scripts/smoke_query_plan_browser.py
 python3 scripts/smoke_query_export_browser.py
 python3 scripts/smoke_query_csv_export.py
 python3 scripts/smoke_installed_sqlite_query_export.py
+python3 scripts/smoke_foreign_key_orphans.py
 python3 scripts/smoke_schema_reference_export.py
 python scripts/smoke_schema_report.py
 python3 scripts/smoke_schema_diagram_browser.py

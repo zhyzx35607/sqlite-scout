@@ -122,6 +122,37 @@ def create_database(path: Path) -> None:
         connection.execute("INSERT INTO clean_child VALUES (1, 1)")
         connection.execute("CREATE TABLE plain_records (id INTEGER PRIMARY KEY, note TEXT)")
         connection.execute("INSERT INTO plain_records VALUES (1, 'no-foreign-key')")
+        connection.execute("CREATE TABLE rowid_parent (id INTEGER PRIMARY KEY)")
+        connection.execute(
+            "CREATE TABLE rowid_child ("
+            "parent_id INTEGER, note TEXT, "
+            "FOREIGN KEY (parent_id) REFERENCES rowid_parent (id))"
+        )
+        connection.execute(
+            "INSERT INTO rowid_child (rowid, parent_id, note) "
+            "VALUES (-42, 999, 'rowid-locatable-orphan')"
+        )
+
+        connection.execute(
+            "CREATE TABLE generated_child ("
+            "id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES single_parent (id), "
+            "note TEXT, rowid INTEGER GENERATED ALWAYS AS (3 - id) VIRTUAL)"
+        )
+        connection.executemany(
+            "INSERT INTO generated_child (id, parent_id, note) VALUES (?, ?, ?)",
+            [(1, 1, "generated-valid"), (2, 999, "generated-orphan")],
+        )
+
+        connection.execute(
+            "CREATE TABLE affinity_parent (parent_key, PRIMARY KEY (parent_key)) WITHOUT ROWID"
+        )
+        connection.execute("INSERT INTO affinity_parent VALUES ('01')")
+        connection.execute(
+            "CREATE TABLE affinity_child ("
+            "parent_ref INTEGER, note TEXT PRIMARY KEY, "
+            "FOREIGN KEY (parent_ref) REFERENCES affinity_parent (parent_key)) WITHOUT ROWID"
+        )
+        connection.execute("INSERT INTO affinity_child VALUES (1, 'affinity-orphan')")
 
 
 def database_snapshot(path: Path) -> tuple[tuple[tuple[str, ...], ...], tuple[tuple[str, tuple[tuple[object, ...], ...]], ...]]:
@@ -271,18 +302,48 @@ def main() -> int:
         require("违规数量" in complete_output, f"全库结果缺少违规数量：{complete_output}")
         require("single-orphan" in complete_output, f"全库结果缺少单字段失联行：{complete_output}")
         require("composite-orphan" in complete_output, f"全库结果缺少组合外键失联行：{complete_output}")
+        require("affinity-orphan" in complete_output, f"全库结果缺少亲和性边界失联行：{complete_output}")
         require("unlocatable-orphan" in complete_output, f"全库结果遗漏无法按 rowid 定位的失联行：{complete_output}")
+        require("原始行定位：SQLite rowid = -42" in complete_output, f"未显示可用的隐式 rowid：{complete_output}")
         require("composite-partial-null" not in complete_output, "组合外键含 NULL 的合法行被误报。")
         require("原始行" in complete_output, f"失联记录未展示原始行：{complete_output}")
 
         single_output = run_check(executable, database, caller, environment, "single_child")
         require("single-orphan" in single_output, f"指定表结果缺少失联行：{single_output}")
+        require('single_parent {"id": 999}' in single_output, f"未报告缺少的父键：{single_output}")
+        require(single_output.count("失联记录 ") == 1, f"单字段外键违规数量不正确：{single_output}")
         require("composite-orphan" not in single_output, f"指定表过滤泄漏了其他表结果：{single_output}")
 
         composite_output = run_check(executable, database, caller, environment, "composite_child")
         require("composite-orphan" in composite_output, f"指定组合外键表缺少失联行：{composite_output}")
+        require(
+            'composite_parent {"owner": "missing-owner", "area": "north"}' in composite_output,
+            f"未报告完整的组合父键：{composite_output}",
+        )
+        require(composite_output.count("失联记录 ") == 1, f"组合外键违规数量不正确：{composite_output}")
         require("single-orphan" not in composite_output, f"指定表过滤泄漏了其他表结果：{composite_output}")
         require("composite-partial-null" not in composite_output, "部分 NULL 的组合外键行被误报。")
+
+        affinity_output = run_check(executable, database, caller, environment, "affinity_child")
+        require(
+            "affinity-orphan" in affinity_output,
+            f"WITHOUT ROWID 亲和性边界失联行未展开：{affinity_output}",
+        )
+        require(
+            "已按外键字段核验并展开原始行" in affinity_output,
+            f"WITHOUT ROWID 行定位限制未说明：{affinity_output}",
+        )
+
+        rowid_output = run_check(executable, database, caller, environment, "rowid_child")
+        require(
+            "原始行定位：SQLite rowid = -42" in rowid_output,
+            f"未显示可用的隐式 rowid：{rowid_output}",
+        )
+
+        generated_output = run_check(executable, database, caller, environment, "generated_child")
+        require("generated-orphan" in generated_output, f"生成列遮蔽 rowid 时未定位到真正失联行：{generated_output}")
+        require("generated-valid" not in generated_output, f"生成列遮蔽 rowid 时误展示合法行：{generated_output}")
+        require('single_parent {"id": 999}' in generated_output, f"生成列遮蔽 rowid 时缺少的父键不正确：{generated_output}")
 
         unlocatable_output = run_check(
             executable, database, caller, environment, "unlocatable_child"
@@ -307,12 +368,23 @@ def main() -> int:
         )
         plain_output = run_check(executable, database, caller, environment, "plain_records")
         require("未声明外键" in plain_output, f"无外键表的提示不正确：{plain_output}")
+        require("已声明外键，未发现违规" not in plain_output, "无外键表被误报为已声明外键。")
+
+        clean_database = caller / "无违规.sqlite"
+        with sqlite3.connect(clean_database) as connection:
+            connection.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+            connection.execute("CREATE TABLE child (parent_id INTEGER REFERENCES parent (id))")
+            connection.execute("INSERT INTO parent VALUES (1)")
+            connection.executemany("INSERT INTO child VALUES (?)", [(1,), (None,)])
+        clean_database_output = run_check(executable, clean_database, caller, environment)
+        require("已声明外键，未发现违规" in clean_database_output, "无违规数据库缺少检查通过提示。")
+        require("失联记录 " not in clean_database_output, "无违规数据库被误报为存在失联记录。")
 
         print(f"已安装 CLI：{executable}")
         print(f"安装包导入位置：{installed_package}")
         print(
             "通过：单字段与组合外键失联、部分 NULL 合法值、指定表过滤、"
-            "rowid 定位限制说明、无违规及未声明外键结果均符合预期；"
+            "rowid 定位限制说明、无违规数据库及未声明外键结果均符合预期；"
             "所有 CLI 调用前后数据库结构与数据一致。"
         )
     return 0

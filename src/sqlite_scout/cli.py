@@ -1661,7 +1661,9 @@ def _foreign_key_check(args: argparse.Namespace) -> int:
                         "    原始行："
                         f"{json.dumps(raw_row, ensure_ascii=False, default=_duplicate_json_value)}"
                     )
-                if violation["location_note"] != "SQLite rowid":
+                if violation["location_note"] == "SQLite rowid":
+                    print(f"    原始行定位：SQLite rowid = {violation['rowid']}")
+                else:
                     print(f"    定位说明：{violation['location_note']}。")
     return 0
 

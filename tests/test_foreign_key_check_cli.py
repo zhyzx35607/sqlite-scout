@@ -56,6 +56,26 @@ class ForeignKeyCheckCliTests(unittest.TestCase):
             )
             connection.execute("CREATE TABLE plain_records (id INTEGER PRIMARY KEY, note TEXT)")
             connection.execute("INSERT INTO plain_records VALUES (1, 'no-foreign-key')")
+            connection.execute("CREATE TABLE rowid_parent (id INTEGER PRIMARY KEY)")
+            connection.execute(
+                "CREATE TABLE rowid_records ("
+                "parent_id INTEGER, note TEXT, "
+                "FOREIGN KEY (parent_id) REFERENCES rowid_parent (id))"
+            )
+            connection.execute(
+                "INSERT INTO rowid_records (rowid, parent_id, note) "
+                "VALUES (-42, 999, 'rowid-orphan')"
+            )
+            connection.execute(
+                "CREATE TABLE affinity_parent (parent_key, PRIMARY KEY (parent_key)) WITHOUT ROWID"
+            )
+            connection.execute("INSERT INTO affinity_parent VALUES ('01')")
+            connection.execute(
+                "CREATE TABLE affinity_child ("
+                "parent_ref INTEGER, note TEXT PRIMARY KEY, "
+                "FOREIGN KEY (parent_ref) REFERENCES affinity_parent (parent_key)) WITHOUT ROWID"
+            )
+            connection.execute("INSERT INTO affinity_child VALUES (1, 'affinity-orphan')")
 
     def run_check(self, *arguments: str) -> tuple[int, str]:
         output = io.StringIO()
@@ -107,6 +127,46 @@ class ForeignKeyCheckCliTests(unittest.TestCase):
                 re.IGNORECASE,
             ),
         )
+
+    def test_without_rowid_fallback_uses_parent_foreign_key_affinity(self) -> None:
+        status, output = self.run_check("--table", "affinity_child")
+
+        self.assertEqual(status, 0)
+        self.assertIn('"note": "affinity-orphan"', output)
+        self.assertIn('"parent_key": 1', output)
+        self.assertIn("已按外键字段核验并展开原始行", output)
+
+    def test_rowid_is_printed_for_locatable_rows_without_declared_primary_key(self) -> None:
+        status, output = self.run_check("--table", "rowid_records")
+
+        self.assertEqual(status, 0)
+        self.assertIn('"note": "rowid-orphan"', output)
+        self.assertIn("原始行定位：SQLite rowid = -42", output)
+
+    def test_generated_rowid_column_does_not_select_an_unrelated_valid_row(self) -> None:
+        with sqlite3.connect(self.database) as connection:
+            connection.execute("INSERT INTO rowid_parent VALUES (1)")
+            for storage in ("VIRTUAL", "STORED"):
+                table = f"generated_{storage.lower()}"
+                connection.execute(
+                    f"CREATE TABLE {table} ("
+                    "id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES rowid_parent (id), "
+                    f"note TEXT, rowid INTEGER GENERATED ALWAYS AS (3 - id) {storage})"
+                )
+                connection.executemany(
+                    f"INSERT INTO {table} (id, parent_id, note) VALUES (?, ?, ?)",
+                    [(1, 1, "generated-valid"), (2, 999, "generated-orphan")],
+                )
+
+        for storage in ("VIRTUAL", "STORED"):
+            with self.subTest(storage=storage):
+                status, output = self.run_check("--table", f"generated_{storage.lower()}")
+
+                self.assertEqual(status, 0)
+                self.assertIn('rowid_parent {"id": 999}', output)
+                self.assertIn('"note": "generated-orphan"', output)
+                self.assertNotIn("generated-valid", output)
+                self.assertIn("原始行定位：SQLite rowid = 2", output)
 
     def test_unicode_table_names_that_casefold_identically_keep_violations_separate(self) -> None:
         with sqlite3.connect(self.database) as connection:
