@@ -221,4 +221,69 @@ def profile_columns(
             connection.execute("ROLLBACK")
 
 
-__all__ = ["profile_table", "profile_columns"]
+def count_column_values(
+    connection: sqlite3.Connection,
+    table: str,
+    column: str,
+    top: int = 10,
+) -> dict[str, Any]:
+    """Count the most frequent values in one main-table column.
+
+    SQL NULL is returned as a distinct ``null`` storage-type category. The
+    function only issues read queries and preserves any transaction owned by
+    the caller.
+    """
+
+    if isinstance(top, bool) or not isinstance(top, int) or top < 1:
+        raise ValueError("top 必须是正整数")
+
+    owns_transaction = not connection.in_transaction
+    if owns_transaction:
+        connection.execute("BEGIN")
+
+    try:
+        _require_table(connection, table)
+        quoted_table = _identifier(table)
+        schema = connection.execute(f"PRAGMA main.table_xinfo({quoted_table})").fetchall()
+        names_by_nocase = {
+            _sqlite_nocase(str(schema_column[1])): str(schema_column[1])
+            for schema_column in schema
+            if len(schema_column) <= 6 or int(schema_column[6]) != 1
+        }
+        if not isinstance(column, str):
+            raise KeyError(f"找不到字段：{column}（数据表：{table}）")
+        actual_column = names_by_nocase.get(_sqlite_nocase(column))
+        if actual_column is None:
+            raise KeyError(f"找不到字段：{column}（数据表：{table}）")
+
+        quoted_column = _identifier(actual_column)
+        total_rows = int(
+            connection.execute(f"SELECT COUNT(*) FROM main.{quoted_table}").fetchone()[0]
+        )
+        values = [
+            {"value": value, "count": int(value_count), "storage_type": storage_type}
+            for storage_type, value, value_count in connection.execute(
+                f"""SELECT typeof({quoted_column}), {quoted_column}, COUNT(*)
+                    FROM main.{quoted_table}
+                    GROUP BY typeof({quoted_column}), {quoted_column} COLLATE BINARY
+                    ORDER BY COUNT(*) DESC,
+                             typeof({quoted_column}) COLLATE BINARY ASC,
+                             {quoted_column} COLLATE BINARY ASC
+                    LIMIT ?""",
+                (top,),
+            ).fetchall()
+        ]
+        remaining_count = total_rows - sum(value["count"] for value in values)
+        return {
+            "table": table,
+            "column": actual_column,
+            "total_rows": total_rows,
+            "values": values,
+            "remaining_count": remaining_count,
+        }
+    finally:
+        if owns_transaction and connection.in_transaction:
+            connection.execute("ROLLBACK")
+
+
+__all__ = ["profile_table", "profile_columns", "count_column_values"]

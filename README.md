@@ -139,6 +139,18 @@ sqlite-scout column-profile "$database" --table orders --column region --top 10
 
 `--top N` 必须是正整数，默认显示 10 个常见值，按出现次数降序排列；次数相同时先按 SQLite 存储类型名、再按值升序排列，文本使用 `BINARY` 排序规则。它只限制展示数量，不会限制参与统计的行数，也不会减少完整分组的计算范围。大表扫描与分组可能耗时较长；每次选择一个 `--column`，可避免额外统计不需要的字段。
 
+如果想单独查看某字段各个值的出现行数及其占整张表的比例，可使用 `value-counts`。命令语法为 `sqlite-scout value-counts DATABASE --table TABLE --column COLUMN --top N`；下面生成独立的合成示例数据库，并统计其中的商品类别：
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-value-counts.XXXXXX")"
+trap 'rm -rf "$demo_dir"' EXIT
+database="$demo_dir/value counts.sqlite"
+python3 examples/value_counts/create_demo.py --output "$database"
+sqlite-scout value-counts "$database" --table '商品 销售' --column '商品 类别' --top 5
+```
+
+每个值显示出现行数及其占表总行数的比例，分母始终是整张表的行数，而不是已展示行数。SQL `NULL`、空字符串 `''` 和其他文本值分别统计；例如示例会把 `NULL` 显示为“SQL NULL”，把空字符串显示为 `''`。`--top N` 限制展示的值组数，未展示组中的行数会汇总为“剩余未展示行数”；示例展示 5 个值组，合计覆盖 10 条记录，并报告剩余 1 条记录。空表会显示 0 行，并将比例按 `0.00%` 展示。命令在本机以只读方式统计，不修改源数据库，也不需要创建索引或上传数据。
+
 先在已激活的 Python 环境中安装项目和 Playwright。冒烟脚本会运行 `column-profile` CLI、启动本地 HTTP 服务，并用真实 Chromium 检查网页交互、统计结果和源数据库只读保护；同时覆盖混合类型、排序截断、空表及参数错误。没有可用的 Playwright Chromium 时，先安装浏览器：
 
 ```bash

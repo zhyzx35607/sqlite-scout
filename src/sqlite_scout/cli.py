@@ -30,7 +30,7 @@ from .query_plan_reader import (
     read_sql_file,
     write_query_plan_markdown,
 )
-from .data_profile import profile_columns, profile_table
+from .data_profile import count_column_values, profile_columns, profile_table
 from .duplicate_values import find_duplicate_records, find_duplicate_values
 from .related_records import record_payload, related_payload
 
@@ -216,6 +216,19 @@ def build_parser() -> argparse.ArgumentParser:
     column_profile.add_argument(
         "--top", type=int, default=10, metavar="数量",
         help="显示的常见值数量（默认：10；只限制展示，不限制统计范围）",
+    )
+
+    value_counts = subparsers.add_parser(
+        "value-counts",
+        help="统计 SQLite 表指定字段的值及出现次数",
+        description="统计指定字段各个值的出现次数；显示比例以整张表的总行数为分母，SQL NULL 与空文本分别展示。",
+    )
+    value_counts.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    value_counts.add_argument("--table", required=True, metavar="表", help="要统计的表名")
+    value_counts.add_argument("--column", required=True, metavar="字段", help="要统计的字段名")
+    value_counts.add_argument(
+        "--top", type=_positive_search_limit, default=10, metavar="数量",
+        help="最多显示的字段值数量（默认：10）；剩余行数会单独列出",
     )
 
     duplicate_values = subparsers.add_parser(
@@ -535,6 +548,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _profile(args)
         if args.command == "column-profile":
             return _column_profile(args)
+        if args.command == "value-counts":
+            return _value_counts(args)
         if args.command in {"duplicate-values", "duplicates", "duplicate_values", "duplicate", "重复值"}:
             return _duplicate_values(args)
         if args.command == "search-data":
@@ -1641,6 +1656,64 @@ def _column_profile(args: argparse.Namespace) -> int:
             continue
         for rank, item in enumerate(column["common_values"], start=1):
             print(f"  {rank}. {_column_profile_value(item['value'], item['storage_type'], item['count'])}")
+    return 0
+
+
+def _value_counts_value(value: object, storage_type: str) -> str:
+    if storage_type == "null" or value is None:
+        return "SQL NULL"
+    if storage_type == "text":
+        return "''" if value == "" else json.dumps(value, ensure_ascii=False)
+    if storage_type == "blob" and isinstance(value, bytes):
+        return value.hex()
+    return str(value)
+
+
+def _value_counts(args: argparse.Namespace) -> int:
+    with SQLiteReader(args.database) as reader:
+        result = count_column_values(
+            reader.connection,
+            args.table,
+            args.column,
+            top=args.top,
+        )
+
+    total_rows = int(result["total_rows"])
+    remaining_count = int(result["remaining_count"])
+    storage_type_labels = {
+        "null": "SQL NULL",
+        "integer": "整数",
+        "real": "实数",
+        "text": "文本",
+        "blob": "二进制",
+    }
+    rows = []
+    for item in result["values"]:
+        count = int(item["count"])
+        storage_type = str(item["storage_type"])
+        percentage = count / total_rows if total_rows else 0.0
+        rows.append(
+            [
+                _value_counts_value(item["value"], storage_type),
+                storage_type_labels.get(storage_type, storage_type),
+                count,
+                f"{percentage:.2%}",
+            ]
+        )
+
+    shown_rows = sum(int(item["count"]) for item in result["values"])
+    print(f"表：{result['table']}，字段：{result['column']}")
+    print(f"总行数：{total_rows}；已展示行数：{shown_rows}；剩余未展示行数：{remaining_count}")
+    if total_rows == 0:
+        print("数据表为空；字段值占比按 0.00% 展示。")
+    print(
+        format_table(
+            QueryResult(
+                ["字段值", "存储类型", "出现行数", "占总行数比例"],
+                rows,
+            )
+        )
+    )
     return 0
 
 
