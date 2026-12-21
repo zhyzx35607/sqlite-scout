@@ -32,6 +32,7 @@ from .query_plan_reader import (
 )
 from .data_profile import profile_columns, profile_table
 from .duplicate_values import find_duplicate_records, find_duplicate_values
+from .related_records import record_payload, related_payload
 
 DEFAULT_PORT = 8765
 
@@ -81,6 +82,20 @@ def build_parser() -> argparse.ArgumentParser:
     open_cmd.add_argument("--host", metavar="主机地址", default="127.0.0.1", help="网页监听地址（默认：127.0.0.1）")
     open_cmd.add_argument("--port", metavar="端口", type=int, default=DEFAULT_PORT, help=f"网页端口（默认：{DEFAULT_PORT}）")
     open_cmd.add_argument("--no-browser", action="store_true", help="不自动打开浏览器，适合脚本和服务器")
+
+    related = subparsers.add_parser(
+        "related",
+        help="查看指定记录及其数据库声明的关联记录",
+        description="按 JSON 主键或 rowid 定位记录，并查看数据库声明的外键关联记录。",
+    )
+    related.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    related.add_argument("table", metavar="表名", help="记录所在表名")
+    related.add_argument(
+        "--key",
+        required=True,
+        metavar="JSON",
+        help='记录定位值 JSON，例如 \'{"id": 1}\'；复合主键请提供全部字段',
+    )
 
     query = subparsers.add_parser("query", help="在终端执行只读 SQL、查看计划、历史或导出结果")
     query.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
@@ -510,6 +525,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "query":
             return _query(args)
+        if args.command == "related":
+            return _related(args)
         if args.command == "query-plan":
             return _query_plan(args)
         if args.command == "chart":
@@ -572,6 +589,80 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (DatabaseError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _related(args: argparse.Namespace) -> int:
+    try:
+        key = json.loads(args.key)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"--key 必须是有效的 JSON 对象（解析失败，位置 {exc.pos}）") from exc
+    if not isinstance(key, dict):
+        raise ValueError("--key 必须是 JSON 对象")
+
+    with SQLiteReader(args.database) as reader:
+        payload = record_payload(
+            reader.connection,
+            args.table,
+            key,
+            db_path=args.database,
+        )
+        relationships = [
+            relation
+            for relation in payload["relationships"]
+            if relation.get("source") == "database"
+        ]
+
+        print(f"表：{payload['table']}")
+        print(f"记录定位：{json.dumps(payload['record_key'], ensure_ascii=False, sort_keys=True)}")
+        print("记录字段：")
+        record_result = QueryResult(
+            ["字段", "值"],
+            [[column, payload["values"].get(column)] for column in payload["columns"]],
+        )
+        print(format_table(record_result))
+
+        if not relationships:
+            print("\n没有已声明的数据库外键关联。")
+            return 0
+
+        print("\n数据库关联：")
+        for relation in relationships:
+            direction = (
+                "当前记录引用"
+                if relation.get("direction") == "outgoing"
+                else "引用当前记录"
+            )
+            table = relation["table"]
+            print(f"\n{direction}：{table}（{relation.get('count', 0)} 条记录）")
+            mappings = relation.get("columns") or []
+            mapping_text = "；".join(
+                f"{item.get('record_column', '')} → {item.get('related_column', '')}"
+                for item in mappings
+            )
+            if mapping_text:
+                print(f"字段映射：{mapping_text}")
+
+            first_page = related_payload(
+                reader.connection,
+                args.table,
+                payload["record_key"],
+                relation["id"],
+                page=1,
+                page_size=20,
+                db_path=args.database,
+            )
+            rows = list(first_page["rows"][:20])
+            total = int(first_page["total"])
+            if total > len(rows):
+                print(f"关联记录：共 {total} 条记录，已显示 {len(rows)} 条（已截断）")
+            else:
+                print(f"关联记录：共 {total} 条记录")
+            related_result = QueryResult(
+                list(first_page["columns"]),
+                [[row.get(column) for column in first_page["columns"]] for row in rows],
+            )
+            print(format_table(related_result))
     return 0
 
 
