@@ -4,11 +4,12 @@ SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑�
 
 ## 安装与第一次运行
 
-在仓库根目录执行以下命令。虚拟环境会创建在临时目录中：
+以下命令适用于带 `mktemp` 的 Bash 或其他 POSIX 兼容 shell，需要 Python 3.10 及以上版本（含 `venv`）和可用的 Python 包源。在仓库根目录执行；`TMPDIR`（未设置时为 `/tmp`）须是源码目录之外已存在且可写的目录，供独立虚拟环境、临时数据库、CSV 和冒烟日志使用：
 
 ```bash
-python3 -m venv "${TMPDIR:-/tmp}/venv"
-source "${TMPDIR:-/tmp}/venv/bin/activate"
+install_root="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-install.XXXXXX")"
+python3 -m venv "$install_root/venv"
+. "$install_root/venv/bin/activate"
 python -m pip install .
 ```
 
@@ -18,15 +19,15 @@ python -m pip install .
 sqlite-scout demo
 ```
 
-`demo` 会在 `examples/shop.sqlite` 创建（或复用）示例数据库并打开本地网页。浏览器地址通常是 `http://127.0.0.1:8765`。示例包含客户、商品、订单和订单明细，可以直接点击页面中的查询样例。按终端提示使用 `Ctrl+C` 退出服务。
+`demo` 会在当前目录下的 `examples/shop.sqlite` 创建（或复用）示例数据库并打开本地网页；创建时需要相应目录的写入权限。浏览器地址通常是 `http://127.0.0.1:8765`。示例包含客户、商品、订单和订单明细，可以直接点击页面中的查询样例。按终端提示使用 `Ctrl+C` 退出服务；若只需命令行查询，可跳过此步。
 
 ### 安装后用命令行查询并导出 CSV
 
-完成上面的安装并保持虚拟环境已激活后，在项目根目录执行以下命令。示例会生成独立的临时目录，再从源码目录外调用已安装的 `sqlite-scout`，使用带中文和空格的数据库及 CSV 路径。`TMPDIR` 应位于源码目录之外，未设置时使用 `/tmp`；括号中的目录切换不会改变当前终端的工作目录。
+完成上面的安装并保持虚拟环境已激活后，在仓库根目录执行以下命令。示例会生成独立的临时目录，再从源码目录外调用已安装的 `sqlite-scout`，使用带中文和空格的数据库及 CSV 路径。括号中的目录切换不会改变当前终端的工作目录。
 
 ```bash
 demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout 初次使用.XXXXXX")"
-python3 examples/query_notebook/create_demo.py --output "$demo_dir/订单 示例.sqlite"
+python examples/query_notebook/create_demo.py --output "$demo_dir/订单 示例.sqlite"
 (
   cd "$demo_dir" || exit
   query_sql="SELECT order_id, customer_id, total_amount FROM orders ORDER BY order_id"
@@ -1198,6 +1199,18 @@ python -m pytest
 ```
 
 `smoke_installed_sqlite_query_export.py` 会在临时虚拟环境中构建并安装 wheel，从源码目录外核对中文和空格路径、CSV 内容及空值约定，并检查源数据库未改变。隔离安装会获取构建依赖和项目依赖，需有可用包源（离线时可用 `PIP_FIND_LINKS` 指定 wheelhouse），且 `TMPDIR` 须位于仓库之外。
+
+### 本地重跑隔离安装并保留证据
+
+需要保留安装排查证据时，在仓库根目录运行：
+
+```bash
+python3 scripts/smoke_sqlite_install_ci_recovery.py
+```
+
+该入口会调用上述真实隔离安装冒烟，将运行结果与子命令日志保留在 `TMPDIR`（未设置时为 `/tmp`）下的独立证据目录，并打印目录位置。请确保 `TMPDIR` 已存在、可写且位于仓库之外；失败时请保留日志用于核对。
+
+这只是本地重跑和收集证据的入口，不代表远端 CI 的失败原因已确定或根因已修复。远端结论仍需对应 CI 运行的失败步骤、原始日志和修复后重跑结果。
 
 ### 一键检查关联记录导航
 
