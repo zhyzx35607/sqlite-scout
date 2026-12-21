@@ -37,18 +37,26 @@ class TableDataDiffTests(unittest.TestCase):
         before, after = SAMPLES / "before.db", SAMPLES / "after.db"
         result = compare_tables(
             before, after, "订单", "订单", ["门店", "单号"],
-            columns=["客户姓名", "状态", "备注"],
+            columns=["客户姓名", "状态", "备注", "库存"],
         )
 
         self.assertEqual(result["counts"], {"新增": 1, "删除": 1, "修改": 2})
-        self.assertEqual(result["compare_columns"], ["客户姓名", "状态", "备注"])
+        self.assertEqual(result["compare_columns"], ["客户姓名", "状态", "备注", "库存"])
         changed = [record for record in result["records"] if record["status"] == "修改"]
         null_change = next(record for record in changed if record["before"]["单号"] == 101)
         self.assertEqual(
             null_change["changes"],
-            [{"column": "备注", "before": None, "after": "已补录发票"}],
+            [
+                {"column": "备注", "before": None, "after": "已补录发票"},
+                {"column": "库存", "before": 0, "after": 1},
+            ],
         )
         self.assertTrue(any(change["column"] == "状态" for record in changed for change in record["changes"]))
+        deleted = next(record for record in result["records"] if record["status"] == "删除")
+        empty_note_change = next(
+            change for change in deleted["changes"] if change["column"] == "备注"
+        )
+        self.assertEqual(empty_note_change, {"column": "备注", "before": "", "after": None})
 
     def test_cli_exports_sample_diffs_without_changing_databases(self) -> None:
         before, after = SAMPLES / "before.db", SAMPLES / "after.db"
@@ -62,7 +70,7 @@ class TableDataDiffTests(unittest.TestCase):
                     sys.executable, "-m", "sqlite_scout", "table-data-diff",
                     str(before), str(after), "--before-table", "订单", "--after-table", "订单",
                     "--key", "门店,单号", "--column", "客户姓名", "--column", "状态",
-                    "--column", "备注", "--csv", str(output),
+                    "--column", "备注", "--column", "库存", "--csv", str(output),
                 ],
                 cwd=ROOT, env=environment, capture_output=True, text=True, check=True,
             )
@@ -75,6 +83,21 @@ class TableDataDiffTests(unittest.TestCase):
             self.assertTrue(rows)
             self.assertEqual({row["差异类型"] for row in rows}, {"新增", "删除", "修改"})
             self.assertTrue(any(row["字段"] == "备注" and row["变化后"] == "已补录发票" for row in rows))
+            self.assertTrue(
+                any(
+                    row["字段"] == "库存" and row["变化前"] == "0" and row["变化后"] == "1"
+                    for row in rows
+                )
+            )
+            self.assertTrue(
+                any(
+                    row["差异类型"] == "删除"
+                    and row["字段"] == "备注"
+                    and row["变化前"] == ""
+                    and row["变化后"] == "（该行不存在）"
+                    for row in rows
+                )
+            )
 
         self.assertEqual(file_digest(before), before_hash)
         self.assertEqual(file_digest(after), after_hash)
