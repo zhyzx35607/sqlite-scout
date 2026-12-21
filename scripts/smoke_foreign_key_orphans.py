@@ -55,6 +55,19 @@ def run(
     return completed
 
 
+def _build_options() -> list[str]:
+    try:
+        import setuptools
+    except ImportError:
+        return []
+
+    try:
+        major_version = int(setuptools.__version__.split(".", 1)[0])
+    except (AttributeError, ValueError):
+        return []
+    return ["--no-build-isolation"] if major_version >= 68 else []
+
+
 def create_database(path: Path) -> None:
     with sqlite3.connect(path) as connection:
         connection.execute("PRAGMA foreign_keys = OFF")
@@ -88,6 +101,17 @@ def create_database(path: Path) -> None:
                 (2, None, "west", "composite-partial-null"),
                 (3, "missing-owner", "north", "composite-orphan"),
             ],
+        )
+
+        connection.execute("CREATE TABLE unlocatable_parent (id INTEGER PRIMARY KEY)")
+        connection.execute(
+            "CREATE TABLE unlocatable_child ("
+            "rowid TEXT, _rowid_ TEXT, oid TEXT, parent_ref INTEGER, note TEXT, "
+            "FOREIGN KEY (parent_ref) REFERENCES unlocatable_parent (id))"
+        )
+        connection.execute(
+            "INSERT INTO unlocatable_child VALUES "
+            "('shadow-rowid', 'shadow-_rowid_', 'shadow-oid', 999, 'unlocatable-orphan')"
         )
 
         connection.execute(
@@ -196,7 +220,7 @@ def main() -> int:
                 "-m",
                 "pip",
                 "wheel",
-                "--no-build-isolation",
+                *_build_options(),
                 "--no-deps",
                 "--wheel-dir",
                 str(wheelhouse),
@@ -247,6 +271,7 @@ def main() -> int:
         require("违规数量" in complete_output, f"全库结果缺少违规数量：{complete_output}")
         require("single-orphan" in complete_output, f"全库结果缺少单字段失联行：{complete_output}")
         require("composite-orphan" in complete_output, f"全库结果缺少组合外键失联行：{complete_output}")
+        require("unlocatable-orphan" in complete_output, f"全库结果遗漏无法按 rowid 定位的失联行：{complete_output}")
         require("composite-partial-null" not in complete_output, "组合外键含 NULL 的合法行被误报。")
         require("原始行" in complete_output, f"失联记录未展示原始行：{complete_output}")
 
@@ -258,6 +283,22 @@ def main() -> int:
         require("composite-orphan" in composite_output, f"指定组合外键表缺少失联行：{composite_output}")
         require("single-orphan" not in composite_output, f"指定表过滤泄漏了其他表结果：{composite_output}")
         require("composite-partial-null" not in composite_output, "部分 NULL 的组合外键行被误报。")
+
+        unlocatable_output = run_check(
+            executable, database, caller, environment, "unlocatable_child"
+        )
+        require(
+            "unlocatable-orphan" in unlocatable_output,
+            f"无法按 rowid 定位的失联行被遗漏：{unlocatable_output}",
+        )
+        require(
+            "无法通过 rowid 定位" in unlocatable_output,
+            f"未明确说明原始行定位限制：{unlocatable_output}",
+        )
+        require(
+            unlocatable_output.count("失联记录 ") == 1,
+            f"SQLite 检出的违规数量未完整保留：{unlocatable_output}",
+        )
 
         clean_output = run_check(executable, database, caller, environment, "clean_child")
         require(
@@ -271,7 +312,8 @@ def main() -> int:
         print(f"安装包导入位置：{installed_package}")
         print(
             "通过：单字段与组合外键失联、部分 NULL 合法值、指定表过滤、"
-            "无违规及未声明外键结果均符合预期；所有 CLI 调用前后数据库结构与数据一致。"
+            "rowid 定位限制说明、无违规及未声明外键结果均符合预期；"
+            "所有 CLI 调用前后数据库结构与数据一致。"
         )
     return 0
 

@@ -61,6 +61,19 @@ def run(command: list[str], *, cwd: Path, env: dict[str, str], label: str) -> su
     return completed
 
 
+def _build_options() -> list[str]:
+    try:
+        import setuptools
+    except ImportError:
+        return []
+
+    try:
+        major_version = int(setuptools.__version__.split(".", 1)[0])
+    except (AttributeError, ValueError):
+        return []
+    return ["--no-build-isolation"] if major_version >= 68 else []
+
+
 def create_database(path: Path) -> None:
     with sqlite3.connect(path) as connection:
         connection.execute(
@@ -122,7 +135,7 @@ def main() -> int:
         environment["XDG_CONFIG_HOME"] = str(scratch / "xdg-config")
 
         run(
-            [sys.executable, "-m", "venv", str(venv)],
+            [sys.executable, "-m", "venv", "--system-site-packages", str(venv)],
             cwd=caller,
             env=environment,
             label="创建临时虚拟环境",
@@ -134,6 +147,8 @@ def main() -> int:
                 "-m",
                 "pip",
                 "wheel",
+                *_build_options(),
+                "--no-deps",
                 "--wheel-dir",
                 str(wheelhouse),
                 str(source),
@@ -153,6 +168,7 @@ def main() -> int:
                 "pip",
                 "install",
                 "--no-index",
+                "--no-deps",
                 "--find-links",
                 str(wheelhouse),
                 str(distribution),
