@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用隔离创建的 SQLite 文件验证表数据差异 CLI 和 CSV 导出。"""
+"""用隔离创建的 SQLite 文件验证表数据差异 CLI 和报告导出。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -80,6 +81,7 @@ def run_cli(
     environment: dict[str, str],
     *options: str,
     include_key: bool = True,
+    table_name: str = TABLE,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
@@ -88,7 +90,7 @@ def run_cli(
             str(before),
             str(after),
             "--table",
-            TABLE,
+            table_name,
             *(["--key", ",".join(KEY_COLUMNS)] if include_key else []),
             *options,
         ],
@@ -107,7 +109,9 @@ def read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
-def verify_differences(completed: subprocess.CompletedProcess[str], output: Path) -> None:
+def verify_differences(
+    completed: subprocess.CompletedProcess[str], output: Path, markdown: Path
+) -> None:
     require(
         completed.returncode == 0,
         f"表数据差异 CLI 失败（退出码 {completed.returncode}）：\n"
@@ -115,16 +119,24 @@ def verify_differences(completed: subprocess.CompletedProcess[str], output: Path
     )
     for expected in (
         "比较键：地区, 编号",
-        "参与比较的公共字段：名称, 备注",
+        "记录总数：变化前 5，变化后 5",
+        "参与比较的公共字段：名称, 备注, 库存",
         "差异总数：新增 1，删除 1，修改 2",
         "【新增】",
         "【删除】",
         "【修改】",
         "（SQL NULL）",
+        "（空字符串）",
+        "库存：0 → 1",
+        "库存：（该行不存在） → 0",
+        "备注：（SQL NULL） → 已补录",
+        "备注：（空字符串） → （SQL NULL）",
         f"已导出差异 CSV：{output.resolve()}",
+        f"已导出 Markdown 差异报告：{markdown.resolve()}",
     ):
         require(expected in completed.stdout, f"CLI 输出缺少预期内容 {expected!r}：\n{completed.stdout}")
     require(output.is_file(), "CLI 未创建差异 CSV")
+    require(markdown.is_file(), "CLI 未创建 Markdown 差异报告")
 
     rows = read_csv(output)
     require(rows, "差异 CSV 只有表头")
@@ -179,6 +191,17 @@ def verify_differences(completed: subprocess.CompletedProcess[str], output: Path
         ),
         "差异 CSV 错误地包含未变化的复合键记录",
     )
+    report = markdown.read_text(encoding="utf-8")
+    for expected in (
+        "# SQLite 表数据差异报告",
+        "差异总数：新增 1，删除 1，修改 2",
+        r'| 修改 | \{"地区": "华东", "编号": 101\} | 名称 | 旧商品 | 新商品 |',
+        r'| 修改 | \{"地区": "华东", "编号": 101\} | 备注 | **（SQL NULL）** | 已补录 |',
+        r'| 新增 | \{"地区": "华东", "编号": 103\} | 库存 | **（该行不存在）** | 0 |',
+        r'| 删除 | \{"地区": "华南", "编号": 103\} | 库存 | 3 | **（该行不存在）** |',
+        r'| 修改 | \{"地区": "华东", "编号": 102\} | 备注 | **（空字符串）** | **（SQL NULL）** |',
+    ):
+        require(expected in report, f"Markdown 报告缺少预期内容 {expected!r}：\n{report}")
 
 
 def verify_cli_error(
@@ -202,9 +225,15 @@ def verify_unchanged_inputs(
         require(digest(path) == expected_hash, f"CLI 修改了输入数据库：{path.name}")
 
 
+def report_source_hashes(label: str, paths: tuple[Path, Path]) -> None:
+    print(f"\n{label}：", flush=True)
+    for path in paths:
+        print(f"  {path.name} SHA-256: {digest(path).hex()}", flush=True)
+
+
 def report_cli_output(label: str, completed: subprocess.CompletedProcess[str]) -> None:
-    print(f"\n--- {label}（退出码 {completed.returncode}）---")
-    print("命令：" + " ".join(completed.args))
+    print(f"\n--- {label}（退出码 {completed.returncode}）---", flush=True)
+    print("命令：" + shlex.join(completed.args), flush=True)
     if completed.stdout:
         print(completed.stdout, end="" if completed.stdout.endswith("\n") else "\n")
     if completed.stderr:
@@ -213,7 +242,7 @@ def report_cli_output(label: str, completed: subprocess.CompletedProcess[str]) -
 
 
 def verify_no_changes(
-    completed: subprocess.CompletedProcess[str], output: Path
+    completed: subprocess.CompletedProcess[str], output: Path, markdown: Path
 ) -> None:
     require(
         completed.returncode == 0,
@@ -223,6 +252,10 @@ def verify_no_changes(
     require("差异总数：新增 0，删除 0，修改 0" in completed.stdout, "相同数据的差异数量不为零")
     require("数据一致" in completed.stdout, "相同数据没有显示无差异提示")
     require(output.is_file(), "CLI 未创建无差异 CSV")
+    require(markdown.is_file(), "CLI 未创建无差异 Markdown 报告")
+    report = markdown.read_text(encoding="utf-8")
+    require("差异总数：新增 0，删除 0，修改 0" in report, "无差异 Markdown 数量不为零")
+    require("数据一致" in report, "无差异 Markdown 未显示数据一致")
     with output.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         require(
@@ -250,13 +283,19 @@ def main() -> int:
         check=False,
         timeout=30,
     )
+    report_cli_output("正式 CLI 帮助", help_result)
     require(help_result.returncode == 0, f"CLI 帮助失败：\n{help_result.stderr}")
     require(
         "默认比较除比较键外的全部公共字段" in help_result.stdout,
         f"CLI 帮助未说明默认比较字段：\n{help_result.stdout}",
     )
+    require("导出 Markdown 差异报告" in help_result.stdout, f"CLI 帮助未说明 Markdown 导出：\n{help_result.stdout}")
 
-    with tempfile.TemporaryDirectory(prefix="sqlite-scout-table-data-diff-") as temporary:
+    temporary_root = Path(os.environ.get("TMPDIR", tempfile.gettempdir())).expanduser()
+    temporary_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="sqlite-scout-table-data-diff-", dir=temporary_root
+    ) as temporary:
         scratch = Path(temporary).resolve()
         before = scratch / "变化前.sqlite"
         after = scratch / "变化后.sqlite"
@@ -281,45 +320,76 @@ def main() -> int:
         )
         input_hashes = {path: digest(path) for path in inputs}
         environment = cli_environment(scratch)
-        completed_commands = []
-        completed_commands.append(("正式 CLI 帮助", help_result))
+        report_source_hashes("正式 CLI 执行前源数据库校验", (before, after))
 
         difference_csv = scratch / "差异.csv"
+        difference_markdown = scratch / "差异.md"
         difference = run_cli(
-            executable, before, after, environment, "--csv", str(difference_csv)
+            executable,
+            before,
+            after,
+            environment,
+            "--csv",
+            str(difference_csv),
+            "--markdown",
+            str(difference_markdown),
+            include_key=False,
         )
-        verify_differences(difference, difference_csv)
-        completed_commands.append(("新增、删除、修改与复合键 CSV", difference))
+        report_cli_output("默认复合主键及新增、删除、修改报告", difference)
+        verify_differences(difference, difference_csv, difference_markdown)
         verify_unchanged_inputs(input_hashes)
 
         no_change_csv = scratch / "无差异.csv"
+        no_change_markdown = scratch / "无差异.md"
         no_change = run_cli(
-            executable, identical, before, environment, "--csv", str(no_change_csv)
+            executable,
+            identical,
+            before,
+            environment,
+            "--csv",
+            str(no_change_csv),
+            "--markdown",
+            str(no_change_markdown),
         )
-        verify_no_changes(no_change, no_change_csv)
-        completed_commands.append(("无差异 CSV", no_change))
+        report_cli_output("显式复合键无差异 CSV/Markdown", no_change)
+        verify_no_changes(no_change, no_change_csv, no_change_markdown)
         verify_unchanged_inputs(input_hashes)
 
         missing_pk = run_cli(
             executable, missing_before, missing_after, environment, include_key=False
         )
+        report_cli_output("缺少主键", missing_pk)
         verify_cli_error(missing_pk, "数据库未声明主键", "缺少主键")
-        completed_commands.append(("缺少主键", missing_pk))
         verify_unchanged_inputs(input_hashes)
 
         schema_mismatch = run_cli(
             executable, before, incompatible, environment
         )
+        report_cli_output("不兼容结构", schema_mismatch)
         verify_cli_error(schema_mismatch, "类型亲和性不兼容", "不兼容结构")
-        completed_commands.append(("不兼容结构", schema_mismatch))
         verify_unchanged_inputs(input_hashes)
 
-        for label, completed in completed_commands:
-            report_cli_output(label, completed)
+        invalid_table_name = "不存在的商品"
+        invalid_table = run_cli(
+            executable,
+            before,
+            after,
+            environment,
+            table_name=invalid_table_name,
+        )
+        report_cli_output("非法表条件的中文报错", invalid_table)
+        verify_cli_error(
+            invalid_table,
+            f"变化前数据库中找不到表「{invalid_table_name}」。",
+            "非法表条件",
+        )
+        verify_unchanged_inputs(input_hashes)
+
+        report_source_hashes("正式 CLI 执行后源数据库校验", (before, after))
 
     print(
-        "通过：已安装 CLI 的新增、删除、修改、未变化行、复合键、"
-        "SQL NULL/空字符串/数值零、无差异、缺少主键和不兼容结构验证；"
+        "通过：已安装 CLI 的新增、删除、修改、未变化行、复合键、CSV/Markdown、"
+        "SQL NULL/空字符串/数值零、无差异、缺少主键、不兼容结构和非法表条件验证；"
         "所有输入数据库 SHA-256 均未改变。"
     )
     return 0

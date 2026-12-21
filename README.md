@@ -619,12 +619,12 @@ sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.
 
 省略 `--key` 时，程序自动使用两侧字段及顺序一致的完整声明主键；没有主键或两侧主键声明不一致时，需要显式指定比较键。`--key 字段` 可选择任意单字段，`--key 字段一,字段二` 可选择组合字段，也可重复传入 `--key`。这些字段不必声明为主键或具有唯一约束，无主键表也可以比较，但程序会验证它们在每一侧实际数据中都非 SQL `NULL`，且单字段值或组合值唯一。空字符串可以作为键值，只要满足唯一性。
 
-先在临时目录生成合成订单快照。样例包含中文、SQL `NULL`、各一条新增和删除记录，以及两条修改记录；`门店` 和 `单号` 单独都不能唯一定位记录，因此默认使用两侧声明的组合主键：
+先在临时目录生成合成订单快照。样例包含中文、复合主键、SQL `NULL`、空字符串和整数库存零值，以及各一条新增和删除记录、两条修改记录；`门店` 和 `单号` 单独都不能唯一定位记录，因此默认使用两侧声明的组合主键：
 
 ```bash
 python -m pip install .
 demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-table-data-diff.XXXXXX")"
-python3 examples/table_data_diff/create_demo.py --output-dir "$demo_dir"
+python3 examples/table_diff/create_demo.py --output-dir "$demo_dir"
 sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
   --table 订单
 
@@ -640,7 +640,7 @@ sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
   --table 订单 --key 客户姓名 --markdown "$demo_dir/按客户姓名比较.md"
 ```
 
-默认比较的结果应为旧库 4 行、新库 4 行，新增 1 条、删除 1 条、修改 2 条：新增“华东 / 104”，删除“华东 / 102”；“华东 / 101”的备注从 SQL `NULL` 变为“已补录发票”，“华北 / 103”的状态从“待处理”变为“已处理”。交换两个输入文件会反转新增、删除和字段前后值的方向。
+默认比较的结果应为旧库 4 行、新库 4 行，新增 1 条、删除 1 条、修改 2 条：新增“华东 / 104”，删除“华东 / 102”；“华东 / 101”的备注从 SQL `NULL` 变为“已补录发票”、库存从数值 `0` 变为 `1`，“华北 / 103”的状态从“待处理”变为“已处理”。被删除的“华东 / 102”原备注为空字符串，报告会将其标为“（空字符串）”，与 SQL `NULL` 区分。交换两个输入文件会反转新增、删除和字段前后值的方向。
 
 `--table 订单` 会在旧库和新库中选择同名的 `订单` 表；旧式 `--before-table` 与 `--after-table` 参数仍可使用，但两侧表名仍须相同。CSV 为 UTF-8 格式，含“差异类型、比较键、字段、变化前、变化后”表头；每个变化字段占一行，`比较键` 列以 JSON 对象记录单字段或组合键。Markdown 报告可用 `--markdown` 或 `--md` 导出；HTML 是可直接离线打开、按变化类别筛选和搜索比较键的单文件报告，无需启动服务。
 
@@ -661,10 +661,10 @@ sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
 
 输入数据库均以只读方式打开，比较不会修改源库，也不会生成或执行数据迁移 SQL。报告输出路径不能覆盖任一输入数据库。示例数据由生成器创建，均为虚构内容。**注意：对真实数据库运行时，报告会包含实际业务记录及字段的前后值，HTML 文件本身不加密。**分享前请确认数据获准分享，并先排除敏感记录或字段、做好脱敏。
 
-从源码可运行正式命令的专项冒烟检查，覆盖自动主键、显式单字段和组合键、无主键表、行数与增删改、三种报告、无效键拒绝及输入库只读保护：
+从源码可运行正式命令的专项冒烟检查，覆盖默认复合主键、显式复合键、无主键与不兼容结构提示、行数与增删改、相同数据、CSV/Markdown 内容及输入库只读保护：
 
 ```bash
-python scripts/smoke_table_data_comparison.py
+python scripts/smoke_sqlite_table_data_diff.py
 ```
 
 网页可从导航中的“表数据差异”打开，也可直接访问 `/table-data-diff/`。
