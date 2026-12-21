@@ -263,6 +263,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="导出为 UTF-8 文件；省略或使用 - 时写入标准输出",
     )
 
+    foreign_key_check = subparsers.add_parser(
+        "foreign-key-check",
+        help="只读检查数据库中的悬空外键引用",
+        description="使用 SQLite 的 foreign_key_check 检查已声明外键是否存在悬空引用；数据库以只读方式打开，不会修改记录。",
+    )
+    foreign_key_check.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+
     notebook = subparsers.add_parser(
         "query-notebook",
         help="在本机保存、管理并运行只读命名参数查询",
@@ -488,6 +495,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _schema_catalog(args)
         if args.command in {"schema-map", "schema-report"}:
             return _schema_report(args)
+        if args.command == "foreign-key-check":
+            return _foreign_key_check(args)
         if args.command == "query-notebook":
             return _query_notebook(args)
         if args.command == "query-bookmark":
@@ -990,6 +999,64 @@ def _schema_report(args: argparse.Namespace) -> int:
     except OSError as exc:
         raise SchemaCatalogError(f"导出数据库结构报告失败：{exc}") from exc
     print(f"已导出 SQLite 数据库结构报告：{destination}")
+    return 0
+
+
+def _foreign_key_check(args: argparse.Namespace) -> int:
+    from .foreign_key_check import inspect_foreign_keys
+
+    with SQLiteReader(args.database) as reader:
+        result = inspect_foreign_keys(reader.connection)
+        print(f"数据库：{reader.path}")
+        if not result["has_foreign_keys"]:
+            print("没有可检查的外键。")
+            return 0
+        if result["violation_count"]:
+            print(f"发现 {result['violation_count']} 条外键引用错误。")
+        else:
+            print(
+                f"检查了 {result['foreign_key_count']} 个外键约束，"
+                "未发现外键引用错误。"
+            )
+
+        for table in result["tables"]:
+            if not table["foreign_key_count"]:
+                continue
+            print(
+                f"子表：{table['table']}；外键约束：{table['foreign_key_count']}；"
+                f"引用错误：{table['violation_count']}"
+            )
+            for foreign_key in table["foreign_keys"]:
+                mappings = "；".join(
+                    f"子字段：{source} → 父字段：{target}"
+                    for source, target in foreign_key["columns"]
+                )
+                print(
+                    f"  外键编号：{foreign_key['id']}；目标表："
+                    f"{foreign_key['target_table']}"
+                )
+                print(f"    字段映射：{mappings}")
+                for violation in foreign_key["violations"]:
+                    if violation["identity_type"] == "rowid":
+                        identity = f"子行 rowid：{violation['identity']}"
+                    elif violation["identity_type"] == "primary_key":
+                        identity = "子行主键（WITHOUT ROWID）：" + json.dumps(
+                            violation["identity"],
+                            ensure_ascii=False,
+                            default=_table_compare_json_value,
+                        )
+                    else:
+                        identity = "子行定位：不可用"
+                    print(f"    {identity}")
+                    if violation["row"] is not None:
+                        row = json.dumps(
+                            violation["row"],
+                            ensure_ascii=False,
+                            default=_table_compare_json_value,
+                        )
+                        print(f"    子行字段：{row}")
+                    if violation["identification_note"]:
+                        print(f"    说明：{violation['identification_note']}")
     return 0
 
 

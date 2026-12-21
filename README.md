@@ -278,6 +278,38 @@ python3 examples/related_rows/create_demo.py --output "$demo_root/shop.db"
 
 手动指定旧系统订单关系后，关闭并重新启动网页，配置仍会保留；使用上述临时路径时，手动配置文件也位于同一临时目录。历史页面操作与浏览器验收记录见 [外键及手动关联浏览验收](docs/related-rows-browser-acceptance.md)。关联记录导航的自动检查入口见[从源码验证](#从源码验证)。
 
+## 检查外键引用
+
+网页导航用于查看关联记录；要批量检查数据库中已声明外键是否存在悬空引用，可运行正式 CLI 命令 `foreign-key-check`。下面的命令会在临时目录生成一份合成数据库，其中有有效关联、缺失的父记录、复合外键、部分为 `NULL` 的复合外键以及中文表名，然后执行只读检查：
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-foreign-key-check.XXXXXX")"
+database="$demo_dir/orders.sqlite"
+python3 examples/foreign_key_check/create_demo.py --output "$database"
+sqlite-scout foreign-key-check "$database"
+```
+
+示例输出（路径会因临时目录而异；展示顺序可能随表名排序略有不同）：
+
+```text
+数据库：/tmp/sqlite-scout-foreign-key-check.ABC123/orders.sqlite
+发现 2 条外键引用错误。
+子表：orders；外键约束：1；引用错误：1
+  外键编号：0；目标表：customers
+    字段映射：子字段：customer_id → 父字段：customer_id
+    子行 rowid：5002
+    子行字段：{"order_id":5002,"customer_id":999,"order_note":"客户记录不存在"}
+子表：人员分配；外键约束：1；引用错误：1
+  外键编号：0；目标表：departments
+    字段映射：子字段：region_code → 父字段：region_code；子字段：department_id → 父字段：department_id
+    子行 rowid：9002
+    子行字段：{"assignment_id":9002,"employee_name":"李宁","region_code":"east","department_id":99}
+```
+
+复合外键按整组字段检查；只有子表中整组外键值都非 `NULL`、且目标表找不到匹配组合时，才算悬空引用。任一组成字段为 `NULL` 时，SQLite 不要求该组引用目标记录，因此示例中的 `人员分配` 第 3 行不会报错。普通 rowid 表会显示 SQLite 提供的子行 `rowid` 和完整字段值；`WITHOUT ROWID` 表优先显示主键值。若表同时占用了 `rowid`、`_rowid_` 和 `oid` 名称，或无法可靠还原 `WITHOUT ROWID` 的违规行，命令会明确说明定位限制，不会猜测记录。
+
+空数据库或没有声明外键时，命令会说明没有可检查的外键；已声明外键但表为空，或所有引用都有效时，会报告没有发现错误。检查仅读取数据库，不会修复、删除或写入记录；若需修复悬空引用，请先备份数据库，再自行决定修改方式。
+
 ## 在记录详情中直接编辑单条记录
 
 打开数据库后，在表格中选择一条记录并进入“记录详情”。具备唯一定位字段的记录会提供编辑入口。进入编辑模式后，可修改文本、整数、小数、空值及布尔值；提交前页面会按字段列出原值和新值，便于逐项核对。确认后，SQLite Scout 会对当前数据库执行 `UPDATE`，提示实际受影响的记录数，并重新读取和显示已更新的真实记录。没有可唯一定位字段的记录不会显示此编辑入口。
