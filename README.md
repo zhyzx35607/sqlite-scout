@@ -915,6 +915,8 @@ sqlite-scout export-table-json examples/query_notebook/orders.sqlite orders orde
 
 查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。在“SQL 查询”中运行只读查询后，结果页会自动显示该 SQL 在当前连接和参数下的计划；也可以只填写 SQL 与参数，点击“查看查询计划”单独分析。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重），并汇总扫描表与索引名称。点击“复制计划说明”可复制包含 SQL、概要和步骤原文的文本，便于保存或分享。
 
+冷机器无需单独安装数据库分析服务：先按“安装与第一次运行”准备 Python 3.10 或更新版本的虚拟环境并执行 `python -m pip install .`，即可使用正式 CLI 的 `query-plan` 子命令。此命令通过当前 Python 的 `sqlite3` 模块调用 SQLite；可运行 `python -c 'import sqlite3; print(sqlite3.sqlite_version)'` 查看实际 SQLite 版本。不同 SQLite 版本可能改变计划节点编号或原始详情文字，因此应以本机输出为准；计划描述的是 SQLite 对访问方式的选择，不是实际执行耗时，也不能单独证明查询一定快或慢。
+
 CLI 也可以直接读取 SQL 文件进行计划分析。下面的命令会在系统临时目录创建 2000 行测试表，其中 `code` 没有索引，`category` 有一个由建库脚本显式创建的索引；随后分别检查无索引扫描、索引查找和临时排序：
 
 ```bash
@@ -1275,12 +1277,13 @@ python3 scripts/smoke_saved_table_views_browser.py --require-browser
 
 字段分析脚本会运行已安装的 `sqlite-scout profile` 命令、启动本地网页，并核对 API、网页 CSV、CLI CSV 与示例数据库；查询笔记脚本会检查已保存查询的网页与命令行结果；图表脚本会以示例数据库执行真实查询并检查 SVG 导出及网页图表结果；兼容的表数据比较脚本会创建临时 SQLite 快照，检查 CLI、网页 API、CSV、重复键提示及输入文件只读保护；`smoke_table_data_comparison.py` 专门检查正式 `table-data-diff` 命令的默认主键、自定义单字段和组合键、无主键表、两侧行数、增删改前后值、CSV/Markdown/HTML 导出、缺失字段/空值/重复键拒绝和源库哈希不变；数据库比较脚本会创建两份有真实结构和数据差异的 SQLite 文件，核对 CLI、网页结构总览、行差异、CSV 内容及源文件哈希。结构图测试会创建包含多表、索引和外键的真实 SQLite 文件，检查结构读取、CLI SVG/HTML 导出、网页图、表浏览跳转及源库只读保护；还会创建没有外键的数据库，确认其独立表可正常展示。关系图测试覆盖旧入口；结构说明书测试会启动真实 CLI 导出 Markdown，并检查名称搜索结果和只读连接。
 
-查询计划冒烟脚本会在临时 SQLite 库上通过正式 CLI 和网页接口检查无索引全表扫描、有索引查找、命名参数与语法错误，并比较计划分析前后的表结构和数据快照。真实浏览器脚本会从查询结果页和 SQL 编辑器操作入口，核对表扫描、索引查找、左连接顺序和语法错误，逐字检查复制文本，并保存有索引计划的实际页面截图。`--require-browser` 会在 Playwright 或 Chromium 缺失时失败，不会静默跳过；截图默认保存在 `$TMPDIR/sqlite-scout-query-plan.png`，也可用 `--screenshot` 指定路径：
+查询计划冒烟脚本会在临时 SQLite 库上通过正式 CLI 和网页接口检查无索引全表扫描、有索引查找、命名参数与语法错误，并比较计划分析前后的表结构和数据快照。`smoke_sqlite_query_plan.py` 会打印实际执行的正式 CLI 命令、完整输出和退出码，将 CLI 保留的计划节点与同一 SQLite 连接库直接返回的 `EXPLAIN QUERY PLAN` 逐行核对，并检查数据库 SHA-256、表结构、表数据及 SQLite sidecar 在分析前后保持一致。真实浏览器脚本会从查询结果页和 SQL 编辑器操作入口，核对表扫描、索引查找、左连接顺序和语法错误，逐字检查复制文本，并保存有索引计划的实际页面截图。`--require-browser` 会在 Playwright 或 Chromium 缺失时失败，不会静默跳过；截图默认保存在 `$TMPDIR/sqlite-scout-query-plan.png`，也可用 `--screenshot` 指定路径：
 
 ```bash
 python3 -m pip install playwright
 python3 -m playwright install chromium
 python3 scripts/smoke_query_plan.py
+python3 scripts/smoke_sqlite_query_plan.py
 python3 scripts/smoke_query_plan_browser.py --require-browser
 ```
 

@@ -47,6 +47,7 @@ jobs:
               python scripts/smoke_saved_queries.py
               python scripts/smoke_query_notebook.py
               python scripts/smoke_query_plan.py
+              python scripts/smoke_sqlite_query_plan.py
               python scripts/smoke_query_plan_view.py
               python scripts/smoke_query_plan_guide.py
               python scripts/smoke_query_plan_reader.py

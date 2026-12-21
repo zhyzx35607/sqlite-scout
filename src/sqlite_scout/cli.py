@@ -127,7 +127,17 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--explain", action="store_true", help="执行查询前显示 SQLite 查询计划、全表扫描和索引使用情况")
     query.add_argument("--explain-only", action="store_true", help="只显示 SQLite 查询计划，不运行查询或记录历史")
 
-    query_plan = subparsers.add_parser("query-plan", help="只读分析 SQL 文件的查询计划，区分扫描类型并定位现有索引")
+    query_plan = subparsers.add_parser(
+        "query-plan",
+        help="只读分析 SQL 文件的查询计划，区分扫描类型并定位现有索引",
+        description="只读取 SQL 文件并生成 SQLite 查询计划，不执行原查询。",
+        epilog=(
+            "示例（在仓库根目录运行）：\n"
+            "  sqlite-scout query-plan examples/query_plan/orders.sqlite \\\n"
+            "    examples/query_plan/without_index.sql --param customer_id=37"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     query_plan.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     query_plan.add_argument("sql_file", metavar="SQL文件", help="UTF-8 编码的 SQL 文件")
     query_plan.add_argument("--markdown", metavar="输出", help="将 SQL、原始计划、中文解读和相关索引导出为 Markdown")
