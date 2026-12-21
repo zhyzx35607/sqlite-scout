@@ -32,6 +32,15 @@ def create_database(path: Path, definition: str, rows: list[tuple] = ()) -> None
             )
 
 
+def run_diff_data(before: Path, after: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + environment.get("PYTHONPATH", "")
+    return subprocess.run(
+        [sys.executable, "-m", "sqlite_scout", "diff-data", str(before), str(after), *options],
+        cwd=ROOT, env=environment, capture_output=True, encoding="utf-8", timeout=30,
+    )
+
+
 class TableDataDiffTests(unittest.TestCase):
     def test_sample_diffs_include_null_changes_and_composite_keys(self) -> None:
         before, after = SAMPLES / "before.db", SAMPLES / "after.db"
@@ -101,6 +110,72 @@ class TableDataDiffTests(unittest.TestCase):
 
         self.assertEqual(file_digest(before), before_hash)
         self.assertEqual(file_digest(after), after_hash)
+
+    def test_cli_diff_data_selects_primary_key_and_limits_exported_records(self) -> None:
+        before, after = SAMPLES / "before.db", SAMPLES / "after.db"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "差异.csv"
+            completed = run_diff_data(before, after, "--table", "订单", "--limit", "2", "--csv", str(output))
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("比较键：门店, 单号", completed.stdout)
+            self.assertIn("记录总数：变化前 4，变化后 4", completed.stdout)
+            self.assertIn("差异总数：新增 1，删除 1，修改 2", completed.stdout)
+            self.assertIn("明细已截断，仅显示前 2 条", completed.stdout)
+            shown_keys = [
+                line.split("比较键 ", 1)[1]
+                for line in completed.stdout.splitlines()
+                if line.startswith("【")
+            ]
+            self.assertEqual(len(shown_keys), 2)
+
+            with output.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual({row["比较键"] for row in rows}, set(shown_keys))
+            self.assertGreater(len(rows), len(shown_keys))
+
+    def test_cli_diff_data_zero_limit_preserves_summary(self) -> None:
+        completed = run_diff_data(
+            SAMPLES / "before.db", SAMPLES / "after.db", "--table", "订单", "--limit", "0",
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("差异总数：新增 1，删除 1，修改 2", completed.stdout)
+        self.assertIn("明细已截断，仅显示前 0 条", completed.stdout)
+        self.assertNotIn("】比较键", completed.stdout)
+
+    def test_cli_diff_data_negative_limit_is_rejected(self) -> None:
+        completed = run_diff_data(
+            SAMPLES / "before.db", SAMPLES / "after.db", "--table", "订单", "--limit", "-1",
+        )
+
+        self.assertEqual(completed.returncode, 2, completed.stdout + completed.stderr)
+        self.assertIn("--limit", completed.stderr)
+        self.assertIn("非负整数", completed.stderr)
+
+    def test_cli_diff_data_rejects_missing_table_and_invalid_keys(self) -> None:
+        definition = "CREATE TABLE records (store TEXT, number INTEGER, value TEXT)"
+        cases = (
+            ("missing", "CREATE TABLE other (id INTEGER PRIMARY KEY)", [], "变化后数据库中找不到表「records」"),
+            ("duplicate", definition, [("甲", 1, "第一行"), ("甲", 1, "第二行")],
+             "变化后表「records」存在重复的比较键值（store='甲'、number=1）"),
+            ("null", definition, [("甲", None, "空键")],
+             "变化后表「records」的比较键存在 NULL 值（store='甲'、number=NULL）"),
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            before = directory / "before.db"
+            create_database(before, definition, [("甲", 1, "旧值")])
+            for name, after_definition, rows, message in cases:
+                with self.subTest(case=name):
+                    after = directory / f"{name}.db"
+                    create_database(after, after_definition, rows)
+                    completed = run_diff_data(
+                        before, after, "--table", "records", "--key", "store,number",
+                    )
+
+                    self.assertEqual(completed.returncode, 2, completed.stdout + completed.stderr)
+                    self.assertIn(message, completed.stderr)
 
     def test_duplicate_composite_key_is_rejected(self) -> None:
         for duplicate_side in ("变化前", "变化后"):

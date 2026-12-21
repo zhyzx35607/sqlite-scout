@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成用于表数据差异比较的两份 SQLite 示例数据库。"""
+"""生成用于表数据差异比较的 SQLite 示例数据库。"""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def create_database(path: Path, rows: list[tuple[object, ...]]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="生成表数据差异比较用的两份中文 SQLite 示例数据库")
+    parser = argparse.ArgumentParser(description="生成表数据差异比较用的中文 SQLite 示例数据库")
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -54,9 +54,14 @@ def main() -> int:
     output_dir = parser.parse_args().output_dir.expanduser().resolve()
     before = output_dir / "before.db"
     after = output_dir / "after.db"
+    reordered = output_dir / "reordered.db"
     create_database(before, BEFORE_ROWS)
     create_database(after, AFTER_ROWS)
-    print(f"已生成两份订单快照：\n  变化前：{before}\n  变化后：{after}")
+    create_database(reordered, list(reversed(BEFORE_ROWS)))
+    print(
+        f"已生成三份订单快照：\n  变化前：{before}\n  变化后：{after}"
+        f"\n  仅插入顺序变化：{reordered}"
+    )
     return 0
 
 

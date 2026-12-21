@@ -13,6 +13,8 @@ def render_html(
     result: dict[str, Any],
     records: Sequence[dict[str, Any]] | None = None,
     change_type: str | None = None,
+    *,
+    truncation_limit: int | None = None,
 ) -> str:
     """Render comparison results as a self-contained, script-safe HTML report."""
     selected_records = result["records"] if records is None else records
@@ -27,6 +29,7 @@ def render_html(
         "compare_columns": list(result.get("compare_columns", result["common_columns"])),
         "counts": dict(result["counts"]),
         "change_type": change_type,
+        "truncation_limit": truncation_limit,
         "records": [
             {
                 "status": str(record["status"]),
@@ -61,6 +64,8 @@ def write_html(
     records: Sequence[dict[str, Any]],
     destination: str | Path,
     change_type: str | None = None,
+    *,
+    truncation_limit: int | None = None,
 ) -> Path:
     """Write a standalone HTML report to ``destination`` and return its path."""
     path = Path(destination).expanduser().resolve()
@@ -74,7 +79,10 @@ def write_html(
     ):
         raise ValueError("HTML 报告路径不能覆盖变化前或变化后的数据库。")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_html(result, records, change_type), encoding="utf-8")
+    path.write_text(
+        render_html(result, records, change_type, truncation_limit=truncation_limit),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -173,6 +181,7 @@ _DOCUMENT = """<!doctype html>
     </section>
     <section class="panel">
       <h2>差异明细</h2>
+      <p id="truncation-notice" class="muted" hidden></p>
       <div class="filters">
         <label>差异类型
           <select id="category-filter"><option value="全部">全部</option><option value="新增">新增</option><option value="删除">删除</option><option value="修改">修改</option></select>
@@ -295,7 +304,9 @@ _DOCUMENT = """<!doctype html>
         if (filtered.length) {
           for (const record of filtered) recordsRoot.append(renderRecord(record));
         } else {
-          recordsRoot.append(text("p", "没有符合筛选条件的差异记录。", "empty"));
+          const message = report.truncation_limit === 0
+            ? "差异明细未包含在此报告中。" : "没有符合筛选条件的差异记录。";
+          recordsRoot.append(text("p", message, "empty"));
         }
         document.getElementById("result-count").textContent = `显示 ${filtered.length} 条差异`;
       };
@@ -307,6 +318,11 @@ _DOCUMENT = """<!doctype html>
         ? report.before_table : `${report.before_table} → ${report.after_table}`;
       document.getElementById("key-label").textContent = report.key_columns.join("、");
       document.getElementById("column-label").textContent = report.compare_columns.length ? report.compare_columns.join("、") : "未选择字段";
+      if (report.truncation_limit !== null) {
+        const notice = document.getElementById("truncation-notice");
+        notice.textContent = `明细已截断，仅包含前 ${report.truncation_limit} 条差异，汇总仍按全部差异统计。`;
+        notice.hidden = false;
+      }
       const countRoot = document.getElementById("counts");
       for (const [label, kind] of [["新增", "added"], ["删除", "deleted"], ["修改", "modified"]]) {
         const count = document.createElement("div");

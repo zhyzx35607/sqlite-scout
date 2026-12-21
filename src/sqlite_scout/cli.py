@@ -428,7 +428,8 @@ def build_parser() -> argparse.ArgumentParser:
     table_compare.add_argument("--csv", metavar="文件", help="导出差异 CSV（UTF-8；SQL NULL 标记为“（SQL NULL）”）")
 
     table_data_diff = subparsers.add_parser(
-        "table-data-diff",
+        "diff-data",
+        aliases=["table-data-diff"],
         help="比较两份 SQLite 数据库中指定表的数据差异",
         description="默认按两侧一致的声明主键比较同名表，也可用 --key 指定共有、非 NULL 且唯一的比较键。只读显示变化后相对变化前的新增、删除和修改，区分 NULL 与空字符串。",
     )
@@ -448,6 +449,10 @@ def build_parser() -> argparse.ArgumentParser:
     table_data_diff.add_argument(
         "--type", dest="change_type", choices=("新增", "删除", "修改"),
         metavar="类型", help="终端和 CSV/Markdown 仅显示该类型；HTML 以该类型作为初始筛选，默认显示全部",
+    )
+    table_data_diff.add_argument(
+        "--limit", type=_non_negative_diff_limit, default=None, metavar="数量",
+        help="最多显示和导出的差异记录数；默认显示全部；不影响两侧行数和差异汇总，0 表示不显示明细",
     )
     table_data_diff.add_argument("--csv", metavar="文件", help="导出逐字段前后值 CSV（UTF-8）")
     table_data_diff.add_argument("--markdown", "--md", metavar="文件", help="导出 Markdown 差异报告（UTF-8）")
@@ -546,7 +551,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command in {"table-compare", "compare"}:
             return _table_compare(args)
-        if args.command == "table-data-diff":
+        if args.command in {"diff-data", "table-data-diff"}:
             return _table_data_diff(args)
         if args.command in {"schema-compare", "结构对比"}:
             return _schema_compare(args)
@@ -738,10 +743,13 @@ def _table_data_diff(args: argparse.Namespace) -> int:
         key_columns,
         columns=columns,
     )
-    records = [
+    filtered_records = [
         record for record in result["records"]
         if args.change_type is None or record["status"] == args.change_type
     ]
+    limit = getattr(args, "limit", None)
+    truncated = limit is not None and len(filtered_records) > limit
+    records = filtered_records[:limit] if limit is not None else filtered_records
     print("SQLite 表数据差异")
     print(f"变化前：{result['before']}")
     print(f"变化后：{result['after']}")
@@ -752,8 +760,10 @@ def _table_data_diff(args: argparse.Namespace) -> int:
     counts = result["counts"]
     print(f"差异总数：新增 {counts['新增']}，删除 {counts['删除']}，修改 {counts['修改']}")
     if args.change_type:
-        print(f"当前筛选：{args.change_type}（{len(records)} 条）")
-    if not records:
+        print(f"当前筛选：{args.change_type}（{len(filtered_records)} 条）")
+    if truncated:
+        print(f"明细已截断，仅显示前 {limit} 条，汇总仍按全部差异统计。")
+    if not filtered_records:
         if not any(counts.values()):
             print("数据一致")
         else:
@@ -818,19 +828,36 @@ def _table_data_diff(args: argparse.Namespace) -> int:
         destination = Path(args.markdown).expanduser().resolve()
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(
-            _table_data_diff_markdown(result, records, args.change_type), encoding="utf-8"
+            _table_data_diff_markdown(
+                result,
+                records,
+                args.change_type,
+                limit if truncated else None,
+            ),
+            encoding="utf-8",
         )
         print(f"\n已导出 Markdown 差异报告：{destination}")
     if args.html:
         from .table_data_diff.offline import write_html
 
-        destination = write_html(result, result["records"], args.html, args.change_type)
+        html_records = result["records"][:limit] if limit is not None else result["records"]
+        html_truncated = limit is not None and len(result["records"]) > limit
+        destination = write_html(
+            result,
+            html_records,
+            args.html,
+            args.change_type,
+            truncation_limit=limit if html_truncated else None,
+        )
         print(f"\n已导出离线 HTML 差异报告：{destination}")
     return 0
 
 
 def _table_data_diff_markdown(
-    result: dict[str, Any], records: list[dict[str, Any]], change_type: str | None
+    result: dict[str, Any],
+    records: list[dict[str, Any]],
+    change_type: str | None,
+    truncation_limit: int | None = None,
 ) -> str:
     counts = result["counts"]
     lines = [
@@ -847,8 +874,13 @@ def _table_data_diff_markdown(
     ]
     if change_type:
         lines.append(f"- 当前筛选：{_table_data_diff_markdown_text(change_type)}")
+    if truncation_limit is not None:
+        lines.append(
+            f"- 明细：已截断，仅显示前 {truncation_limit} 条，汇总仍按全部差异统计"
+        )
     if not records:
-        lines.extend(["", "数据一致。" if not any(counts.values()) else "当前筛选下没有符合条件的差异。"])
+        if truncation_limit is None:
+            lines.extend(["", "数据一致。" if not any(counts.values()) else "当前筛选下没有符合条件的差异。"])
         return "\n".join(lines) + "\n"
 
     lines.extend(
@@ -1601,6 +1633,16 @@ def _positive_search_limit(value: str) -> int:
         raise argparse.ArgumentTypeError("数量必须是正整数") from exc
     if limit < 1:
         raise argparse.ArgumentTypeError("数量必须大于 0")
+    return limit
+
+
+def _non_negative_diff_limit(value: str) -> int:
+    try:
+        limit = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("数量必须是非负整数") from exc
+    if limit < 0:
+        raise argparse.ArgumentTypeError("数量必须是非负整数")
     return limit
 
 
