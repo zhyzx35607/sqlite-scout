@@ -81,6 +81,7 @@ def run_cli(
     environment: dict[str, str],
     *options: str,
     include_key: bool = True,
+    table_name: str = TABLE,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
@@ -89,7 +90,7 @@ def run_cli(
             str(before),
             str(after),
             "--table",
-            TABLE,
+            table_name,
             *(["--key", ",".join(KEY_COLUMNS)] if include_key else []),
             *options,
         ],
@@ -224,6 +225,12 @@ def verify_unchanged_inputs(
         require(digest(path) == expected_hash, f"CLI 修改了输入数据库：{path.name}")
 
 
+def report_source_hashes(label: str, paths: tuple[Path, Path]) -> None:
+    print(f"\n{label}：", flush=True)
+    for path in paths:
+        print(f"  {path.name} SHA-256: {digest(path).hex()}", flush=True)
+
+
 def report_cli_output(label: str, completed: subprocess.CompletedProcess[str]) -> None:
     print(f"\n--- {label}（退出码 {completed.returncode}）---", flush=True)
     print("命令：" + shlex.join(completed.args), flush=True)
@@ -313,6 +320,7 @@ def main() -> int:
         )
         input_hashes = {path: digest(path) for path in inputs}
         environment = cli_environment(scratch)
+        report_source_hashes("正式 CLI 执行前源数据库校验", (before, after))
 
         difference_csv = scratch / "差异.csv"
         difference_markdown = scratch / "差异.md"
@@ -361,9 +369,27 @@ def main() -> int:
         verify_cli_error(schema_mismatch, "类型亲和性不兼容", "不兼容结构")
         verify_unchanged_inputs(input_hashes)
 
+        invalid_table_name = "不存在的商品"
+        invalid_table = run_cli(
+            executable,
+            before,
+            after,
+            environment,
+            table_name=invalid_table_name,
+        )
+        report_cli_output("非法表条件的中文报错", invalid_table)
+        verify_cli_error(
+            invalid_table,
+            f"变化前数据库中找不到表「{invalid_table_name}」。",
+            "非法表条件",
+        )
+        verify_unchanged_inputs(input_hashes)
+
+        report_source_hashes("正式 CLI 执行后源数据库校验", (before, after))
+
     print(
         "通过：已安装 CLI 的新增、删除、修改、未变化行、复合键、CSV/Markdown、"
-        "SQL NULL/空字符串/数值零、无差异、缺少主键和不兼容结构验证；"
+        "SQL NULL/空字符串/数值零、无差异、缺少主键、不兼容结构和非法表条件验证；"
         "所有输入数据库 SHA-256 均未改变。"
     )
     return 0
