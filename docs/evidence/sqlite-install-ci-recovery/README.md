@@ -1,6 +1,6 @@
 # SQLite 安装与端到端：CI 因果恢复取证
 
-记录日期：2026-12-21（UTC）。本轮工作区基线为
+记录日期：2026-12-21（UTC）。首轮工作区基线为
 `497e588a3048f303b1ceac00da61d9e0042631ef`。本记录不代表该提交或待合并提交的远端检查已通过。
 
 ## 状态：因果修复仍阻塞
@@ -52,6 +52,16 @@ python scripts/smoke_foreign_key_orphans.py
 | 目标 `c4d1bc1` 与基线 `497e588`，换可访问镜像后重跑 installed-query | 两者均退出 `0`；CSV 表头及两行数据、特殊字符、NULL/空字符串约定和源库摘要不变检查通过。目标脚本仍可继承宿主依赖，不能忽略该隔离差异。 | `$TMPDIR/verified-failed-sha-installed-query-with-mirror.log`；`$TMPDIR/verified-current-installed-query-with-mirror.log` |
 
 补充复跑也得到同样的本机现象：`$TMPDIR/audit-smoke-sqlite-scout-Pd9GsF.log` 通过，`$TMPDIR/audit-smoke-installed-query-export-E2k4yk.log` 在默认索引获取构建依赖失败，`$TMPDIR/audit-smoke-installed-query-export-mirror-wZHeDC.log` 换镜像后通过。换镜像不是已验证的 CI 修复。
+
+## Round 2 本地精确命令复核（2026-12-21 UTC）
+
+- 本轮检查基线完整 SHA 为 `9c657df4780bafb467a62326c19a71161a52b92b`，执行时工作区代码来自该提交。当前 workflow 的 unittest、pytest、结构报告与脱敏、查询与导出、表浏览与统计、数据库比较、浏览器依赖安装及浏览器 smoke 均退出 `0`。安装与端到端 suite 退出 `1`；因此本地等价的 `smoke` 聚合条件为 `CHECKS_RESULT=failure`、`BROWSER_RESULT=success`，聚合必须失败。
+- 在新建临时 venv 后，原样执行 workflow 安装命令 `python -m pip install . pytest` 退出 `0`。随后按 workflow 原顺序执行 `python scripts/smoke_sqlite_scout.py`（退出 `0`）和 `python scripts/smoke_installed_sqlite_query_export.py`（退出 `1`）；原样重复这两条 suite 命令仍得到同样结果。没有切换包源或放宽安装隔离。
+- 当前本地重现的**首个底层异常**出现在第二条 smoke 里，源码快照 wheel 的隔离构建环境访问 `/simple/setuptools/` 时连续收到 `NewConnectionError ... [Errno 111] Connection refused`。其后 pip 汇总为 `No matching distribution found for setuptools>=68`，smoke 在 `scripts/smoke_installed_sqlite_query_export.py:53` 将它包装为 `RuntimeError`，CI suite 最终返回 `1`。这些是该本地复跑的网络/依赖解析失败链，不是目标 GitHub run 的已确认异常；由于 wheel 尚未构建，正式 CLI 的仓库外临时 SQLite 查询断言没有执行。
+- 该复跑的完整日志、命令记录和退出码保存在仓库外：`/data/factory-tmp/auto-20261220-sqlite-install-e2e-causal-recovery/sqlite-ci-round2-20261221T031436Z/install_and_e2e.log`、`install_and_e2e.retry.log`、对应 `.command.txt` 与 `.exit_code`；其余 suite 各有相同命名的 `.log`、`.command.txt` 和 `.exit_code`。`01-install.log` 记录原安装命令成功。日志中的本地异常不能补足缺失的目标 run 原始日志。
+- 目标 run `50706850913`（完整 SHA `c4d1bc10834320f28453b8d0145202b25608a3db`）仍未取得完整 job 日志：其 annotation 只有下游 `Process completed with exit code 1.`，无法区分远端的首个有效异常及失败子命令。故本轮未做代码层因果修复，也未证明干净安装后的正式入口查询成功；因果结论仍阻塞。
+- 本轮重新取证时，`gh auth status` 显示 CLI 未登录，`gh run view 50706850913 --repo zhyzx35607/sqlite-scout --log` 退出 `4`；匿名查询该 run 与 jobs 的 GitHub API 均返回 HTTP `403`（共享出口 IP 的未认证 API rate limit 已用尽）。这只是日志读取受阻证据，不是目标运行日志或其异常证据。
+- `python scripts/check_desensitization.py` 退出 `0`；非示例邮箱、手机号、本机用户路径、私钥和 bearer credential 的命中数均为 `0`。其余完整结构/脱敏 suite 记录在同一目录的 `structure_and_desensitization.log`。
 
 ## 禁止合并条件与后续取证
 
