@@ -225,6 +225,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="导出重复值、出现次数和记录样例的 UTF-8 CSV",
     )
 
+    search_data = subparsers.add_parser(
+        "search-data",
+        help="只读搜索 SQLite 数据库中的文本内容",
+        description="跨表搜索文本字段，显示匹配表、字段、值预览和可用定位信息；rowid 定位不是稳定业务标识。数据库以只读方式打开。",
+    )
+    search_data.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    search_data.add_argument("keyword", metavar="关键词", help="要搜索的文本")
+    search_data.add_argument(
+        "--table", action="append", metavar="表名",
+        help="只搜索指定表；可重复指定，默认搜索全部用户表",
+    )
+    search_data.add_argument(
+        "--limit", type=_positive_search_limit, default=100, metavar="数量",
+        help="最多显示的匹配数（默认：100；达到上限时会提示结果可能不完整）",
+    )
+
     duplicate_records = subparsers.add_parser(
         "duplicate-records",
         aliases=["duplicate-record", "重复记录"],
@@ -499,6 +515,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _column_profile(args)
         if args.command in {"duplicate-values", "duplicates", "duplicate_values", "duplicate", "重复值"}:
             return _duplicate_values(args)
+        if args.command == "search-data":
+            return _search_data(args)
         if args.command in {"duplicate-records", "duplicate-record", "重复记录"}:
             return _duplicate_records(args)
         if args.command in {"catalog", "schema-catalog", "data-dictionary", "dictionary"}:
@@ -1574,6 +1592,61 @@ def _duplicate_values(args: argparse.Namespace) -> int:
         )
         print(f"已导出重复值 CSV：{csv_path}")
     return 0
+
+
+def _positive_search_limit(value: str) -> int:
+    try:
+        limit = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("数量必须是正整数") from exc
+    if limit < 1:
+        raise argparse.ArgumentTypeError("数量必须大于 0")
+    return limit
+
+
+def _search_data(args: argparse.Namespace) -> int:
+    from .cross_table_search import search_text
+
+    with SQLiteReader(args.database) as reader:
+        result = search_text(
+            reader.connection,
+            args.keyword,
+            tables=args.table,
+            limit=args.limit,
+        )
+
+    print(f"搜索文本：{args.keyword}")
+    if not result.matches:
+        print("没有找到匹配内容。")
+    else:
+        for match in result.matches:
+            print(f"表：{match.table}；字段：{match.column}")
+            print(f"值预览：{_search_value_preview(match.value)}")
+            if match.locator is None:
+                print("唯一定位：无唯一定位条件，无法可靠定位此行。")
+            else:
+                locator = json.dumps(
+                    match.locator,
+                    ensure_ascii=False,
+                    default=_duplicate_json_value,
+                )
+                if match.locator_kind == "rowid":
+                    print(f"唯一定位（SQLite rowid，非稳定业务标识）：{locator}")
+                else:
+                    print(f"唯一定位：{locator}")
+    if result.truncated:
+        print(f"警告：结果已达到上限（{args.limit} 条），结果可能不完整。")
+    return 0
+
+
+def _search_value_preview(value: object, limit: int = 160) -> str:
+    if isinstance(value, bytes):
+        display = value.hex()
+    else:
+        display = str(value)
+    if len(display) > limit:
+        return display[: limit - 1] + "…"
+    return display
 
 
 def _duplicate_records(args: argparse.Namespace) -> int:

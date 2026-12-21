@@ -911,6 +911,20 @@ sqlite-scout export-table-json examples/query_notebook/orders.sqlite orders orde
 
 表为空时输出 `[]`，终端会以中文提示“表为空，已导出空数组”并显示输出位置。表不存在或输出路径无法写入时，终端显示中文错误信息，并以非零状态码退出。
 
+### 跨表搜索文本数据
+
+`search-data` 可在数据库的普通用户表中搜索实际存储为文本的值。默认搜索范围为所有普通用户表；可重复指定 `--table` 限定到一个或多个表，`--limit` 限制返回的匹配条数。关键字按字面子串匹配，单引号、双引号、`%` 和 `_` 都作为普通字符搜索，不会被解释为 SQL 引号或通配符。匹配结果包含文本预览及行定位信息：非空声明主键会显示完整主键值，复合主键包含完整键值组合；没有非空主键值时会使用可用的 `rowid` 临时定位，并明确标注它不是稳定的业务标识。达到结果上限时会提示结果已截断。该命令以只读方式访问数据库。
+
+```bash
+sqlite-scout search-data DATABASE KEYWORD [--table TABLE]... [--limit LIMIT]
+```
+
+示例数据库构造脚本见 [`examples/cross_table_search/create_demo.py`](examples/cross_table_search/create_demo.py)。运行功能冒烟检查：
+
+```bash
+python scripts/smoke_sqlite_cross_table_search.py
+```
+
 ## 查看 SQL 查询计划
 
 查询计划来自当前数据库上的 SQLite `EXPLAIN QUERY PLAN`。在“SQL 查询”中运行只读查询后，结果页会自动显示该 SQL 在当前连接和参数下的计划；也可以只填写 SQL 与参数，点击“查看查询计划”单独分析。计划按 SQLite 返回的父子关系显示，并保留每一步的原始文本。页面只解释实际出现的操作：例如 `SCAN`（扫描目标）、`SEARCH ... USING INDEX`（通过索引检索）和 `USE TEMP B-TREE`（使用临时 B 树排序、分组或去重），并汇总扫描表与索引名称。点击“复制计划说明”可复制包含 SQL、概要和步骤原文的文本，便于保存或分享。
