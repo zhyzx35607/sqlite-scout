@@ -77,6 +77,78 @@ class TableDataDiffHtmlTests(unittest.TestCase):
                 original_databases,
             )
 
+    def test_cli_html_limit_preserves_summary_and_initial_type_filter(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            before = root / "before.sqlite"
+            after = root / "after.sqlite"
+            report_path = root / "limited.html"
+            create_database(before, [(1, "before"), (2, "deleted")])
+            create_database(after, [(1, "after"), (3, "added")])
+            result = compare_tables(before, after, "records", "records")
+            output, error = io.StringIO(), io.StringIO()
+
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+                code = main([
+                    "diff-data", str(before), str(after), "--table", "records",
+                    "--type", "修改", "--limit", "2", "--html", str(report_path),
+                ])
+
+            self.assertEqual(code, 0, error.getvalue())
+            report = report_path.read_text(encoding="utf-8")
+            report_data = re.search(
+                r'<script id="report-data" type="application/json">(.*?)</script>',
+                report,
+            )
+            self.assertIsNotNone(report_data)
+            payload_data = json.loads(report_data.group(1))
+            self.assertEqual(payload_data["before_count"], 2)
+            self.assertEqual(payload_data["after_count"], 2)
+            self.assertEqual(payload_data["counts"], {"新增": 1, "删除": 1, "修改": 1})
+            self.assertEqual(payload_data["change_type"], "修改")
+            self.assertEqual(payload_data["truncation_limit"], 2)
+            self.assertEqual(
+                [record["status"] for record in payload_data["records"]],
+                [record["status"] for record in result["records"][:2]],
+            )
+            self.assertIn("明细已截断", report)
+
+    def test_cli_zero_limit_markdown_and_html_keep_summary_without_no_match_message(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            before = root / "before.sqlite"
+            after = root / "after.sqlite"
+            markdown_path = root / "summary.md"
+            html_path = root / "summary.html"
+            create_database(before, [(1, "before")])
+            create_database(after, [(1, "after")])
+            output, error = io.StringIO(), io.StringIO()
+
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+                code = main([
+                    "diff-data", str(before), str(after), "--table", "records",
+                    "--limit", "0", "--markdown", str(markdown_path),
+                    "--html", str(html_path),
+                ])
+
+            self.assertEqual(code, 0, error.getvalue())
+            markdown = markdown_path.read_text(encoding="utf-8")
+            self.assertIn("差异总数：新增 0，删除 0，修改 1", markdown)
+            self.assertIn("仅显示前 0 条", markdown)
+            self.assertNotIn("没有符合条件", markdown)
+            self.assertNotIn("数据一致", markdown)
+            self.assertNotIn("| 差异类型 |", markdown)
+            report = html_path.read_text(encoding="utf-8")
+            report_data = re.search(
+                r'<script id="report-data" type="application/json">(.*?)</script>',
+                report,
+            )
+            self.assertIsNotNone(report_data)
+            payload_data = json.loads(report_data.group(1))
+            self.assertEqual(payload_data["counts"], {"新增": 0, "删除": 0, "修改": 1})
+            self.assertEqual(payload_data["truncation_limit"], 0)
+            self.assertEqual(payload_data["records"], [])
+
     def test_cli_rejects_html_path_that_aliases_an_input_database(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)

@@ -1,6 +1,6 @@
 # SQLite Scout
 
-SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON、Markdown 和可离线搜索的 HTML 数据页；`table-data-diff` 可只读比较两份数据库中的同名表，并将数据差异导出为 CSV、Markdown 或支持类别筛选和比较键搜索的单文件离线 HTML 报告。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
+SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑与导出工具。安装后执行一条命令即可打开中文网页：通过可交互的结构图了解表、字段、索引和外键关系，再从图中进入表数据或 SQL 编辑器。也可像电子表格一样筛选数据、分析字段分布、运行只读 SQL、将结果绘成图表或导出为 CSV、JSON、Markdown 和可离线搜索的 HTML 数据页；`diff-data`（兼容别名 `table-data-diff`）可只读比较两份数据库中的同名表，并将数据差异导出为 CSV、Markdown 或支持类别筛选和比较键搜索的单文件离线 HTML 报告。普通浏览和查询使用 SQLite 只读连接，记录编辑仅在用户确认后写入。程序不需要账号、云服务或模型密钥。
 
 ## 安装与第一次运行
 
@@ -647,29 +647,43 @@ sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.
 
 ## 按键比较两份快照中的表数据
 
-正式命令 `table-data-diff` 只读比较两份 SQLite 数据库中的同名表，不执行数据同步或迁移。两个位置参数有明确方向：第一个 `before` 是变化前的旧数据库，第二个 `after` 是变化后的新数据库。只在新库存在的键记为“新增”，只在旧库存在的键记为“删除”，两侧同键记录的参与比较字段发生变化时记为“修改”。终端摘要显示两侧总行数、实际使用的比较键，以及新增、删除和修改记录数；同一条记录即使多个字段变化，也只计为一条修改，再逐字段列出前后值。没有差异时明确显示“数据一致”。
+正式命令 `diff-data` 只读比较两份 SQLite 数据库中的同名表，`table-data-diff` 是兼容别名。命令不执行数据同步或迁移。两个位置参数有明确方向：第一个 `before` 是变化前的旧数据库，第二个 `after` 是变化后的新数据库。只在新库存在的键记为“新增”，只在旧库存在的键记为“删除”，两侧同键记录的参与比较字段发生变化时记为“修改”。终端摘要显示两侧总行数、实际使用的比较键，以及新增、删除和修改记录数；同一条记录即使多个字段变化，也只计为一条修改，再逐字段列出前后值。没有差异时明确显示“数据一致”。
 
 省略 `--key` 时，程序自动使用两侧字段及顺序一致的完整声明主键；没有主键或两侧主键声明不一致时，需要显式指定比较键。`--key 字段` 可选择任意单字段，`--key 字段一,字段二` 可选择组合字段，也可重复传入 `--key`。这些字段不必声明为主键或具有唯一约束，无主键表也可以比较，但程序会验证它们在每一侧实际数据中都非 SQL `NULL`，且单字段值或组合值唯一。空字符串可以作为键值，只要满足唯一性。
 
-先在临时目录生成合成订单快照。样例包含中文、复合主键、SQL `NULL`、空字符串和整数库存零值，以及各一条新增和删除记录、两条修改记录；`门店` 和 `单号` 单独都不能唯一定位记录，因此默认使用两侧声明的组合主键：
+先在临时目录生成合成订单快照。样例包含中文、复合主键、SQL `NULL`、空字符串和整数库存零值，以及各一条新增和删除记录、两条修改记录；`门店` 和 `单号` 单独都不能唯一定位记录，因此默认使用两侧声明的组合主键。下面的命令安装项目、生成样例并执行一次可复制的比较：
 
 ```bash
 python -m pip install .
 demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-table-data-diff.XXXXXX")"
 python3 examples/table_diff/create_demo.py --output-dir "$demo_dir"
-sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
+sqlite-scout diff-data "$demo_dir/before.db" "$demo_dir/after.db" \
   --table 订单
 
-# 显式指定组合键，同时导出三种报告；输出路径必须各不相同
-sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
+# reordered.db 仅改变插入顺序，预期新增 0 条、删除 0 条、修改 0 条
+sqlite-scout diff-data "$demo_dir/before.db" "$demo_dir/reordered.db" \
+  --table 订单
+```
+
+`diff-data` 的完整导出命令如下，`table-data-diff` 可以替换命令名继续使用：
+
+```bash
+sqlite-scout diff-data "$demo_dir/before.db" "$demo_dir/after.db" \
   --table 订单 --key 门店,单号 \
   --csv "$demo_dir/订单差异.csv" \
   --markdown "$demo_dir/订单差异.md" \
   --html "$demo_dir/订单差异.html"
 
 # 改用两侧均非空且唯一的普通字段，不要求该字段声明为主键
-sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
+sqlite-scout diff-data "$demo_dir/before.db" "$demo_dir/after.db" \
   --table 订单 --key 客户姓名 --markdown "$demo_dir/按客户姓名比较.md"
+```
+
+`--limit 数量` 最多保留指定数量的差异记录明细，适用于终端、CSV、Markdown 和 HTML。两侧行数和新增、删除、修改汇总始终按完整比较结果统计。`0` 表示只显示摘要。下面的命令只查看前两条差异记录。
+
+```bash
+sqlite-scout diff-data "$demo_dir/before.db" "$demo_dir/after.db" \
+  --table 订单 --key 门店,单号 --limit 2
 ```
 
 默认比较的结果应为旧库 4 行、新库 4 行，新增 1 条、删除 1 条、修改 2 条：新增“华东 / 104”，删除“华东 / 102”；“华东 / 101”的备注从 SQL `NULL` 变为“已补录发票”、库存从数值 `0` 变为 `1`，“华北 / 103”的状态从“待处理”变为“已处理”。被删除的“华东 / 102”原备注为空字符串，报告会将其标为“（空字符串）”，与 SQL `NULL` 区分。交换两个输入文件会反转新增、删除和字段前后值的方向。
@@ -681,23 +695,31 @@ sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
 也可沿用前文生成的 `demo_dir`，只比较指定字段、按差异类型筛选后导出：
 
 ```bash
-sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
+sqlite-scout diff-data "$demo_dir/before.db" "$demo_dir/after.db" \
   --table 订单 --key 门店,单号 --column 状态 --column 备注 \
   --type 修改 --csv "$demo_dir/订单修改.csv" \
   --markdown "$demo_dir/订单修改.md"
 ```
 
-`--column` 可重复指定参与比较的公共字段，默认比较除比较键之外的全部字段。`--type 新增`、`--type 删除` 或 `--type 修改` 会限制终端、CSV 和 Markdown 的明细；HTML 仍保留全部差异，并以该类型作为初始筛选，便于离线切换查看。摘要中的两侧行数和各类差异总数不受类型筛选影响。
+`--column` 可重复指定参与比较的公共字段，默认比较除比较键之外的全部字段。`--type 新增`、`--type 删除` 或 `--type 修改` 会限制终端、CSV 和 Markdown 的明细。HTML 以该类型作为初始筛选，仍可离线切换查看其他类型。指定 `--limit` 时，HTML 中可切换查看的范围为保留下来的明细。摘要中的两侧行数和各类差异总数不受类型筛选影响。
 
 若任一比较键字段在某侧不存在，或任一侧键值包含 SQL `NULL`、出现重复单键或重复组合键，程序会明确报错并拒绝比较，不会按行号、读取顺序或隐藏的 `rowid` 猜测配对。键只需在各自一侧唯一，不要求所有键值同时存在于两侧，否则无法识别新增和删除。当前仍要求两侧表具有相同字段名集合和兼容的 SQLite 类型亲和性，不推测字段重命名；结构不兼容时请先用 `schema-compare` 核对结构。
 
 输入数据库均以只读方式打开，比较不会修改源库，也不会生成或执行数据迁移 SQL。报告输出路径不能覆盖任一输入数据库。示例数据由生成器创建，均为虚构内容。**注意：对真实数据库运行时，报告会包含实际业务记录及字段的前后值，HTML 文件本身不加密。**分享前请确认数据获准分享，并先排除敏感记录或字段、做好脱敏。
 
-从源码可运行正式命令的专项冒烟检查，覆盖默认复合主键、显式复合键、无主键与不兼容结构提示、行数与增删改、相同数据、CSV/Markdown 内容及输入库只读保护：
+从源码安装后可运行兼容命令与报告导出的专项冒烟检查，覆盖默认复合主键、显式复合键、无主键与不兼容结构提示、行数与增删改、相同数据、CSV/Markdown 内容及输入库只读保护。
 
 ```bash
 python scripts/smoke_sqlite_table_data_diff.py
 ```
+
+要验证已安装命令在仓库外运行，并检查 `diff-data`、`--limit`、重复键和含 SQL `NULL` 的键值，可运行以下脚本。
+
+```bash
+uv run python scripts/smoke_sqlite_table_diff.py
+```
+
+该脚本在系统临时目录创建输入数据库，通过 PATH 中的 `sqlite-scout` 子进程执行比较，结束时校验源数据库的 SHA-256 未改变。
 
 网页可从导航中的“表数据差异”打开，也可直接访问 `/table-data-diff/`。
 
