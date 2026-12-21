@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""生成用于体验外键关联浏览的客户、订单和明细数据库。"""
+"""生成用于体验外键关联浏览的演示数据库。
+
+数据库包含指向复合主键的复合外键、空外键、悬空外键，以及没有声明外键的
+``legacy_orders`` 表，便于在 SQLite Scout 中比较不同关联场景。
+"""
 
 from __future__ import annotations
 
@@ -69,8 +73,7 @@ CREATE INDEX idx_legacy_orders_customer ON legacy_orders(legacy_customer_id, leg
 def create_demo_database(destination: str | Path = DEFAULT_DATABASE) -> Path:
     path = Path(destination).expanduser().resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        path.unlink()
+    path.unlink(missing_ok=True)
     with sqlite3.connect(path) as connection:
         connection.executescript(SCHEMA)
         connection.executemany(
@@ -82,6 +85,7 @@ def create_demo_database(destination: str | Path = DEFAULT_DATABASE) -> Path:
                 (104, "成都", "无订单客户", "empty@example.com"),
             ],
         )
+        # 关闭约束检查后保留 5999 的悬空复合外键，作为浏览演示数据。
         connection.executemany(
             "INSERT INTO orders(order_id,customer_id,customer_region,order_date,status,total_amount) "
             "VALUES (?,?,?,?,?,?)",

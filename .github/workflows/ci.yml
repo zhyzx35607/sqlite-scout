@@ -72,6 +72,7 @@ jobs:
               python scripts/smoke_table_data_comparison.py
           - suite: 安装与端到端
             commands: |
+              python scripts/smoke_sqlite_related_rows.py
               python scripts/smoke_sqlite_cross_table_search.py
               python scripts/smoke_sqlite_scout.py
               python scripts/smoke_installed_sqlite_query_export.py
