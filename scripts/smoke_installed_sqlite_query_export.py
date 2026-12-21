@@ -43,7 +43,9 @@ def _temporary_parent() -> Path:
 
 
 def run(command: list[str], *, cwd: Path, env: dict[str, str], label: str) -> subprocess.CompletedProcess[str]:
-    print(f"{label}……", flush=True)
+    print(f"开始：{label}", flush=True)
+    print(f"命令：{shlex.join(command)}", flush=True)
+    print(f"工作目录：{cwd}", flush=True)
     completed = subprocess.run(
         command,
         cwd=cwd,
@@ -53,6 +55,9 @@ def run(command: list[str], *, cwd: Path, env: dict[str, str], label: str) -> su
         encoding="utf-8",
         check=False,
     )
+    print(f"退出码：{completed.returncode}", flush=True)
+    print(f"标准输出：\n{completed.stdout.rstrip()}", flush=True)
+    print(f"标准错误：\n{completed.stderr.rstrip()}", flush=True)
     if completed.returncode != 0:
         raise RuntimeError(
             f"{label}失败（退出码 {completed.returncode}）：\n"
