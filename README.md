@@ -624,7 +624,7 @@ sqlite-scout diff examples/snapshot_diff/before.db examples/snapshot_diff/after.
 ```bash
 python -m pip install .
 demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-table-data-diff.XXXXXX")"
-python3 examples/table_data_diff/create_demo.py --output-dir "$demo_dir"
+python3 examples/table_diff/create_demo.py --output-dir "$demo_dir"
 sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
   --table 订单
 
@@ -661,10 +661,10 @@ sqlite-scout table-data-diff "$demo_dir/before.db" "$demo_dir/after.db" \
 
 输入数据库均以只读方式打开，比较不会修改源库，也不会生成或执行数据迁移 SQL。报告输出路径不能覆盖任一输入数据库。示例数据由生成器创建，均为虚构内容。**注意：对真实数据库运行时，报告会包含实际业务记录及字段的前后值，HTML 文件本身不加密。**分享前请确认数据获准分享，并先排除敏感记录或字段、做好脱敏。
 
-从源码可运行正式命令的专项冒烟检查，覆盖自动主键、显式单字段和组合键、无主键表、行数与增删改、三种报告、无效键拒绝及输入库只读保护：
+从源码可运行正式命令的专项冒烟检查，覆盖默认复合主键、显式复合键、无主键与不兼容结构提示、行数与增删改、相同数据、CSV/Markdown 内容及输入库只读保护：
 
 ```bash
-python scripts/smoke_table_data_comparison.py
+python scripts/smoke_sqlite_table_data_diff.py
 ```
 
 网页可从导航中的“表数据差异”打开，也可直接访问 `/table-data-diff/`。

@@ -17,7 +17,7 @@ from urllib.request import urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLES = ROOT / "examples" / "table_data_diff"
+SAMPLES = ROOT / "examples" / "table_diff"
 BEFORE = SAMPLES / "before.db"
 AFTER = SAMPLES / "after.db"
 
@@ -146,7 +146,7 @@ def verify_csv(path: Path) -> None:
 
 def main() -> int:
     if not BEFORE.is_file() or not AFTER.is_file():
-        raise FileNotFoundError("样例数据库不存在；请先运行 python3 examples/table_data_diff/create_demo.py")
+        raise FileNotFoundError("样例数据库不存在；请先运行 python3 examples/table_diff/create_demo.py")
     try:
         import playwright.sync_api  # noqa: F401
     except ImportError as error:

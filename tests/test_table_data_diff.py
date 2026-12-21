@@ -14,7 +14,7 @@ from sqlite_scout.table_data_diff import TableDataDiffError, compare_tables
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLES = ROOT / "examples" / "table_data_diff"
+SAMPLES = ROOT / "examples" / "table_diff"
 
 
 def file_digest(path: Path) -> str:
