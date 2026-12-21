@@ -61,6 +61,7 @@ jobs:
               python scripts/smoke_sqlite_value_counts.py
               python scripts/smoke_duplicate_values.py
               python scripts/smoke_duplicate_records.py
+              python scripts/smoke_sqlite_duplicate_rows.py
           - suite: 数据库比较
             commands: |
               python scripts/smoke_schema_diff.py
