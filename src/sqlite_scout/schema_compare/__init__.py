@@ -594,6 +594,8 @@ def _column_text(column: dict[str, Any]) -> str:
     pieces = [column["name"], column["type"] or "无类型"]
     if column["notnull"]:
         pieces.append("非空")
+    else:
+        pieces.append("未声明 NOT NULL")
     if column["default"] is not None:
         pieces.append(f"默认 {column['default']}")
     if column["pk"]:
@@ -614,7 +616,16 @@ def _index_text(index: dict[str, Any]) -> str:
         + (" 降序" if column["descending"] else "")
         for column in index["columns"]
     ) or "无字段"
-    flags = ["唯一" if index["unique"] else "普通", columns]
+    expression_index = any(column["name"] is None for column in index["columns"])
+    if index["unique"]:
+        flags = ["唯一"]
+    elif expression_index or index["partial"]:
+        flags = ["非唯一"]
+    else:
+        flags = ["普通"]
+    if expression_index:
+        flags.append("表达式索引")
+    flags.append(columns)
     if index["partial"]:
         flags.append("部分索引")
     if index["sql"]:

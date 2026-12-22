@@ -103,12 +103,12 @@ def main() -> int:
             expected_markdown = expected.replace("_", r"\_")
             require(expected_markdown in markdown, f"Markdown 报告缺少结构差异：{expected_markdown}")
         expected_changes = (
-            ("字段", "新增字段", "email", "—", "email，TEXT"),
-            ("字段", "删除字段", "legacy_code", "legacy_code，TEXT", "—"),
-            ("字段", "字段属性变化", "name", "name，TEXT", "name，VARCHAR(80)"),
-            ("字段", "字段属性变化", "code", "code，TEXT", "code，TEXT，非空"),
-            ("字段", "字段属性变化", "status", "status，TEXT，默认 'pending'", "status，TEXT，默认 'active'"),
-            ("字段", "字段属性变化", "id", "id，INTEGER，主键(1)", "id，INTEGER"),
+            ("字段", "新增字段", "email", "—", "email，TEXT，未声明 NOT NULL"),
+            ("字段", "删除字段", "legacy_code", "legacy_code，TEXT，未声明 NOT NULL", "—"),
+            ("字段", "字段属性变化", "name", "name，TEXT，未声明 NOT NULL", "name，VARCHAR(80)，未声明 NOT NULL"),
+            ("字段", "字段属性变化", "code", "code，TEXT，未声明 NOT NULL", "code，TEXT，非空"),
+            ("字段", "字段属性变化", "status", "status，TEXT，未声明 NOT NULL，默认 'pending'", "status，TEXT，未声明 NOT NULL，默认 'active'"),
+            ("字段", "字段属性变化", "id", "id，INTEGER，未声明 NOT NULL，主键(1)", "id，INTEGER，未声明 NOT NULL"),
             ("索引", "新增索引", "idx_customers_email", "—", "唯一，email COLLATE BINARY"),
             ("索引", "删除索引", "idx_customers_name", "普通，name COLLATE BINARY", "—"),
             (

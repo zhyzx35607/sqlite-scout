@@ -681,6 +681,25 @@ SQLite 表结构对比
 python3 scripts/smoke_database_schema_diff.py
 ```
 
+## 只比较指定表的结构变化
+
+如果只需核对升级前后某一张同名表，可使用正式命令 `schema-diff`。第一个数据库是变化前，第二个数据库是变化后；输出中的“新增”表示只出现在变化后，“删除”表示只出现在变化前。命令会列出字段新增、删除及声明类型、是否声明 `NOT NULL`、默认值表达式和复合主键顺序变化，也会列出索引新增、删除、唯一性和索引列顺序变化。表达式索引和部分索引会明确标识，不会当作普通索引展示。
+
+```bash
+python examples/schema_diff/create_demo.py
+sqlite-scout schema-diff examples/schema_diff/before.db examples/schema_diff/after.db --table orders
+```
+
+样例仅含合成结构、不含业务记录。`orders` 展示字段新增 `created_at`、删除 `legacy_note`、`customer_id` 可空声明变化、`amount` 类型及默认值变化、复合主键顺序变化，以及 `idx_orders_lookup` 唯一性和列顺序变化；同时展示索引删除、表达式索引和部分索引。`stable_records` 结构相同，`old_archive` 和 `new_archive` 分别只存在于变化前、变化后。生成的 `.db` 文件已忽略，不纳入版本管理。
+
+此命令只读取 SQLite 声明结构元数据，不读取业务行、不生成迁移 SQL，也不修改数据库。它比较 SQLite 可读取到的声明结构，不判定不同写法的 SQL 是否语义等价，也不推测字段或索引重命名；如需检查全库结构或导出报告，请使用上面的 `schema-compare`。
+
+安装项目后，可从源码目录外通过正式 CLI 实跑并检查输入文件未改变：
+
+```bash
+python scripts/smoke_sqlite_schema_diff.py
+```
+
 网页比较可使用任意两份本地 SQLite 文件。启动本地服务后，从顶部导航进入“结构比较”，分别选择迁移前和迁移后的文件，再点击“比较结构”。页面按表展示差异，可通过“变化类型”筛选有变化的表、字段变化、索引变化、新增表、删除表、无变化表或全部表。展开表后可逐项查看字段和索引定义的前后值，表字段顺序变化也会单独列出。字段和索引差异行的前后值分别链接到对应上传文件的只读结构说明目录，表级也提供前后两份结构入口；目录定位到相应的表、字段或索引，供核对具体定义。页面始终使用本次选择的两份文件作为比较和详情来源，不依赖启动服务时打开的数据库。结果还可以下载 CSV 或 HTML 报告。
 
 ```bash
