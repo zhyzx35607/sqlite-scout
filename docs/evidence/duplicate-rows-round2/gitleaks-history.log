@@ -1,0 +1,7 @@
++ gitleaks detect --source . --redact --no-banner --report-format json --report-path docs/evidence/duplicate-rows-round2/gitleaks-history.json
+[90m12:28AM[0m [32mINF[0m 35 commits scanned.
+[90m12:28AM[0m [32mINF[0m scan completed in 17.2s
+[90m12:28AM[0m [32mINF[0m no leaks found
++ set +x
+
+Git 历史密钥扫描：PASS，命令退出码为 0。

@@ -1,0 +1,279 @@
++ python scripts/smoke_sqlite_related_rows.py
+
+--- 订单 1001 的客户和明细 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-yvbmf02d/related.sqlite orders --key '{"id": 1001}'
+表：orders
+记录定位：{"id": 1001}
+记录字段：
+字段              | 值           
+----------------+-------------
+id              | 1001        
+customer_region | north       
+customer_no     | 10          
+note            | target order
+
+数据库关联：
+
+当前记录引用：customers（1 条记录）
+字段映射：customer_region → region；customer_no → customer_no
+关联记录：共 1 条记录
+region | customer_no | name           
+-------+-------------+----------------
+north  | 10          | Target customer
+
+引用当前记录：order_details（2 条记录）
+字段映射：id → order_id
+关联记录：共 2 条记录
+id   | order_id | sku           | quantity
+-----+----------+---------------+---------
+5001 | 1001     | target-widget | 2       
+5002 | 1001     | target-cable  | 1       
+
+--- 复合键客户 north/10 的订单 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-yvbmf02d/related.sqlite customers --key '{"region": "north", "customer_no": 10}'
+表：customers
+记录定位：{"customer_no": 10, "region": "north"}
+记录字段：
+字段          | 值              
+------------+----------------
+region      | north          
+customer_no | 10             
+name        | Target customer
+
+数据库关联：
+
+引用当前记录：orders（1 条记录）
+字段映射：region → customer_region；customer_no → customer_no
+关联记录：共 1 条记录
+id   | customer_region | customer_no | note        
+-----+-----------------+-------------+-------------
+1001 | north           | 10          | target order
+
+--- 订单明细 5001 返回父订单 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-yvbmf02d/related.sqlite order_details --key '{"id": 5001}'
+表：order_details
+记录定位：{"id": 5001}
+记录字段：
+字段       | 值            
+---------+--------------
+id       | 5001         
+order_id | 1001         
+sku      | target-widget
+quantity | 2            
+
+数据库关联：
+
+当前记录引用：orders（1 条记录）
+字段映射：order_id → id
+关联记录：共 1 条记录
+id   | customer_region | customer_no | note        
+-----+-----------------+-------------+-------------
+1001 | north           | 10          | target order
+
+--- 没有声明外键的 legacy_orders 记录 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-yvbmf02d/related.sqlite legacy_orders --key '{"id": 9001}'
+表：legacy_orders
+记录定位：{"id": 9001}
+记录字段：
+字段              | 值                               
+----------------+---------------------------------
+id              | 9001                            
+customer_region | north                           
+customer_no     | 10                              
+note            | legacy order without foreign key
+
+没有已声明的数据库外键关联。
+
+--- 没有客户的订单 1003 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-yvbmf02d/related.sqlite orders --key '{"id": 1003}'
+表：orders
+记录定位：{"id": 1003}
+记录字段：
+字段              | 值                     
+----------------+-----------------------
+id              | 1003                  
+customer_region | NULL                  
+customer_no     | NULL                  
+note            | order with no customer
+
+数据库关联：
+
+当前记录引用：customers（0 条记录）
+字段映射：customer_region → region；customer_no → customer_no
+关联记录：共 0 条记录
+region | customer_no | name
+-------+-------------+-----
+（无数据）
+
+引用当前记录：order_details（0 条记录）
+字段映射：id → order_id
+关联记录：共 0 条记录
+id | order_id | sku | quantity
+---+----------+-----+---------
+（无数据）
+
+--- 悬空复合外键订单 1004 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-yvbmf02d/related.sqlite orders --key '{"id": 1004}'
+表：orders
+记录定位：{"id": 1004}
+记录字段：
+字段              | 值                           
+----------------+-----------------------------
+id              | 1004                        
+customer_region | missing                     
+customer_no     | 999                         
+note            | order with dangling customer
+
+数据库关联：
+
+当前记录引用：customers（0 条记录）
+字段映射：customer_region → region；customer_no → customer_no
+关联记录：共 0 条记录
+region | customer_no | name
+-------+-------------+-----
+（无数据）
+
+引用当前记录：order_details（0 条记录）
+字段映射：id → order_id
+关联记录：共 0 条记录
+id | order_id | sku | quantity
+---+----------+-----+---------
+（无数据）
+通过：正式 CLI 验证了客户、订单明细、复合外键正反向遍历、无外键表和空关联结果；未混入其他订单，源数据库 SHA-256 始终不变。
++ python scripts/smoke_sqlite_cross_table_search.py
+
+--- 生成临时演示数据库 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/python /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/examples/cross_table_search/create_demo.py --output '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-mpgw0qi0/跨表搜索 演示.sqlite'
+跨表搜索示例数据库已生成：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-mpgw0qi0/跨表搜索 演示.sqlite
+
+--- 跨表中文命中 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-mpgw0qi0/跨表搜索 演示.sqlite' '云杉'
+搜索文本：云杉
+表：客户 档案；字段：联系备注
+值预览：负责“云杉计划”；关键字样例：100%_"安全"
+唯一定位：{"客户编号": "C-001"}
+表：服务 记录；字段：处理说明
+值预览：已完成云杉设备安装，联系人林晓
+唯一定位：{"记录编号": 7001}
+表：订单 明细；字段：商品名称
+值预览：云杉智能终端
+唯一定位：{"订单编号": "SO-1001", "行号": 1}
+表：订单 明细；字段：订单备注
+值预览：云杉计划配套商品
+唯一定位：{"订单编号": "SO-1001", "行号": 2}
+
+--- 复合主键记录定位 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-mpgw0qi0/跨表搜索 演示.sqlite' '云杉计划配套商品'
+搜索文本：云杉计划配套商品
+表：订单 明细；字段：订单备注
+值预览：云杉计划配套商品
+唯一定位：{"订单编号": "SO-1001", "行号": 2}
+
+--- 指定表筛选 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-mpgw0qi0/跨表搜索 演示.sqlite' '云杉' --table '客户 档案'
+搜索文本：云杉
+表：客户 档案；字段：联系备注
+值预览：负责“云杉计划”；关键字样例：100%_"安全"
+唯一定位：{"客户编号": "C-001"}
+
+--- 结果数量限制 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-mpgw0qi0/跨表搜索 演示.sqlite' '云杉' --limit 1
+搜索文本：云杉
+表：客户 档案；字段：联系备注
+值预览：负责“云杉计划”；关键字样例：100%_"安全"
+唯一定位：{"客户编号": "C-001"}
+警告：结果已达到上限（1 条），结果可能不完整。
+
+--- 无匹配结果 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-mpgw0qi0/跨表搜索 演示.sqlite' '绝无匹配_查询%特殊引号'"'"''
+搜索文本：绝无匹配_查询%特殊引号'
+没有找到匹配内容。
+
+--- 特殊字符按字面搜索 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-mpgw0qi0/跨表搜索 演示.sqlite' '负责“云杉计划”；关键字样例：100%_"安全"'
+搜索文本：负责“云杉计划”；关键字样例：100%_"安全"
+表：客户 档案；字段：联系备注
+值预览：负责“云杉计划”；关键字样例：100%_"安全"
+唯一定位：{"客户编号": "C-001"}
+通过：跨表中文匹配、复合主键定位、表筛选、结果上限警告、无匹配、特殊字符字面搜索；每次搜索前后数据库结构、数据和文件字节均保持不变。
++ python scripts/smoke_sqlite_scout.py
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Processing /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'done'
+  Getting requirements to build wheel: started
+  Getting requirements to build wheel: finished with status 'done'
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Collecting Flask<4,>=3.0 (from sqlite-scout==1.0.0)
+  Downloading https://mirrors.aliyun.com/pypi/packages/7f/9c/34f6962f9b9e9c71f6e5ed806e0d0ff03c9d1b0b2340088a0cf4bce09b18/flask-3.1.3-py3-none-any.whl (103 kB)
+     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 103.4/103.4 kB 162.3 kB/s eta 0:00:00
+Collecting blinker>=1.9.0 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Downloading https://mirrors.aliyun.com/pypi/packages/10/cb/f2ad4230dc2eb1a74edf38f1a38b9b52277f75bef262d8908e60d957e13c/blinker-1.9.0-py3-none-any.whl (8.5 kB)
+Collecting click>=8.1.3 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Downloading https://mirrors.aliyun.com/pypi/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl (126 kB)
+     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 126.2/126.2 kB 143.8 kB/s eta 0:00:00
+Collecting itsdangerous>=2.2.0 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Downloading https://mirrors.aliyun.com/pypi/packages/04/96/92447566d16df59b2a776c0fb82dbc4d9e07cd95062562af01e408583fc4/itsdangerous-2.2.0-py3-none-any.whl (16 kB)
+Collecting jinja2>=3.1.2 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Downloading https://mirrors.aliyun.com/pypi/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl (134 kB)
+     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 134.9/134.9 kB 98.0 kB/s eta 0:00:00
+Collecting markupsafe>=2.1.1 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Downloading https://mirrors.aliyun.com/pypi/packages/4f/a7/aeedb5140afa41fc74c225e9184ab96723a6e873b6ee1c9fede7283456d8/markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (22 kB)
+Collecting werkzeug>=3.1.0 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Downloading https://mirrors.aliyun.com/pypi/packages/a1/38/df03f564f43cec2684823f3cccae1a652ee7face1cbaa76fb223096e64d7/werkzeug-3.1.9-py3-none-any.whl (228 kB)
+     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 228.7/228.7 kB 90.8 kB/s eta 0:00:00
+Building wheels for collected packages: sqlite-scout
+  Building wheel for sqlite-scout (pyproject.toml): started
+  Building wheel for sqlite-scout (pyproject.toml): finished with status 'done'
+  Created wheel for sqlite-scout: filename=sqlite_scout-1.0.0-py3-none-any.whl size=305829 sha256=ff92b83961c844dde4993a8019813069d801e555651902eaf923a10f7dbea172
+  Stored in directory: /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-dwb_hhj3/pip-cache/wheels/79/bc/80/b8a1f7e073e3bfb36e9f57bf64284bb37dc731a8de42244cd2
+Successfully built sqlite-scout
+Installing collected packages: markupsafe, itsdangerous, click, blinker, werkzeug, jinja2, Flask, sqlite-scout
+Successfully installed Flask-3.1.3 blinker-1.9.0 click-8.5.1 itsdangerous-2.2.0 jinja2-3.1.6 markupsafe-3.0.4 sqlite-scout-1.0.0 werkzeug-3.1.9
+当前查询：
+SELECT name FROM customers ORDER BY id
+导出预览：共 5 行；格式：CSV；文件名：customers.csv；保存位置：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-dwb_hhj3/customers.csv
+已导出完整结果 5 行到：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-dwb_hhj3/customers.csv
+格式：CSV，耗时：1.026 毫秒
+示例数据库已生成：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-dwb_hhj3/row-filter-orders.db
+演示数据库已生成：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-dwb_hhj3/related-shop.db
+通过：干净虚拟环境安装、网页查询与快照对比、关联浏览、CSV/HTML 导出及源库只读检查。
++ python scripts/smoke_installed_sqlite_query_export.py
+创建临时虚拟环境……
+从仓库外源码快照构建发行 wheel……
+Traceback (most recent call last):
+  File "/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/scripts/smoke_installed_sqlite_query_export.py", line 273, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/scripts/smoke_installed_sqlite_query_export.py", line 131, in main
+    run(
+  File "/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/scripts/smoke_installed_sqlite_query_export.py", line 57, in run
+    raise RuntimeError(
+RuntimeError: 从仓库外源码快照构建发行 wheel失败（退出码 1）：
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-l840m2tn/source
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'error'
+  error: subprocess-exited-with-error
+  
+  × pip subprocess to install build dependencies did not run successfully.
+  │ exit code: 1
+  ╰─> [7 lines of output]
+      WARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError('<pip._vendor.urllib3.connection.HTTPSConnection object at 0x761d9a7afe60>: Failed to establish a new connection: [Errno 111] Connection refused')': /simple/setuptools/
+      WARNING: Retrying (Retry(total=3, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError('<pip._vendor.urllib3.connection.HTTPSConnection object at 0x761d9a62be60>: Failed to establish a new connection: [Errno 111] Connection refused')': /simple/setuptools/
+      WARNING: Retrying (Retry(total=2, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError('<pip._vendor.urllib3.connection.HTTPSConnection object at 0x761d9a4ebf20>: Failed to establish a new connection: [Errno 111] Connection refused')': /simple/setuptools/
+      WARNING: Retrying (Retry(total=1, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError('<pip._vendor.urllib3.connection.HTTPSConnection object at 0x761d9a524110>: Failed to establish a new connection: [Errno 111] Connection refused')': /simple/setuptools/
+      WARNING: Retrying (Retry(total=0, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError('<pip._vendor.urllib3.connection.HTTPSConnection object at 0x761d9a524320>: Failed to establish a new connection: [Errno 111] Connection refused')': /simple/setuptools/
+      ERROR: Could not find a version that satisfies the requirement setuptools>=68 (from versions: none)
+      ERROR: No matching distribution found for setuptools>=68
+      [end of output]
+  
+  note: This error originates from a subprocess, and is likely not a problem with pip.
+error: subprocess-exited-with-error
+
+× pip subprocess to install build dependencies did not run successfully.
+│ exit code: 1
+╰─> See above for output.
+
+note: This error originates from a subprocess, and is likely not a problem with pip.
+

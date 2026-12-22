@@ -233,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     duplicate_values = subparsers.add_parser(
         "duplicate-values",
-        aliases=["duplicates", "duplicate_values", "duplicate", "重复值"],
+        aliases=["duplicate_values", "duplicate", "重复值"],
         help="查找 SQLite 表指定字段的重复值及记录样例",
         description="按指定表和字段统计重复值，并展示每个重复值的出现次数及记录样例。数据库以只读方式打开。",
     )
@@ -289,6 +289,32 @@ def build_parser() -> argparse.ArgumentParser:
     duplicate_records.add_argument(
         "--csv", "--output", dest="csv", metavar="文件",
         help="导出重复键、次数和完整组内原始行的 UTF-8 CSV",
+    )
+
+    duplicates = subparsers.add_parser(
+        "duplicates",
+        help="按一个或多个字段查找重复记录并展示完整组内原始行",
+        description=(
+            "按一个或多个字段分组，展示重复键、出现次数和完整组内原始行。"
+            "多个 NULL 值会归为同一组；文本比较遵循字段声明的 SQLite 排序规则。"
+            "原始行优先使用非空声明主键，其次使用可访问的 SQLite rowid。"
+            "rowid 不是稳定业务标识；数据库以只读方式打开。"
+        ),
+    )
+    duplicates.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
+    duplicates.add_argument("--table", required=True, metavar="表", help="要检查的表名")
+    duplicates.add_argument(
+        "--field", "--column", dest="fields", action="append", required=True, metavar="字段",
+        help="分组字段；可重复指定，--field 与 --column 可混用",
+    )
+    duplicates.add_argument(
+        "--csv", "--output", dest="csv", metavar="文件",
+        help="导出重复键、次数和完整组内原始行的 UTF-8 CSV",
+    )
+    duplicates.add_argument(
+        "--sample-limit", "--max-samples", "--samples", "--limit",
+        dest="sample_limit", type=int, default=None, metavar="数量",
+        help=argparse.SUPPRESS,
     )
 
     catalog = subparsers.add_parser(
@@ -550,8 +576,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _column_profile(args)
         if args.command == "value-counts":
             return _value_counts(args)
-        if args.command in {"duplicate-values", "duplicates", "duplicate_values", "duplicate", "重复值"}:
+        if args.command in {"duplicate-values", "duplicate_values", "duplicate", "重复值"}:
             return _duplicate_values(args)
+        if args.command == "duplicates":
+            return _duplicates(args)
         if args.command == "search-data":
             return _search_data(args)
         if args.command in {"duplicate-records", "duplicate-record", "重复记录"}:
@@ -1925,6 +1953,90 @@ def _duplicate_records(args: argparse.Namespace) -> int:
         )
         print(f"已导出重复记录 CSV：{csv_path}")
     return 0
+
+
+def _duplicates(args: argparse.Namespace) -> int:
+    """运行正式的多字段重复记录命令。
+
+    ``duplicates`` 过去是 ``duplicate-values`` 的别名。仅当调用方仍传入
+    旧的 ``--sample-limit``（并且只给出一个字段）时保留旧输出，其余调用
+    都按重复记录组处理。
+    """
+
+    if args.sample_limit is not None:
+        if len(args.fields) != 1:
+            raise ValueError("兼容的样例数量选项仅支持一个分组字段")
+        compatibility_args = argparse.Namespace(**vars(args))
+        compatibility_args.column = args.fields[0]
+        return _duplicate_values(compatibility_args)
+
+    from .duplicates import find_duplicates
+
+    with SQLiteReader(args.database) as reader:
+        csv_path = Path(args.csv).expanduser().resolve() if args.csv else None
+        if csv_path is not None and (
+            csv_path == reader.path
+            or (csv_path.exists() and os.path.samefile(csv_path, reader.path))
+        ):
+            raise ValueError("重复记录 CSV 导出路径不能覆盖源数据库文件")
+        result = find_duplicates(reader.connection, args.table, args.fields)
+
+    csv_rows = []
+    print(f"表：{result['table']}，分组字段：{'、'.join(result['fields'])}")
+    if not result["duplicates"]:
+        if result["message"].startswith("表为空"):
+            print("表为空，没有重复记录。")
+        else:
+            print("没有重复记录。")
+    else:
+        print(
+            f"共发现 {result['duplicate_count']} 个重复组，涉及 "
+            f"{result['duplicate_row_count']} 条原始记录。"
+        )
+        for duplicate in result["duplicates"]:
+            key_text = json.dumps(
+                duplicate["key"], ensure_ascii=False, default=_duplicate_json_value
+            )
+            print(f"重复键：{key_text}；出现次数：{duplicate['count']}")
+            csv_records = []
+            for index, record in enumerate(duplicate["records"], start=1):
+                location = _duplicates_record_location(record)
+                row_text = json.dumps(
+                    record["row"], ensure_ascii=False, default=_duplicate_json_value
+                )
+                print(f"  - 组内第 {index} 条，{location}；原始行：{row_text}")
+                csv_record = {"原始行": record["row"]}
+                if record["locator"] is not None:
+                    csv_record["定位"] = record["locator"]
+                else:
+                    csv_record["定位说明"] = record["identification_note"]
+                csv_records.append(csv_record)
+            records_text = json.dumps(
+                csv_records, ensure_ascii=False, default=_duplicate_json_value
+            )
+            csv_rows.append(
+                [result["table"], key_text, duplicate["count"], records_text]
+            )
+
+    if csv_path is not None:
+        result_to_csv(
+            QueryResult(["表", "重复键", "出现次数", "完整组内原始行"], csv_rows),
+            csv_path,
+        )
+        print(f"已导出重复记录 CSV：{csv_path}")
+    return 0
+
+
+def _duplicates_record_location(record: dict[str, Any]) -> str:
+    locator = record["locator"]
+    if locator is None:
+        return "定位说明：" + record["identification_note"]
+    values_text = json.dumps(
+        locator["values"], ensure_ascii=False, default=_duplicate_json_value
+    )
+    if locator["kind"] == "primary_key":
+        return "主键：" + values_text
+    return "SQLite rowid（非稳定业务标识）：" + values_text
 
 
 def _duplicate_display(value: object) -> str:

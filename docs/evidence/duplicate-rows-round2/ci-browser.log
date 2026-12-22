@@ -1,0 +1,49 @@
+工作流浏览器任务：原始验证命令（真实 Chromium；正文与 .github/workflows/ci.yml 相同）
++ python scripts/smoke_column_profile.py
+通过：cli/mixed-default
+通过：cli/mixed-top-1
+通过：cli/mixed-top-3
+通过：cli/changed-column
+通过：cli/ranked-default
+通过：cli/ranked-top-3
+通过：cli/empty-table
+通过：cli/help
+通过：cli/invalid-1
+通过：cli/invalid-2
+通过：cli/invalid-3
+通过：cli/invalid-4
+通过：cli/invalid-5
+通过：cli/invalid-6
+通过：cli/invalid-7
+通过：http/mixed-default
+通过：http/mixed-top-1
+通过：http/mixed-top-3
+通过：http/changed-column
+通过：http/ranked-default
+通过：http/ranked-top-3
+通过：http/empty-table
+通过：http/missing-table
+通过：http/missing-column
+通过：http/top-0
+通过：http/top--1
+通过：http/top-invalid
+通过：browser/real-chromium
+通过：database/schema-content-and-sha256-unchanged
+脱敏验收产物：docs/column-profile-smoke
+字段分析 CLI / API / 真实 Chromium 校验通过；源数据库未改变；浏览器错误为 0。
++ python scripts/smoke_offline_data_diff_report.py
+通过：同次 CLI 导出 Markdown 与 HTML，Markdown 保留 SQL NULL/空字符串标记。
+通过：离线 file:// Chromium 验证类别筛选、复合主键搜索、前后值并列、SQL NULL/空字符串区分、恶意内容按文本展示及无 HTTP(S) 请求。
+通过：输入数据库比较前后 SHA-256 一致，数据库只读断言成立。
+离线报告：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-offline-data-diff/offline-data-diff-report-xur_xtdi/离线差异报告.html
+Markdown 报告：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-offline-data-diff/offline-data-diff-report-xur_xtdi/离线差异报告.md
+验收截图：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-offline-data-diff/offline-data-diff-report.png
+变化前数据库 SHA-256：40662ae961395f52be90fbde49d5d00da1f56562fc2a9186b833c8ff806b23ae
+变化后数据库 SHA-256：ff9cfd551b504f0d4c49c79813242b2605fdb719c4794cfe96ed19ba2816b07a
++ python scripts/smoke_query_result_export.py
+通过：Chromium 已下载并回读 604 行及空结果的 CSV、JSON、Markdown、HTML；预览、标题和选列正确，停服断网后 HTML 分页、筛选、清除及排序正常，源库哈希不变，控制台错误、页面异常和 HTTP 5xx 均为 0。
+通过：CLI 与网页真实入口均导出并回读 CSV/JSON，空结果正确，源数据库结构和业务数据未变。
++ python scripts/smoke_saved_parameters_ci_recovery.py
+通过：服务重启后可打开保存查询；中文引号参数安全绑定，缺参提示、历史重放和 CSV 均正确。
+证据目录：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/saved-parameter-query-artifacts-que791pc
++ python scripts/smoke_query_error_recovery.py --require-browser

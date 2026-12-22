@@ -4,12 +4,12 @@ SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑�
 
 ## 安装与第一次运行
 
-在仓库根目录执行以下命令。虚拟环境会创建在临时目录中：
+安装好 `uv` 后，在仓库根目录执行以下命令。虚拟环境会创建在临时目录中。
 
 ```bash
-python3 -m venv "${TMPDIR:-/tmp}/venv"
-source "${TMPDIR:-/tmp}/venv/bin/activate"
-python -m pip install .
+uv venv "${TMPDIR:-/tmp}/sqlite-scout-venv"
+source "${TMPDIR:-/tmp}/sqlite-scout-venv/bin/activate"
+uv pip install .
 ```
 
 安装完成后打开订单示例：
@@ -190,9 +190,34 @@ sqlite-scout duplicate-values examples/data_profile/orders.sqlite --table orders
 
 比较遵循 SQLite `BINARY` 文本比较规则，所以 `A` 与 `a` 分开计数；重复的 `NULL` 也作为一个重复值组返回。空字符串作为普通值参与比较。
 
-### 检查重复记录
+### 使用 `duplicates` 检查重复记录
 
-`duplicate-records` 按一个或多个字段组成的键分组，输出重复键、出现次数和每个重复组的全部原始行。下面的示例假设已经按上文安装项目并激活虚拟环境；复制整段命令即可在临时目录创建联系人数据库、运行正式 CLI 并导出 CSV：
+`duplicates` 按一个或多个字段组成的键分组，输出重复键、出现次数和每个重复组的全部原始行。文本分组遵循各字段声明的 SQLite collation，默认的 `BINARY` 区分大小写，声明 `COLLATE NOCASE` 的字段按 SQLite `NOCASE` 规则比较。多个 `NULL` 归入同一组，空字符串作为普通文本值参与比较。
+
+仓库提供可重复生成的六行中文订单示例。完成上文的 `uv` 安装并保持虚拟环境激活后，在仓库根目录复制执行下面的命令。
+
+```bash
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-duplicate-orders.XXXXXX")"
+trap 'rm -rf "$demo_dir"' EXIT
+database="$demo_dir/orders.sqlite"
+python3 examples/duplicate_rows/create_demo.py --output "$database"
+
+sqlite-scout duplicates "$database" \
+  --table orders \
+  --field '客户 姓名' \
+  --field '收货 地址' \
+  --field '商品 名称' \
+  --csv "$demo_dir/duplicate-orders.csv"
+printf 'CSV 保存位置：%s\n' "$demo_dir/duplicate-orders.csv"
+```
+
+示例会找到两个重复组。林晓的无线耳机订单有 3 条，订单编号为 1001、1002、1003。周宁的家用咖啡机订单有 2 条，订单编号为 1004、1005。订单 1006 是独立记录。两个重复组共涉及 5 条原始记录，每组结果都包含完整行和主键“订单 编号”，可据此回到原表复核。
+
+`--field` 可以重复指定，`--column` 是兼容别名，两个选项可以混用。命令使用只读连接，CSV 写入单独的文件，源数据库保持原样。生成脚本和字段带空格的示例数据库说明见 [examples/duplicate_rows/README.md](examples/duplicate_rows/README.md)。
+
+### 使用 `duplicate-records` 检查重复记录
+
+`duplicate-records` 保留原有的 `BINARY` 分组规则，按一个或多个字段组成的键分组，输出重复键、出现次数和每个重复组的全部原始行。下面的示例假设已经按上文安装项目并激活虚拟环境，复制整段命令即可在临时目录创建联系人数据库、运行命令并导出 CSV。
 
 ```bash
 demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-duplicate-records.XXXXXX")"

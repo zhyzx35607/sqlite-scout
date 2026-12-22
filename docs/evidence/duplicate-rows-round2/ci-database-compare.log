@@ -1,0 +1,266 @@
++ python scripts/smoke_schema_diff.py
+通过：正式 CLI 验证了中文空格名称、表/字段/索引差异、表筛选、无差异、Markdown 和只读保护。
++ python scripts/smoke_schema_compare.py
+通过：真实 SQLite 文件的 CLI 与网页结构比较均显示表、字段、类型和索引差异，报告及 CSV 可下载，源文件未改变。
++ python scripts/smoke_database_schema_diff.py
+通过：真实 CLI 检出表、字段和索引差异，导出 Markdown，忽略纯数据差异并保持源文件不变。
++ python scripts/smoke_table_compare.py
+表数据快照比较冒烟通过：CLI、网页接口、CSV、唯一键校验与只读保护正常。
++ python scripts/smoke_database_compare.py
+通过：真实 SQLite 文件的 CLI、网页比较、差异 CSV 和只读哈希校验均正常。
++ python scripts/smoke_sqlite_table_data_diff.py
+
+--- 正式 CLI 帮助（退出码 0）---
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff --help
+用法： sqlite-scout diff-data [-h] [--table 表名] [--before-table 表名]
+                              [--after-table 表名] [--key 字段[,字段...]]
+                              [--column 字段] [--type 类型] [--limit 数量]
+                              [--csv 文件] [--markdown 文件] [--html 文件]
+                              变化前数据库 变化后数据库
+
+默认按两侧一致的声明主键比较同名表，也可用 --key 指定共有、非 NULL 且唯一的比较键。只读显示变化后相对变化前的新增、删除和修改，区分 NULL
+与空字符串。
+
+位置参数：
+  变化前数据库                变化前的 SQLite 文件
+  变化后数据库                变化后的 SQLite 文件
+
+选项：
+  -h, --help            显示此帮助信息并退出
+  --table 表名            两份数据库中同名的表；默认自动使用两侧一致的声明主键作为比较键
+  --before-table 表名     变化前数据库中的表名（兼容旧用法）
+  --after-table 表名      变化后数据库中的表名（兼容旧用法）
+  --key 字段[,字段...]      显式指定任意共有字段作为比较键，可重复或用逗号指定组合键；各侧键值须非 NULL
+                        且唯一，默认使用两侧一致的声明主键
+  --column 字段, --columns 字段
+                        参与比较的公共字段，可重复或用逗号分隔；默认比较除比较键外的全部公共字段
+  --type 类型             终端和 CSV/Markdown 仅显示该类型；HTML 以该类型作为初始筛选，默认显示全部
+  --limit 数量            最多显示和导出的差异记录数；默认显示全部；不影响两侧行数和差异汇总，0 表示不显示明细
+  --csv 文件              导出逐字段前后值 CSV（UTF-8）
+  --markdown 文件, --md 文件
+                        导出 Markdown 差异报告（UTF-8）
+  --html 文件             导出可离线浏览的 HTML 差异报告
+
+正式 CLI 执行前源数据库校验：
+  变化前.sqlite SHA-256: 6bf73fb0b6d2523b854f2dcc1c7472619f503da66dc6a4234665a9a9013a731e
+  变化后.sqlite SHA-256: e420931c7374f022e8fea951de45661e009dd0c297784fa51093db3516392297
+
+--- 默认复合主键及新增、删除、修改报告（退出码 0）---
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/变化后.sqlite' --table '商品' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/差异.csv' --markdown '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/差异.md'
+SQLite 表数据差异
+变化前：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/变化前.sqlite
+变化后：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/变化后.sqlite
+表：商品 → 商品；比较键：地区, 编号
+记录总数：变化前 5，变化后 5
+参与比较的公共字段：名称, 备注, 库存
+差异总数：新增 1，删除 1，修改 2
+
+【修改】比较键 {"地区": "华东", "编号": 101}
+  名称：旧商品 → 新商品
+  备注：（SQL NULL） → 已补录
+  库存：0 → 1
+
+【修改】比较键 {"地区": "华东", "编号": 102}
+  备注：（空字符串） → （SQL NULL）
+
+【新增】比较键 {"地区": "华东", "编号": 103}
+  名称：（该行不存在） → 新增商品
+  备注：（该行不存在） → 新记录
+  库存：（该行不存在） → 0
+
+【删除】比较键 {"地区": "华南", "编号": 103}
+  名称：待删除 → （该行不存在）
+  备注：记录 → （该行不存在）
+  库存：3 → （该行不存在）
+
+已导出差异 CSV：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/差异.csv
+
+已导出 Markdown 差异报告：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/差异.md
+
+--- 显式复合键无差异 CSV/Markdown（退出码 0）---
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/相同数据.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/变化前.sqlite' --table '商品' --key '地区,编号' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/无差异.csv' --markdown '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/无差异.md'
+SQLite 表数据差异
+变化前：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/相同数据.sqlite
+变化后：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/变化前.sqlite
+表：商品 → 商品；比较键：地区, 编号
+记录总数：变化前 5，变化后 5
+参与比较的公共字段：名称, 备注, 库存
+差异总数：新增 0，删除 0，修改 0
+数据一致
+
+已导出差异 CSV：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/无差异.csv
+
+已导出 Markdown 差异报告：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/无差异.md
+
+--- 缺少主键（退出码 2）---
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/缺少主键-变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/缺少主键-变化后.sqlite' --table '商品'
+标准错误：
+错误：表「商品」的变化前和变化后数据库未声明主键；请使用 --key 指定两侧共有、非 NULL 且唯一的单字段或组合字段。
+
+--- 不兼容结构（退出码 2）---
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/不兼容结构.sqlite' --table '商品' --key '地区,编号'
+标准错误：
+错误：两侧表存在 SQLite 类型亲和性不兼容的字段；当前仅支持同名字段类型亲和性一致的表。不兼容字段：备注（变化前 TEXT，变化后 INTEGER）。
+
+--- 非法表条件的中文报错（退出码 2）---
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-data-diff-c1v1ndto/变化后.sqlite' --table '不存在的商品' --key '地区,编号'
+标准错误：
+错误：变化前数据库中找不到表「不存在的商品」。
+
+正式 CLI 执行后源数据库校验：
+  变化前.sqlite SHA-256: 6bf73fb0b6d2523b854f2dcc1c7472619f503da66dc6a4234665a9a9013a731e
+  变化后.sqlite SHA-256: e420931c7374f022e8fea951de45661e009dd0c297784fa51093db3516392297
+通过：已安装 CLI 的新增、删除、修改、未变化行、复合键、CSV/Markdown、SQL NULL/空字符串/数值零、无差异、缺少主键、不兼容结构和非法表条件验证；所有输入数据库 SHA-256 均未改变。
++ python scripts/smoke_sqlite_table_diff.py
+已安装入口：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout
+仓库外工作目录：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/workdir
+
+--- diff-data 帮助（退出码 0）---
+用法： sqlite-scout diff-data [-h] [--table 表名] [--before-table 表名]
+                              [--after-table 表名] [--key 字段[,字段...]]
+                              [--column 字段] [--type 类型] [--limit 数量]
+                              [--csv 文件] [--markdown 文件] [--html 文件]
+                              变化前数据库 变化后数据库
+
+默认按两侧一致的声明主键比较同名表，也可用 --key 指定共有、非 NULL 且唯一的比较键。只读显示变化后相对变化前的新增、删除和修改，区分 NULL
+与空字符串。
+
+位置参数：
+  变化前数据库                变化前的 SQLite 文件
+  变化后数据库                变化后的 SQLite 文件
+
+选项：
+  -h, --help            显示此帮助信息并退出
+  --table 表名            两份数据库中同名的表；默认自动使用两侧一致的声明主键作为比较键
+  --before-table 表名     变化前数据库中的表名（兼容旧用法）
+  --after-table 表名      变化后数据库中的表名（兼容旧用法）
+  --key 字段[,字段...]      显式指定任意共有字段作为比较键，可重复或用逗号指定组合键；各侧键值须非 NULL
+                        且唯一，默认使用两侧一致的声明主键
+  --column 字段, --columns 字段
+                        参与比较的公共字段，可重复或用逗号分隔；默认比较除比较键外的全部公共字段
+  --type 类型             终端和 CSV/Markdown 仅显示该类型；HTML 以该类型作为初始筛选，默认显示全部
+  --limit 数量            最多显示和导出的差异记录数；默认显示全部；不影响两侧行数和差异汇总，0 表示不显示明细
+  --csv 文件              导出逐字段前后值 CSV（UTF-8）
+  --markdown 文件, --md 文件
+                        导出 Markdown 差异报告（UTF-8）
+  --html 文件             导出可离线浏览的 HTML 差异报告
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout diff-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化后.sqlite' --table '订单'
+
+--- 默认复合主键及新增、删除、修改（退出码 0）---
+SQLite 表数据差异
+变化前：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化前.sqlite
+变化后：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化后.sqlite
+表：订单 → 订单；比较键：门店, 单号
+记录总数：变化前 5，变化后 5
+参与比较的公共字段：商品, 备注, 库存
+差异总数：新增 1，删除 1，修改 2
+
+【修改】比较键 {"门店": "华东", "单号": 101}
+  商品：旧商品 → 新商品
+  备注：（SQL NULL） → （空字符串）
+  库存：0 → 1
+
+【修改】比较键 {"门店": "华东", "单号": 102}
+  备注：（空字符串） → （SQL NULL）
+
+【新增】比较键 {"门店": "华东", "单号": 105}
+  商品：（该行不存在） → 新增商品
+  备注：（该行不存在） → 新记录
+  库存：（该行不存在） → 0
+
+【删除】比较键 {"门店": "华南", "单号": 103}
+  商品：待删除 → （该行不存在）
+  备注：记录 → （该行不存在）
+  库存：3 → （该行不存在）
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout diff-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化后.sqlite' --table '订单' --key '门店,单号'
+
+--- 显式复合键、NULL/空字符串及新增、删除、修改（退出码 0）---
+SQLite 表数据差异
+变化前：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化前.sqlite
+变化后：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化后.sqlite
+表：订单 → 订单；比较键：门店, 单号
+记录总数：变化前 5，变化后 5
+参与比较的公共字段：商品, 备注, 库存
+差异总数：新增 1，删除 1，修改 2
+
+【修改】比较键 {"门店": "华东", "单号": 101}
+  商品：旧商品 → 新商品
+  备注：（SQL NULL） → （空字符串）
+  库存：0 → 1
+
+【修改】比较键 {"门店": "华东", "单号": 102}
+  备注：（空字符串） → （SQL NULL）
+
+【新增】比较键 {"门店": "华东", "单号": 105}
+  商品：（该行不存在） → 新增商品
+  备注：（该行不存在） → 新记录
+  库存：（该行不存在） → 0
+
+【删除】比较键 {"门店": "华南", "单号": 103}
+  商品：待删除 → （该行不存在）
+  备注：记录 → （该行不存在）
+  库存：3 → （该行不存在）
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout diff-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化后.sqlite' --table '订单' --key '门店,单号' --limit 2
+
+--- --limit 2 明细截断（退出码 0）---
+SQLite 表数据差异
+变化前：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化前.sqlite
+变化后：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化后.sqlite
+表：订单 → 订单；比较键：门店, 单号
+记录总数：变化前 5，变化后 5
+参与比较的公共字段：商品, 备注, 库存
+差异总数：新增 1，删除 1，修改 2
+明细已截断，仅显示前 2 条，汇总仍按全部差异统计。
+
+【修改】比较键 {"门店": "华东", "单号": 101}
+  商品：旧商品 → 新商品
+  备注：（SQL NULL） → （空字符串）
+  库存：0 → 1
+
+【修改】比较键 {"门店": "华东", "单号": 102}
+  备注：（空字符串） → （SQL NULL）
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout diff-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/仅顺序变化.sqlite' --table '订单' --key '门店,单号'
+
+--- 仅改变插入顺序（退出码 0）---
+SQLite 表数据差异
+变化前：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/变化前.sqlite
+变化后：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/仅顺序变化.sqlite
+表：订单 → 订单；比较键：门店, 单号
+记录总数：变化前 5，变化后 5
+参与比较的公共字段：商品, 备注, 库存
+差异总数：新增 0，删除 0，修改 0
+数据一致
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout diff-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/重复键-变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/重复键-变化后.sqlite' --table '订单' --key '门店,单号'
+
+--- 显式复合键重复（退出码 2）---
+标准错误：
+错误：变化前表「订单」存在重复的比较键值（门店='华东'、单号=1），无法唯一对应记录；请检查键值或使用 --key 选择其他字段。
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout diff-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/NULL键-变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-diff-data-2mi6e72x/NULL键-变化后.sqlite' --table '订单' --key '门店,单号'
+
+--- 显式复合键包含 NULL（退出码 2）---
+标准错误：
+错误：变化前表「订单」的比较键存在 NULL 值（门店=NULL、单号=1），无法唯一对应记录；请补全键值或使用 --key 选择其他字段。
+通过：已安装 sqlite-scout 的 diff-data 真实子进程验证了复合键、增删改、行顺序、NULL/空字符串、--limit、重复键、NULL 键和输入数据库 SHA-256 不变。
++ python scripts/smoke_table_data_comparison.py
+已安装入口：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout
+工作目录（仓库外）：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化后.sqlite' --table '主键商品' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/默认声明主键.csv' --markdown '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/默认声明主键.md' --html '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/默认声明主键.html'
+通过：默认声明主键；CSV 前后值、数量及输入只读校验。
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化后.sqlite' --table '无主键商品' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/无主键表显式单键.csv' --key '编码'
+通过：无主键表显式单键；CSV 前后值、数量及输入只读校验。
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化后.sqlite' --table '无主键商品' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/无主键表显式组合键.csv' --key '地区,编号'
+通过：无主键表显式组合键；CSV 前后值、数量及输入只读校验。
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化后.sqlite' --table '一致商品' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/相同数据、不同插入顺序.csv'
+通过：相同数据、不同插入顺序；CSV 前后值、数量及输入只读校验。
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化后.sqlite' --table '无主键商品' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/无默认主键.csv'
+通过：无默认主键（退出码 2）；错误：表「无主键商品」的变化前和变化后数据库未声明主键；请使用 --key 指定两侧共有、非 NULL 且唯一的单字段或组合字段。；输入只读。
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化后.sqlite' --table '无主键商品' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/重复键.csv' --key '编号'
+通过：重复键（退出码 2）；错误：变化前表「无主键商品」存在重复的比较键值（编号=1），无法唯一对应记录；请检查键值或使用 --key 选择其他字段。；输入只读。
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化后.sqlite' --table '无主键商品' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/无效键.csv' --key '不存在字段'
+通过：无效键（退出码 2）；错误：变化前表「无主键商品」缺少比较键字段：不存在字段；变化后表「无主键商品」缺少比较键字段：不存在字段；请使用 --key 指定两侧共有的字段。；输入只读。
+命令：/data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout table-data-diff '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化前.sqlite' '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/输入数据库/变化后.sqlite' --table '无主键商品' --csv '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-table-comparison-w44ofetv/仓库外 工作目录/NULL 键.csv' --key '备注'
+通过：NULL 键（退出码 2）；错误：变化前表「无主键商品」的比较键存在 NULL 值（备注=NULL），无法唯一对应记录；请补全键值或使用 --key 选择其他字段。；输入只读。
+全部通过：8 个真实 CLI 场景；CSV/Markdown/HTML 已核对；CSV/JSON 独立解析；SHA-256、iterdump、sqlite_master 和 sidecar 均未改变。
++ set +x
+
+数据库比较：PASS，全部命令退出码为 0。
