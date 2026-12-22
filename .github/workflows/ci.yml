@@ -64,6 +64,7 @@ jobs:
               python scripts/smoke_sqlite_duplicate_rows.py
           - suite: 数据库比较
             commands: |
+              python scripts/smoke_sqlite_schema_diff.py
               python scripts/smoke_schema_diff.py
               python scripts/smoke_schema_compare.py
               python scripts/smoke_database_schema_diff.py

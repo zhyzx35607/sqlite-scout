@@ -528,6 +528,15 @@ def build_parser() -> argparse.ArgumentParser:
     schema_compare.add_argument("--html", metavar="文件", help="导出离线 HTML 审阅报告")
     schema_compare.add_argument("--markdown", "--md", metavar="文件", help="导出 Markdown 结构差异报告（UTF-8）")
 
+    schema_diff = subparsers.add_parser(
+        "schema-diff",
+        help="只读比较两份 SQLite 中指定表的结构变化",
+        description="按变化前到变化后的方向比较同名表声明的字段和索引结构；不读取业务行、不生成迁移 SQL，也不修改数据库。",
+    )
+    schema_diff.add_argument("before", metavar="变化前数据库", help="变化前的 SQLite 文件")
+    schema_diff.add_argument("after", metavar="变化后数据库", help="变化后的 SQLite 文件")
+    schema_diff.add_argument("--table", metavar="表名", required=True, help="两份数据库中要比较的同名表")
+
     diagram = subparsers.add_parser(
         "schema-diagram",
         aliases=["diagram", "关系图"],
@@ -615,6 +624,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _table_data_diff(args)
         if args.command in {"schema-compare", "结构对比"}:
             return _schema_compare(args)
+        if args.command == "schema-diff":
+            return _schema_diff(args)
         if args.command in {"关系图", "diagram", "schema-diagram"}:
             return _relationship_diagram(args)
         if args.command == "export-table-json":
@@ -748,6 +759,18 @@ def _schema_compare(args: argparse.Namespace) -> int:
     if args.markdown:
         path = write_markdown(result, args.markdown)
         print(f"\n已导出 Markdown 结构对比报告：{path}")
+    return 0
+
+
+def _schema_diff(args: argparse.Namespace) -> int:
+    from .schema_compare import SchemaCompareError, compare_databases, format_report
+
+    try:
+        result = compare_databases(args.before, args.after, tables=[args.table])
+    except SchemaCompareError as exc:
+        print(f"结构比较失败：{exc}", file=sys.stderr)
+        return 2
+    print(format_report(result))
     return 0
 
 
