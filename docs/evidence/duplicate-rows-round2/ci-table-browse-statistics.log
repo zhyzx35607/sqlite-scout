@@ -1,0 +1,45 @@
++ python scripts/smoke_table_browser.py
+通过：真实 SQLite 表格浏览、筛选、排序、保存视图重启恢复、重命名、删除和 CSV 导出。
++ python scripts/smoke_table_json_export.py
+表 JSON 导出 smoke test 通过：3 行（含 BLOB）、空表 0 行；不存在的表中文错误及非法输出路径失败校验通过。
++ python examples/data_profile/smoke.py
+字段分析 CLI、网页、CSV 与数据库只读性检查通过。
++ python scripts/smoke_sqlite_value_counts.py
+SQLite 字段值计数 smoke 通过：正常/错别字、NULL/空字符串、精确占比、top 截断及空表均正确，源数据库未修改。
++ python scripts/smoke_duplicate_values.py
+重复值场景通过：same=3、other=2、NULL=2，样例和 CSV 正确。
+非重复值场景通过：CLI 正确报告没有重复值。
+空表场景通过：CLI 正确报告表为空。
+SQLite Scout duplicate-values CLI smoke test 通过。
++ python scripts/smoke_duplicate_records.py
+单字段场景通过：BINARY 大小写区分、NULL 分组及完整原始行正确。
+多字段场景通过：复合键、NULL 分组及完整原始行正确。
+无重复场景通过：CLI 正确报告没有重复记录。
+重复记录 CLI 冒烟测试全部通过。
++ python scripts/smoke_sqlite_duplicate_rows.py
+
+--- 生成六条订单示例（退出码 0）---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/python /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/examples/duplicate_rows/create_demo.py --output /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-duplicate-rows-f9jar_rs/duplicate-rows.sqlite
+重复订单示例数据库已生成：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-duplicate-rows-f9jar_rs/duplicate-rows.sqlite
+
+--- 重复记录检查（退出码 0）---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout duplicates /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-duplicate-rows-f9jar_rs/duplicate-rows.sqlite --table orders --field '客户 姓名' --field '收货 地址' --field '商品 名称' --csv /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-duplicate-rows-f9jar_rs/duplicate-rows.csv
+表：orders，分组字段：客户 姓名、收货 地址、商品 名称
+共发现 2 个重复组，涉及 5 条原始记录。
+重复键：{"客户 姓名": "林晓", "收货 地址": "上海市浦东新区云杉路 8 号", "商品 名称": "无线耳机"}；出现次数：3
+  - 组内第 1 条，主键：{"订单 编号": 1001}；原始行：{"订单 编号": 1001, "客户 姓名": "林晓", "收货 地址": "上海市浦东新区云杉路 8 号", "商品 名称": "无线耳机", "订单 金额": 299.0, "下单 日期": "2026-11-02", "核对 状态": "待核对", "核对 说明": "疑似重复导入"}
+  - 组内第 2 条，主键：{"订单 编号": 1002}；原始行：{"订单 编号": 1002, "客户 姓名": "林晓", "收货 地址": "上海市浦东新区云杉路 8 号", "商品 名称": "无线耳机", "订单 金额": 299.0, "下单 日期": "2026-11-02", "核对 状态": "待核对", "核对 说明": "疑似重复导入"}
+  - 组内第 3 条，主键：{"订单 编号": 1003}；原始行：{"订单 编号": 1003, "客户 姓名": "林晓", "收货 地址": "上海市浦东新区云杉路 8 号", "商品 名称": "无线耳机", "订单 金额": 299.0, "下单 日期": "2026-11-03", "核对 状态": "待核对", "核对 说明": "疑似重复导入"}
+重复键：{"客户 姓名": "周宁", "收货 地址": "杭州市西湖区荷花街 16 号", "商品 名称": "家用咖啡机"}；出现次数：2
+  - 组内第 1 条，主键：{"订单 编号": 1004}；原始行：{"订单 编号": 1004, "客户 姓名": "周宁", "收货 地址": "杭州市西湖区荷花街 16 号", "商品 名称": "家用咖啡机", "订单 金额": 899.0, "下单 日期": "2026-11-04", "核对 状态": "待核对", "核对 说明": "疑似重复导入"}
+  - 组内第 2 条，主键：{"订单 编号": 1005}；原始行：{"订单 编号": 1005, "客户 姓名": "周宁", "收货 地址": "杭州市西湖区荷花街 16 号", "商品 名称": "家用咖啡机", "订单 金额": 899.0, "下单 日期": "2026-11-04", "核对 状态": "待核对", "核对 说明": "疑似重复导入"}
+已导出重复记录 CSV：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-duplicate-rows-f9jar_rs/duplicate-rows.csv
+
+--- 无重复记录检查（退出码 0）---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout duplicates /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-duplicate-rows-f9jar_rs/duplicate-rows.sqlite --table orders --field '订单 编号'
+表：orders，分组字段：订单 编号
+没有重复记录。
+SQLite 重复记录 smoke 通过：六条订单示例、3+2 重复分组、完整原始行、主键定位、CSV、无重复中文结果及数据库只读性均正确。
++ set +x
+
+表浏览与统计：PASS，全部命令退出码为 0。

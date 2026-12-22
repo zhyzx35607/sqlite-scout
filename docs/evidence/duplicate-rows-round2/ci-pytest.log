@@ -1,0 +1,57 @@
++ python -m pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review
+configfile: pyproject.toml
+collected 236 items
+
+tests/test_change_sql_api.py ...                                         [  1%]
+tests/test_change_sql_builder.py ..                                      [  2%]
+tests/test_column_profile.py ..........                                  [  6%]
+tests/test_column_profile_web.py .........                               [ 10%]
+tests/test_compare_contacts_example.py .                                 [ 10%]
+tests/test_cross_table_search.py .........                               [ 14%]
+tests/test_data_dictionary_smoke.py ..                                   [ 15%]
+tests/test_data_profile.py .....                                         [ 17%]
+tests/test_duplicate_rows.py .........                                   [ 21%]
+tests/test_duplicate_values.py .......                                   [ 24%]
+tests/test_duplicate_values_cli.py .......                               [ 27%]
+tests/test_duplicate_values_web.py ...                                   [ 28%]
+tests/test_foreign_key_check.py .....                                    [ 30%]
+tests/test_parameter_query_api.py ..                                     [ 31%]
+tests/test_query_bookmarks_cli_smoke.py .                                [ 31%]
+tests/test_query_bookmarks_web_smoke.py .                                [ 32%]
+tests/test_query_error_recovery.py ...                                   [ 33%]
+tests/test_query_export.py ......                                        [ 36%]
+tests/test_query_history.py ...                                          [ 37%]
+tests/test_query_html_export.py ...                                      [ 38%]
+tests/test_query_notebook.py .........                                   [ 42%]
+tests/test_query_notebook_cli.py ..                                      [ 43%]
+tests/test_query_plan_cli_smoke.py ..                                    [ 44%]
+tests/test_query_plan_index_navigation.py ....                           [ 45%]
+tests/test_query_plan_reader_cli.py ............                         [ 50%]
+tests/test_query_plan_viewer.py .........                                [ 54%]
+tests/test_query_plan_web_smoke.py ...                                   [ 55%]
+tests/test_query_result_export_cli.py ...                                [ 57%]
+tests/test_query_runner_errors.py ..                                     [ 58%]
+tests/test_query_web_export_status.py .....                              [ 60%]
+tests/test_related_rows.py ..........                                    [ 64%]
+tests/test_relationship_diagram.py ...                                   [ 65%]
+tests/test_row_editor.py ...                                             [ 66%]
+tests/test_saved_table_views.py ..                                       [ 67%]
+tests/test_schema_catalog.py .                                           [ 68%]
+tests/test_schema_compare.py .......                                     [ 71%]
+tests/test_schema_compare_markdown.py ......                             [ 73%]
+tests/test_schema_diagram.py ....                                        [ 75%]
+tests/test_schema_report.py ........                                     [ 78%]
+tests/test_stats_plan_recovery_diagnostics.py ......                     [ 81%]
+tests/test_table_compare.py ...                                          [ 82%]
+tests/test_table_data_diff.py .......................                    [ 92%]
+tests/test_table_data_diff_html.py ......                                [ 94%]
+tests/test_table_json_export_cli.py ........                             [ 98%]
+tests/test_value_counts.py ....                                          [100%]
+
+======================= 236 passed in 131.40s (0:02:11) ========================
++ set +x
+
+pytest：PASS，命令退出码为 0。

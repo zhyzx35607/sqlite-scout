@@ -1,0 +1,45 @@
++ python -m pip install . pytest
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Processing /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'done'
+  Getting requirements to build wheel: started
+  Getting requirements to build wheel: finished with status 'done'
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Collecting pytest
+  Using cached https://mirrors.aliyun.com/pypi/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl (411 kB)
+Collecting Flask<4,>=3.0 (from sqlite-scout==1.0.0)
+  Using cached https://mirrors.aliyun.com/pypi/packages/7f/9c/34f6962f9b9e9c71f6e5ed806e0d0ff03c9d1b0b2340088a0cf4bce09b18/flask-3.1.3-py3-none-any.whl (103 kB)
+Collecting iniconfig>=2 (from pytest)
+  Using cached https://mirrors.aliyun.com/pypi/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl (7.6 kB)
+Collecting packaging>=24 (from pytest)
+  Using cached https://mirrors.aliyun.com/pypi/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl (140 kB)
+Collecting pluggy<2,>=1.6 (from pytest)
+  Using cached https://mirrors.aliyun.com/pypi/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl (27 kB)
+Collecting pygments>=2.15 (from pytest)
+  Using cached https://mirrors.aliyun.com/pypi/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl (1.3 MB)
+Collecting blinker>=1.9.0 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Using cached https://mirrors.aliyun.com/pypi/packages/10/cb/f2ad4230dc2eb1a74edf38f1a38b9b52277f75bef262d8908e60d957e13c/blinker-1.9.0-py3-none-any.whl (8.5 kB)
+Collecting click>=8.1.3 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Using cached https://mirrors.aliyun.com/pypi/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl (126 kB)
+Collecting itsdangerous>=2.2.0 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Using cached https://mirrors.aliyun.com/pypi/packages/04/96/92447566d16df59b2a776c0fb82dbc4d9e07cd95062562af01e408583fc4/itsdangerous-2.2.0-py3-none-any.whl (16 kB)
+Collecting jinja2>=3.1.2 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Using cached https://mirrors.aliyun.com/pypi/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl (134 kB)
+Collecting markupsafe>=2.1.1 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Using cached https://mirrors.aliyun.com/pypi/packages/4f/a7/aeedb5140afa41fc74c225e9184ab96723a6e873b6ee1c9fede7283456d8/markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (22 kB)
+Collecting werkzeug>=3.1.0 (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+  Using cached https://mirrors.aliyun.com/pypi/packages/a1/38/df03f564f43cec2684823f3cccae1a652ee7face1cbaa76fb223096e64d7/werkzeug-3.1.9-py3-none-any.whl (228 kB)
+Building wheels for collected packages: sqlite-scout
+  Building wheel for sqlite-scout (pyproject.toml): started
+  Building wheel for sqlite-scout (pyproject.toml): finished with status 'done'
+  Created wheel for sqlite-scout: filename=sqlite_scout-1.0.0-py3-none-any.whl size=305829 sha256=4ebcb2e2bd313cbbd5a122d7e12b98ba9d63a8f73fa8f7316f62e517212969cd
+  Stored in directory: /data/goal-cache/pip/wheels/79/bc/80/b8a1f7e073e3bfb36e9f57bf64284bb37dc731a8de42244cd2
+Successfully built sqlite-scout
+Installing collected packages: pygments, pluggy, packaging, markupsafe, itsdangerous, iniconfig, click, blinker, werkzeug, pytest, jinja2, Flask, sqlite-scout
+Successfully installed Flask-3.1.3 blinker-1.9.0 click-8.5.1 iniconfig-2.3.1 itsdangerous-2.2.0 jinja2-3.1.6 markupsafe-3.0.4 packaging-26.4 pluggy-1.7.0 pygments-2.21.0 pytest-9.2.0 sqlite-scout-1.0.0 werkzeug-3.1.9
++ python -m pip install playwright
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Collecting playwright
+  Downloading https://mirrors.aliyun.com/pypi/packages/0b/55/27d1c79fe0f0b9d4049fa74913ae5f27cf5ffddb71d2416b17f532aed987/playwright-1.66.1-py3-none-manylinux1_x86_64.whl (54.8 MB)

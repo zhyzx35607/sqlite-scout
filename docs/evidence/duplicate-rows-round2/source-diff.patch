@@ -1,0 +1,1165 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index eea0d7daa794cb64d03e7b1e9063f3328992bc08..60c3e51b403d5bdb233f07bf6c9aef3460418316 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -61,6 +61,7 @@ jobs:
+               python scripts/smoke_sqlite_value_counts.py
+               python scripts/smoke_duplicate_values.py
+               python scripts/smoke_duplicate_records.py
++              python scripts/smoke_sqlite_duplicate_rows.py
+           - suite: 数据库比较
+             commands: |
+               python scripts/smoke_schema_diff.py
+diff --git a/README.md b/README.md
+index 9e8662571ecdfd6dde8556c38170f35baefdb54c..e2f92884c898a6c2f4fc99425b61daccf7e2c3a3 100644
+--- a/README.md
++++ b/README.md
+@@ -4,12 +4,12 @@ SQLite Scout 是一个在本机运行的 SQLite 浏览、查询、记录编辑
+ 
+ ## 安装与第一次运行
+ 
+-在仓库根目录执行以下命令。虚拟环境会创建在临时目录中：
++安装好 `uv` 后，在仓库根目录执行以下命令。虚拟环境会创建在临时目录中。
+ 
+ ```bash
+-python3 -m venv "${TMPDIR:-/tmp}/venv"
+-source "${TMPDIR:-/tmp}/venv/bin/activate"
+-python -m pip install .
++uv venv "${TMPDIR:-/tmp}/sqlite-scout-venv"
++source "${TMPDIR:-/tmp}/sqlite-scout-venv/bin/activate"
++uv pip install .
+ ```
+ 
+ 安装完成后打开订单示例：
+@@ -190,9 +190,34 @@ sqlite-scout duplicate-values examples/data_profile/orders.sqlite --table orders
+ 
+ 比较遵循 SQLite `BINARY` 文本比较规则，所以 `A` 与 `a` 分开计数；重复的 `NULL` 也作为一个重复值组返回。空字符串作为普通值参与比较。
+ 
+-### 检查重复记录
++### 使用 `duplicates` 检查重复记录
++
++`duplicates` 按一个或多个字段组成的键分组，输出重复键、出现次数和每个重复组的全部原始行。文本分组遵循各字段声明的 SQLite collation，默认的 `BINARY` 区分大小写，声明 `COLLATE NOCASE` 的字段按 SQLite `NOCASE` 规则比较。多个 `NULL` 归入同一组，空字符串作为普通文本值参与比较。
++
++仓库提供可重复生成的六行中文订单示例。完成上文的 `uv` 安装并保持虚拟环境激活后，在仓库根目录复制执行下面的命令。
++
++```bash
++demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-duplicate-orders.XXXXXX")"
++trap 'rm -rf "$demo_dir"' EXIT
++database="$demo_dir/orders.sqlite"
++python3 examples/duplicate_rows/create_demo.py --output "$database"
++
++sqlite-scout duplicates "$database" \
++  --table orders \
++  --field '客户 姓名' \
++  --field '收货 地址' \
++  --field '商品 名称' \
++  --csv "$demo_dir/duplicate-orders.csv"
++printf 'CSV 保存位置：%s\n' "$demo_dir/duplicate-orders.csv"
++```
++
++示例会找到两个重复组。林晓的无线耳机订单有 3 条，订单编号为 1001、1002、1003。周宁的家用咖啡机订单有 2 条，订单编号为 1004、1005。订单 1006 是独立记录。两个重复组共涉及 5 条原始记录，每组结果都包含完整行和主键“订单 编号”，可据此回到原表复核。
++
++`--field` 可以重复指定，`--column` 是兼容别名，两个选项可以混用。命令使用只读连接，CSV 写入单独的文件，源数据库保持原样。生成脚本和字段带空格的示例数据库说明见 [examples/duplicate_rows/README.md](examples/duplicate_rows/README.md)。
++
++### 使用 `duplicate-records` 检查重复记录
+ 
+-`duplicate-records` 按一个或多个字段组成的键分组，输出重复键、出现次数和每个重复组的全部原始行。下面的示例假设已经按上文安装项目并激活虚拟环境；复制整段命令即可在临时目录创建联系人数据库、运行正式 CLI 并导出 CSV：
++`duplicate-records` 保留原有的 `BINARY` 分组规则，按一个或多个字段组成的键分组，输出重复键、出现次数和每个重复组的全部原始行。下面的示例假设已经按上文安装项目并激活虚拟环境，复制整段命令即可在临时目录创建联系人数据库、运行命令并导出 CSV。
+ 
+ ```bash
+ demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-duplicate-records.XXXXXX")"
+diff --git a/examples/duplicate_rows/README.md b/examples/duplicate_rows/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9c1e3b430c6ba97f3a9b2dbdf959df3fc3e3f9d
+--- /dev/null
++++ b/examples/duplicate_rows/README.md
+@@ -0,0 +1,36 @@
++# 重复订单复核示例
++
++`create_demo.py` 会在本机即时生成一份六行的合成订单数据库，不读取网络数据，也不包含真实个人信息。`orders` 表的字段名带空格并包含中文内容，业务重复键由“客户 姓名”“收货 地址”和“商品 名称”组成。
++
++从仓库根目录生成临时数据库：
++
++```bash
++demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-duplicate-orders.XXXXXX")"
++database="$demo_dir/orders.sqlite"
++python3 examples/duplicate_rows/create_demo.py --output "$database"
++```
++
++使用正式 `duplicates` 命令查看重复记录并导出完整重复组：
++
++```bash
++sqlite-scout duplicates "$database" \
++  --table orders \
++  --field '客户 姓名' \
++  --field '收货 地址' \
++  --field '商品 名称' \
++  --csv "$demo_dir/duplicate-orders.csv"
++```
++
++命令会找到两个重复组。林晓的无线耳机有 3 条记录，周宁的家用咖啡机有 2 条记录，共 5 条待核对记录。订单编号 1006 是一条独立记录，不属于任何重复组。去掉命令中的 `--field '商品 名称'` 也会得到相同的两组结果，因为每组的客户和收货地址已经唯一确定商品。
++
++不指定 `--output` 时，脚本会重新生成本目录下的 `orders.sqlite`：
++
++```bash
++python3 examples/duplicate_rows/create_demo.py
++```
++
++生成的数据库可用 `sqlite-scout open` 在本地查看：
++
++```bash
++sqlite-scout open "$database"
++```
+diff --git a/examples/duplicate_rows/create_demo.py b/examples/duplicate_rows/create_demo.py
+new file mode 100755
+index 0000000000000000000000000000000000000000..4b69717188333ce2e99658fc2975481410353702
+--- /dev/null
++++ b/examples/duplicate_rows/create_demo.py
+@@ -0,0 +1,124 @@
++#!/usr/bin/env python3
++"""生成用于演示重复订单复核的本地 SQLite 数据库。"""
++
++from __future__ import annotations
++
++import argparse
++import sqlite3
++from pathlib import Path
++
++
++DEFAULT_DATABASE = Path(__file__).resolve().with_name("orders.sqlite")
++
++SCHEMA = """
++CREATE TABLE orders (
++    "订单 编号" INTEGER PRIMARY KEY,
++    "客户 姓名" TEXT NOT NULL,
++    "收货 地址" TEXT NOT NULL,
++    "商品 名称" TEXT NOT NULL,
++    "订单 金额" REAL NOT NULL,
++    "下单 日期" TEXT NOT NULL,
++    "核对 状态" TEXT NOT NULL,
++    "核对 说明" TEXT NOT NULL
++);
++"""
++
++ROWS = [
++    (
++        1001,
++        "林晓",
++        "上海市浦东新区云杉路 8 号",
++        "无线耳机",
++        299.00,
++        "2026-11-02",
++        "待核对",
++        "疑似重复导入",
++    ),
++    (
++        1002,
++        "林晓",
++        "上海市浦东新区云杉路 8 号",
++        "无线耳机",
++        299.00,
++        "2026-11-02",
++        "待核对",
++        "疑似重复导入",
++    ),
++    (
++        1003,
++        "林晓",
++        "上海市浦东新区云杉路 8 号",
++        "无线耳机",
++        299.00,
++        "2026-11-03",
++        "待核对",
++        "疑似重复导入",
++    ),
++    (
++        1004,
++        "周宁",
++        "杭州市西湖区荷花街 16 号",
++        "家用咖啡机",
++        899.00,
++        "2026-11-04",
++        "待核对",
++        "疑似重复导入",
++    ),
++    (
++        1005,
++        "周宁",
++        "杭州市西湖区荷花街 16 号",
++        "家用咖啡机",
++        899.00,
++        "2026-11-04",
++        "待核对",
++        "疑似重复导入",
++    ),
++    (
++        1006,
++        "陈默",
++        "成都市武侯区锦江路 2 号",
++        "机械键盘",
++        459.00,
++        "2026-11-05",
++        "独立记录",
++        "无需合并",
++    ),
++]
++
++
++def create_demo_database(destination: str | Path = DEFAULT_DATABASE) -> Path:
++    """重新生成六条原创订单记录的示例数据库。"""
++
++    path = Path(destination).expanduser().resolve()
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.unlink(missing_ok=True)
++    with sqlite3.connect(path) as connection:
++        connection.executescript(SCHEMA)
++        connection.executemany(
++            """
++            INSERT INTO orders (
++                "订单 编号", "客户 姓名", "收货 地址", "商品 名称",
++                "订单 金额", "下单 日期", "核对 状态", "核对 说明"
++            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
++            """,
++            ROWS,
++        )
++    return path
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description="生成重复订单复核演示数据库")
++    parser.add_argument(
++        "--output",
++        type=Path,
++        default=DEFAULT_DATABASE,
++        help="SQLite 数据库输出路径（默认：本脚本目录下的 orders.sqlite）",
++    )
++    args = parser.parse_args()
++    print(f"重复订单示例数据库已生成：{create_demo_database(args.output)}")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/smoke_sqlite_duplicate_rows.py b/scripts/smoke_sqlite_duplicate_rows.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..525be3fc99fcf7e31a834c51c976529847a14843
+--- /dev/null
++++ b/scripts/smoke_sqlite_duplicate_rows.py
+@@ -0,0 +1,316 @@
++#!/usr/bin/env python3
++"""通过已安装的 ``sqlite-scout`` CLI 验证重复记录检查。"""
++
++from __future__ import annotations
++
++import csv
++import hashlib
++import json
++import os
++from pathlib import Path
++import shlex
++import shutil
++import sqlite3
++import subprocess
++import sys
++import tempfile
++from typing import Any
++
++
++TABLE = "orders"
++ORDER_ID = "订单 编号"
++FIELDS = ("客户 姓名", "收货 地址", "商品 名称")
++ORDER_COLUMNS = (
++    ORDER_ID,
++    *FIELDS,
++    "订单 金额",
++    "下单 日期",
++    "核对 状态",
++    "核对 说明",
++)
++EXPECTED_GROUPS = {
++    ("林晓", "上海市浦东新区云杉路 8 号", "无线耳机"): (1001, 1002, 1003),
++    ("周宁", "杭州市西湖区荷花街 16 号", "家用咖啡机"): (1004, 1005),
++}
++CSV_COLUMNS = ["表", "重复键", "出现次数", "完整组内原始行"]
++
++
++def require(condition: bool, message: str) -> None:
++    if not condition:
++        raise AssertionError(message)
++
++
++def quote_identifier(value: str) -> str:
++    return '"' + value.replace('"', '""') + '"'
++
++
++def read_demo_rows(path: Path) -> dict[int, dict[str, Any]]:
++    """Read complete source rows and verify the six-order example."""
++
++    with sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True) as connection:
++        connection.row_factory = sqlite3.Row
++        cursor = connection.execute(
++            f"SELECT * FROM {quote_identifier(TABLE)} ORDER BY {quote_identifier(ORDER_ID)}"
++        )
++        columns = tuple(column[0] for column in cursor.description)
++        require(columns == ORDER_COLUMNS, f"订单示例字段错误：{columns!r}")
++        rows = {row[ORDER_ID]: dict(row) for row in cursor}
++
++    require(tuple(rows) == (1001, 1002, 1003, 1004, 1005, 1006), f"订单示例行错误：{rows!r}")
++    for key, row_ids in EXPECTED_GROUPS.items():
++        for row_id in row_ids:
++            require(
++                tuple(rows[row_id][field] for field in FIELDS) == key,
++                f"订单示例重复组错误：{rows[row_id]!r}",
++            )
++    require(
++        tuple(rows[1006][field] for field in FIELDS)
++        == ("陈默", "成都市武侯区锦江路 2 号", "机械键盘"),
++        f"订单示例独立记录错误：{rows[1006]!r}",
++    )
++    return rows
++
++
++def source_state(path: Path) -> tuple[Any, ...]:
++    """Return schema and user-table rows using a read-only SQLite connection."""
++
++    uri = f"file:{path.as_posix()}?mode=ro"
++    with sqlite3.connect(uri, uri=True) as connection:
++        schema = tuple(
++            connection.execute(
++                "SELECT type, name, tbl_name, sql FROM sqlite_schema "
++                "ORDER BY type, name"
++            ).fetchall()
++        )
++        table_names = [
++            row[0]
++            for row in connection.execute(
++                "SELECT name FROM sqlite_schema "
++                "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
++            )
++        ]
++        contents = []
++        for table_name in table_names:
++            rows = connection.execute(
++                f"SELECT * FROM {quote_identifier(table_name)}"
++            ).fetchall()
++            contents.append((table_name, tuple(rows)))
++    return schema, tuple(contents)
++
++
++def source_digest(path: Path) -> bytes:
++    return hashlib.sha256(path.read_bytes()).digest()
++
++
++def cli_environment(scratch: Path) -> dict[str, str]:
++    environment = os.environ.copy()
++    environment.pop("PYTHONPATH", None)
++    environment.pop("PYTHONHOME", None)
++    environment["PYTHONDONTWRITEBYTECODE"] = "1"
++    environment["TMPDIR"] = str(scratch)
++    environment["SQLITE_SCOUT_DATA_DIR"] = str(scratch / "app-data")
++    return environment
++
++
++def print_completed(
++    label: str, command: list[str], completed: subprocess.CompletedProcess[str]
++) -> None:
++    print(f"\n--- {label}（退出码 {completed.returncode}）---")
++    print("$ " + shlex.join(command))
++    if completed.stdout:
++        print(completed.stdout, end="" if completed.stdout.endswith("\n") else "\n")
++    if completed.stderr:
++        print("stderr:")
++        print(completed.stderr, end="" if completed.stderr.endswith("\n") else "\n")
++
++
++def run_cli(
++    executable: str,
++    database: Path,
++    scratch: Path,
++    baseline_state: tuple[Any, ...],
++    baseline_digest: bytes,
++    label: str,
++    *arguments: str,
++) -> str:
++    require(arguments, "CLI 参数不能为空。")
++    command = [executable, arguments[0], str(database), *arguments[1:]]
++    require(source_state(database) == baseline_state, f"{label} 执行前数据库内容已变化。")
++    require(source_digest(database) == baseline_digest, f"{label} 执行前数据库文件已变化。")
++    completed = subprocess.run(
++        command,
++        cwd=scratch,
++        env=cli_environment(scratch),
++        capture_output=True,
++        text=True,
++        encoding="utf-8",
++        errors="replace",
++        check=False,
++        timeout=30,
++    )
++    print_completed(label, command, completed)
++    require(
++        completed.returncode == 0,
++        f"{label} 执行失败（退出码 {completed.returncode}）：\n"
++        f"{completed.stdout}{completed.stderr}",
++    )
++    require(source_state(database) == baseline_state, f"{label} 修改了数据库结构或数据。")
++    require(source_digest(database) == baseline_digest, f"{label} 修改了数据库文件字节。")
++    return completed.stdout
++
++
++def read_csv(path: Path) -> list[dict[str, str]]:
++    require(path.is_file(), f"CLI 未生成重复记录 CSV：{path}")
++    with path.open(encoding="utf-8-sig", newline="") as handle:
++        reader = csv.DictReader(handle)
++        require(reader.fieldnames == CSV_COLUMNS, f"CSV 表头错误：{reader.fieldnames!r}")
++        return list(reader)
++
++
++def validate_duplicate_csv(path: Path, source_rows: dict[int, dict[str, Any]]) -> None:
++    rows = read_csv(path)
++    require(len(rows) == 2, f"重复分组数量错误：{len(rows)}")
++    actual: dict[tuple[object, ...], tuple[int, list[dict[str, Any]]]] = {}
++    for csv_row in rows:
++        require(csv_row["表"] == TABLE, f"CSV 表名错误：{csv_row!r}")
++        key = json.loads(csv_row["重复键"])
++        records = json.loads(csv_row["完整组内原始行"])
++        count = int(csv_row["出现次数"])
++        require(count == len(records), f"重复次数与完整原始行数量不一致：{csv_row!r}")
++        require(tuple(key) == FIELDS, f"CSV 重复键字段错误：{key!r}")
++        tuple_key = tuple(key[field] for field in FIELDS)
++        require(tuple_key not in actual, f"CSV 重复键重复出现：{tuple_key!r}")
++        actual[tuple_key] = (count, records)
++
++    require(set(actual) == set(EXPECTED_GROUPS), f"重复分组键错误：{set(actual)!r}")
++    require(sum(count for count, _ in actual.values()) == 5, "CSV 重复原始行总数错误。")
++    for key, expected_ids in EXPECTED_GROUPS.items():
++        count, records = actual[key]
++        require(count == len(expected_ids), f"重复分组 {key!r} 次数错误：{count}")
++        actual_ids = []
++        for record in records:
++            require(
++                set(record) == {"原始行", "定位"},
++                f"原始行缺少可靠主键定位：{record!r}",
++            )
++            row = record["原始行"]
++            row_id = row[ORDER_ID]
++            require(row_id in expected_ids, f"CSV 包含非本组订单：{record!r}")
++            require(row == source_rows[row_id], f"CSV 未保留完整订单原始行：{record!r}")
++            require(
++                record["定位"] == {"kind": "primary_key", "values": {ORDER_ID: row_id}},
++                f"原始行主键定位错误：{record!r}",
++            )
++            actual_ids.append(row_id)
++        require(
++            tuple(sorted(actual_ids)) == expected_ids,
++            f"重复组 {key!r} 原始行缺失或重复：{actual_ids!r}",
++        )
++
++
++def main() -> int:
++    executable = shutil.which("sqlite-scout")
++    require(
++        executable is not None,
++        "PATH 中找不到已安装的 sqlite-scout 控制台命令，请先执行 `uv sync`。",
++    )
++
++    with tempfile.TemporaryDirectory(prefix="sqlite-scout-duplicate-rows-") as temporary:
++        scratch = Path(temporary).resolve()
++        database = scratch / "duplicate-rows.sqlite"
++        csv_path = scratch / "duplicate-rows.csv"
++        generator = Path(__file__).resolve().parents[1] / "examples" / "duplicate_rows" / "create_demo.py"
++        command = [sys.executable, str(generator), "--output", str(database)]
++        completed = subprocess.run(
++            command,
++            cwd=scratch,
++            env=cli_environment(scratch),
++            capture_output=True,
++            text=True,
++            encoding="utf-8",
++            errors="replace",
++            check=False,
++            timeout=30,
++        )
++        print_completed("生成六条订单示例", command, completed)
++        require(
++            completed.returncode == 0 and database.is_file(),
++            f"生成订单示例失败：{completed.stdout}{completed.stderr}",
++        )
++        source_rows = read_demo_rows(database)
++        baseline_state = source_state(database)
++        baseline_digest = source_digest(database)
++
++        duplicate_output = run_cli(
++            executable,
++            database,
++            scratch,
++            baseline_state,
++            baseline_digest,
++            "重复记录检查",
++            "duplicates",
++            "--table",
++            TABLE,
++            "--field",
++            FIELDS[0],
++            "--field",
++            FIELDS[1],
++            "--field",
++            FIELDS[2],
++            "--csv",
++            str(csv_path),
++        )
++        require(
++            f"表：{TABLE}，分组字段：{'、'.join(FIELDS)}" in duplicate_output,
++            f"CLI 未报告分组字段：{duplicate_output}",
++        )
++        require(
++            "共发现 2 个重复组，涉及 5 条原始记录。" in duplicate_output,
++            f"CLI 重复分组汇总错误：{duplicate_output}",
++        )
++        require(duplicate_output.count("重复键：") == 2, "CLI 重复组数量错误。")
++        require(duplicate_output.count("；原始行：") == 5, "CLI 完整原始行数量错误。")
++        for key, row_ids in EXPECTED_GROUPS.items():
++            key_text = json.dumps(dict(zip(FIELDS, key)), ensure_ascii=False)
++            require(
++                f"重复键：{key_text}；出现次数：{len(row_ids)}" in duplicate_output,
++                f"CLI 重复键或组内次数错误：{duplicate_output}",
++            )
++        for row_id in (1001, 1002, 1003, 1004, 1005):
++            locator_text = json.dumps({ORDER_ID: row_id}, ensure_ascii=False)
++            row_text = json.dumps(source_rows[row_id], ensure_ascii=False)
++            require(
++                f"主键：{locator_text}；原始行：{row_text}" in duplicate_output,
++                f"CLI 未输出订单 {row_id} 的完整原始行和主键定位：{duplicate_output}",
++            )
++        require(
++            json.dumps({ORDER_ID: 1006}, ensure_ascii=False) not in duplicate_output,
++            f"CLI 错误地包含独立订单 1006：{duplicate_output}",
++        )
++        validate_duplicate_csv(csv_path, source_rows)
++
++        no_duplicate_output = run_cli(
++            executable,
++            database,
++            scratch,
++            baseline_state,
++            baseline_digest,
++            "无重复记录检查",
++            "duplicates",
++            "--table",
++            TABLE,
++            "--field",
++            ORDER_ID,
++        )
++        require(
++            f"表：{TABLE}，分组字段：{ORDER_ID}" in no_duplicate_output,
++            f"CLI 未报告无重复场景的表和字段：{no_duplicate_output}",
++        )
++        require("没有重复记录。" in no_duplicate_output, f"无重复中文结果错误：{no_duplicate_output}")
++
++    print("SQLite 重复记录 smoke 通过：六条订单示例、3+2 重复分组、完整原始行、主键定位、CSV、无重复中文结果及数据库只读性均正确。")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/src/sqlite_scout/cli.py b/src/sqlite_scout/cli.py
+index e692040097560d08c5919b0d70b1550bb971d406..94ccca110375b59a68a114be2973e02c64c21832 100644
+--- a/src/sqlite_scout/cli.py
++++ b/src/sqlite_scout/cli.py
+@@ -233,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
+ 
+     duplicate_values = subparsers.add_parser(
+         "duplicate-values",
+-        aliases=["duplicates", "duplicate_values", "duplicate", "重复值"],
++        aliases=["duplicate_values", "duplicate", "重复值"],
+         help="查找 SQLite 表指定字段的重复值及记录样例",
+         description="按指定表和字段统计重复值，并展示每个重复值的出现次数及记录样例。数据库以只读方式打开。",
+     )
+@@ -291,6 +291,32 @@ def build_parser() -> argparse.ArgumentParser:
+         help="导出重复键、次数和完整组内原始行的 UTF-8 CSV",
+     )
+ 
++    duplicates = subparsers.add_parser(
++        "duplicates",
++        help="按一个或多个字段查找重复记录并展示完整组内原始行",
++        description=(
++            "按一个或多个字段分组，展示重复键、出现次数和完整组内原始行。"
++            "多个 NULL 值会归为同一组；文本比较遵循字段声明的 SQLite 排序规则。"
++            "原始行优先使用非空声明主键，其次使用可访问的 SQLite rowid。"
++            "rowid 不是稳定业务标识；数据库以只读方式打开。"
++        ),
++    )
++    duplicates.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
++    duplicates.add_argument("--table", required=True, metavar="表", help="要检查的表名")
++    duplicates.add_argument(
++        "--field", "--column", dest="fields", action="append", required=True, metavar="字段",
++        help="分组字段；可重复指定，--field 与 --column 可混用",
++    )
++    duplicates.add_argument(
++        "--csv", "--output", dest="csv", metavar="文件",
++        help="导出重复键、次数和完整组内原始行的 UTF-8 CSV",
++    )
++    duplicates.add_argument(
++        "--sample-limit", "--max-samples", "--samples", "--limit",
++        dest="sample_limit", type=int, default=None, metavar="数量",
++        help=argparse.SUPPRESS,
++    )
++
+     catalog = subparsers.add_parser(
+         "data-dictionary",
+         aliases=["catalog", "schema-catalog", "dictionary"],
+@@ -550,8 +576,10 @@ def main(argv: Sequence[str] | None = None) -> int:
+             return _column_profile(args)
+         if args.command == "value-counts":
+             return _value_counts(args)
+-        if args.command in {"duplicate-values", "duplicates", "duplicate_values", "duplicate", "重复值"}:
++        if args.command in {"duplicate-values", "duplicate_values", "duplicate", "重复值"}:
+             return _duplicate_values(args)
++        if args.command == "duplicates":
++            return _duplicates(args)
+         if args.command == "search-data":
+             return _search_data(args)
+         if args.command in {"duplicate-records", "duplicate-record", "重复记录"}:
+@@ -1927,6 +1955,90 @@ def _duplicate_records(args: argparse.Namespace) -> int:
+     return 0
+ 
+ 
++def _duplicates(args: argparse.Namespace) -> int:
++    """运行正式的多字段重复记录命令。
++
++    ``duplicates`` 过去是 ``duplicate-values`` 的别名。仅当调用方仍传入
++    旧的 ``--sample-limit``（并且只给出一个字段）时保留旧输出，其余调用
++    都按重复记录组处理。
++    """
++
++    if args.sample_limit is not None:
++        if len(args.fields) != 1:
++            raise ValueError("兼容的样例数量选项仅支持一个分组字段")
++        compatibility_args = argparse.Namespace(**vars(args))
++        compatibility_args.column = args.fields[0]
++        return _duplicate_values(compatibility_args)
++
++    from .duplicates import find_duplicates
++
++    with SQLiteReader(args.database) as reader:
++        csv_path = Path(args.csv).expanduser().resolve() if args.csv else None
++        if csv_path is not None and (
++            csv_path == reader.path
++            or (csv_path.exists() and os.path.samefile(csv_path, reader.path))
++        ):
++            raise ValueError("重复记录 CSV 导出路径不能覆盖源数据库文件")
++        result = find_duplicates(reader.connection, args.table, args.fields)
++
++    csv_rows = []
++    print(f"表：{result['table']}，分组字段：{'、'.join(result['fields'])}")
++    if not result["duplicates"]:
++        if result["message"].startswith("表为空"):
++            print("表为空，没有重复记录。")
++        else:
++            print("没有重复记录。")
++    else:
++        print(
++            f"共发现 {result['duplicate_count']} 个重复组，涉及 "
++            f"{result['duplicate_row_count']} 条原始记录。"
++        )
++        for duplicate in result["duplicates"]:
++            key_text = json.dumps(
++                duplicate["key"], ensure_ascii=False, default=_duplicate_json_value
++            )
++            print(f"重复键：{key_text}；出现次数：{duplicate['count']}")
++            csv_records = []
++            for index, record in enumerate(duplicate["records"], start=1):
++                location = _duplicates_record_location(record)
++                row_text = json.dumps(
++                    record["row"], ensure_ascii=False, default=_duplicate_json_value
++                )
++                print(f"  - 组内第 {index} 条，{location}；原始行：{row_text}")
++                csv_record = {"原始行": record["row"]}
++                if record["locator"] is not None:
++                    csv_record["定位"] = record["locator"]
++                else:
++                    csv_record["定位说明"] = record["identification_note"]
++                csv_records.append(csv_record)
++            records_text = json.dumps(
++                csv_records, ensure_ascii=False, default=_duplicate_json_value
++            )
++            csv_rows.append(
++                [result["table"], key_text, duplicate["count"], records_text]
++            )
++
++    if csv_path is not None:
++        result_to_csv(
++            QueryResult(["表", "重复键", "出现次数", "完整组内原始行"], csv_rows),
++            csv_path,
++        )
++        print(f"已导出重复记录 CSV：{csv_path}")
++    return 0
++
++
++def _duplicates_record_location(record: dict[str, Any]) -> str:
++    locator = record["locator"]
++    if locator is None:
++        return "定位说明：" + record["identification_note"]
++    values_text = json.dumps(
++        locator["values"], ensure_ascii=False, default=_duplicate_json_value
++    )
++    if locator["kind"] == "primary_key":
++        return "主键：" + values_text
++    return "SQLite rowid（非稳定业务标识）：" + values_text
++
++
+ def _duplicate_display(value: object) -> str:
+     if value is None:
+         return "NULL"
+diff --git a/src/sqlite_scout/duplicates.py b/src/sqlite_scout/duplicates.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8c44d1a6dcc48742efe6e4664b86c06cafeaf525
+--- /dev/null
++++ b/src/sqlite_scout/duplicates.py
+@@ -0,0 +1,151 @@
++"""按业务字段查找重复组，并保留完整原始行及可靠定位信息。"""
++
++from __future__ import annotations
++
++import sqlite3
++from typing import Any
++
++from .duplicate_values import (
++    _columns,
++    _primary_key_columns,
++    _quote,
++    _relation_type,
++    _resolve_column,
++    _resolve_relation,
++    _validate_identifier,
++)
++
++
++def find_duplicates(
++    connection: sqlite3.Connection,
++    table: str,
++    fields: list[str] | tuple[str, ...],
++) -> dict[str, Any]:
++    """使用字段声明的 SQLite 比较规则返回重复组及全部原始行。
++
++    ``NULL`` 按 SQLite 的原生分组规则参与比较。文本值保留原样，字段
++    声明的 ``NOCASE``、``RTRIM`` 或其他排序规则同时用于分组和取回行。
++    读取使用同一条查询，因此每组计数和完整行来自同一份读取快照。
++    """
++
++    _validate_identifier(table, "表名")
++    if not isinstance(fields, (list, tuple)) or not fields:
++        raise ValueError("至少需要一个分组字段")
++    for field in fields:
++        _validate_identifier(field, "字段名")
++
++    actual_table = _resolve_relation(connection, table)
++    columns = _columns(connection, actual_table)
++    actual_fields = [_resolve_column(field, columns) for field in fields]
++    if len(set(actual_fields)) != len(actual_fields):
++        raise ValueError("分组字段不能重复")
++
++    relation_type = _relation_type(connection, actual_table)
++    primary_key_columns = (
++        _primary_key_columns(connection, actual_table)
++        if relation_type == "table"
++        else []
++    )
++    rowid_column = (
++        _rowid_column(connection, actual_table)
++        if relation_type == "table"
++        else None
++    )
++
++    quoted_table = _quote(actual_table)
++    quoted_groups = _quote(f"{actual_table}__duplicate_groups")
++    quoted_fields = [_quote(field) for field in actual_fields]
++    group_columns = [f"key_{index}" for index in range(len(actual_fields))]
++    group_select = [f"g.{_quote(column)}" for column in group_columns]
++    predicates = " AND ".join(
++        f"s.{field} IS {group_field}"
++        for field, group_field in zip(quoted_fields, group_select)
++    )
++    source_select = "s.*"
++    if rowid_column is not None:
++        source_select += f", s.{_quote(rowid_column)}"
++
++    order_columns = ["g.\"count\" DESC", *group_select]
++    order_columns.extend(f"s.{_quote(column)}" for column in primary_key_columns)
++    if rowid_column is not None:
++        order_columns.append(f"s.{_quote(rowid_column)}")
++
++    aggregate_columns = ", ".join(_quote(column) for column in [*group_columns, "count"])
++    sql = (
++        f"WITH {quoted_groups} ({aggregate_columns}) AS ("
++        f"SELECT {', '.join(quoted_fields)}, COUNT(*) "
++        f"FROM {quoted_table} "
++        f"GROUP BY {', '.join(quoted_fields)} HAVING COUNT(*) > 1"
++        f") SELECT {', '.join(group_select)}, g.\"count\", {source_select} "
++        f"FROM {quoted_table} AS s "
++        f"JOIN {quoted_groups} AS g ON {predicates} "
++        f"ORDER BY {', '.join(order_columns)}"
++    )
++
++    duplicates: list[dict[str, Any]] = []
++    group: dict[str, Any] | None = None
++    previous_key: tuple[Any, ...] | None = None
++    field_count = len(actual_fields)
++    row_start = field_count + 1
++    row_end = row_start + len(columns)
++    for source_row in connection.execute(sql):
++        key_values = tuple(source_row[:field_count])
++        if group is None or key_values != previous_key:
++            group = {
++                "key": dict(zip(actual_fields, key_values)),
++                "count": int(source_row[field_count]),
++                "records": [],
++            }
++            duplicates.append(group)
++            previous_key = key_values
++
++        row = dict(zip(columns, source_row[row_start:row_end]))
++        primary_key = {column: row[column] for column in primary_key_columns}
++        record: dict[str, Any] = {"row": row}
++        if primary_key and all(value is not None for value in primary_key.values()):
++            record["locator"] = {"kind": "primary_key", "values": primary_key}
++        elif rowid_column is not None:
++            record["locator"] = {"kind": "rowid", "values": int(source_row[row_end])}
++        else:
++            record["locator"] = None
++            record["identification_note"] = (
++                "声明主键包含 NULL，且没有可访问的 rowid，无法可靠定位此原始行。"
++                if primary_key_columns
++                else "未提供可用于定位原始行的主键或可访问的 rowid。"
++            )
++        group["records"].append(record)
++
++    return {
++        "table": actual_table,
++        "fields": actual_fields,
++        "columns": columns,
++        "primary_key_columns": primary_key_columns,
++        "duplicate_count": len(duplicates),
++        "duplicate_row_count": sum(group["count"] for group in duplicates),
++        "duplicates": duplicates,
++        "message": "" if duplicates else "未发现重复记录。",
++        "sql": sql,
++    }
++
++
++def _rowid_column(connection: sqlite3.Connection, table: str) -> str | None:
++    """返回未被声明字段遮蔽的真实 rowid 别名。"""
++
++    schema = connection.execute(f"PRAGMA table_xinfo({_quote(table)})").fetchall()
++    columns = {str(column[1]).lower() for column in schema}
++    alias = next(
++        (name for name in ("rowid", "_rowid_", "oid") if name not in columns),
++        None,
++    )
++    if alias is None:
++        return None
++    try:
++        connection.execute(
++            f"SELECT s.{_quote(alias)} FROM {_quote(table)} AS s LIMIT 0"
++        )
++    except sqlite3.OperationalError:
++        return None
++    return alias
++
++
++__all__ = ["find_duplicates"]
+diff --git a/tests/test_duplicate_rows.py b/tests/test_duplicate_rows.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1a03d91ab6a3d83ced672451e2df6dbbe3856169
+--- /dev/null
++++ b/tests/test_duplicate_rows.py
+@@ -0,0 +1,289 @@
++"""正式多字段重复记录分析的测试。"""
++
++import contextlib
++import io
++import sqlite3
++import tempfile
++import unittest
++from pathlib import Path
++
++from sqlite_scout.cli import main
++from sqlite_scout.duplicates import find_duplicates
++
++
++class DuplicateRowsApiTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self.connection = sqlite3.connect(":memory:")
++        self.connection.row_factory = sqlite3.Row
++
++    def tearDown(self) -> None:
++        self.connection.close()
++
++    def test_uses_declared_collations_and_preserves_spaces(self) -> None:
++        self.connection.execute(
++            "CREATE TABLE contacts ("
++            "id INTEGER PRIMARY KEY, "
++            "name TEXT COLLATE NOCASE NOT NULL, "
++            "code TEXT COLLATE BINARY NOT NULL, "
++            "payload TEXT NOT NULL)"
++        )
++        self.connection.executemany(
++            "INSERT INTO contacts VALUES (?, ?, ?, ?)",
++            [
++                (1, "Alice", "A", "first"),
++                (2, "alice", "A", "second"),
++                (3, "ALICE", "a", "third"),
++                (4, "alice", "a", "fourth"),
++                (5, "Alice", "A ", "fifth"),
++                (6, "ALICE", "A ", "sixth"),
++            ],
++        )
++
++        result = find_duplicates(self.connection, "contacts", ["name", "code"])
++
++        self.assertEqual(result["fields"], ["name", "code"])
++        self.assertEqual(result["duplicate_count"], 3)
++        self.assertEqual(result["duplicate_row_count"], 6)
++        groups_by_code = {
++            next(iter({record["row"]["code"] for record in group["records"]})): group
++            for group in result["duplicates"]
++        }
++        self.assertEqual(set(groups_by_code), {"A", "a", "A "})
++        self.assertEqual(
++            {record["row"]["name"] for record in groups_by_code["A"]["records"]},
++            {"Alice", "alice"},
++        )
++
++        for group in result["duplicates"]:
++            codes = {record["row"]["code"] for record in group["records"]}
++            self.assertEqual(len(codes), 1)
++            self.assertIn(next(iter(codes)), {"A", "a", "A "})
++            names = {record["row"]["name"].casefold() for record in group["records"]}
++            self.assertEqual(names, {"alice"})
++
++    def test_rtrim_collation_and_null_values_follow_sqlite_grouping(self) -> None:
++        self.connection.execute(
++            "CREATE TABLE contacts ("
++            "id INTEGER PRIMARY KEY, "
++            "name TEXT COLLATE RTRIM, "
++            "payload TEXT NOT NULL)"
++        )
++        self.connection.executemany(
++            "INSERT INTO contacts VALUES (?, ?, ?)",
++            [
++                (1, "Alice", "first"),
++                (2, "Alice ", "second"),
++                (3, "Alice  ", "third"),
++                (4, None, "null first"),
++                (5, None, "null second"),
++                (6, "Bob", "unique"),
++            ],
++        )
++
++        result = find_duplicates(self.connection, "contacts", ["name"])
++
++        self.assertEqual(result["duplicate_count"], 2)
++        self.assertEqual(result["duplicate_row_count"], 5)
++        groups = {group["key"]["name"]: group for group in result["duplicates"]}
++        self.assertEqual(set(groups), {"Alice", None})
++        self.assertEqual(
++            {record["row"]["name"] for record in groups["Alice"]["records"]},
++            {"Alice", "Alice ", "Alice  "},
++        )
++        self.assertEqual(
++            [record["row"]["payload"] for record in groups[None]["records"]],
++            ["null first", "null second"],
++        )
++
++    def test_integer_primary_key_is_returned_as_locator(self) -> None:
++        self.connection.execute(
++            "CREATE TABLE events ("
++            "id INTEGER PRIMARY KEY, duplicate_key TEXT, payload TEXT)"
++        )
++        self.connection.executemany(
++            "INSERT INTO events VALUES (?, ?, ?)",
++            [(7, "same", "first complete row"), (11, "same", "second complete row")],
++        )
++
++        result = find_duplicates(self.connection, "events", ["duplicate_key"])
++
++        records = result["duplicates"][0]["records"]
++        by_id = {record["row"]["id"]: record for record in records}
++        self.assertEqual(set(by_id), {7, 11})
++        self.assertEqual(by_id[7]["locator"], {"kind": "primary_key", "values": {"id": 7}})
++        self.assertEqual(by_id[11]["locator"], {"kind": "primary_key", "values": {"id": 11}})
++        self.assertEqual(by_id[7]["row"]["payload"], "first complete row")
++        self.assertEqual(by_id[11]["row"]["payload"], "second complete row")
++
++    def test_table_without_declared_primary_key_uses_rowid_locator(self) -> None:
++        self.connection.execute("CREATE TABLE events (duplicate_key TEXT, payload TEXT)")
++        self.connection.executemany(
++            "INSERT INTO events VALUES (?, ?)",
++            [("same", "first"), ("same", "second")],
++        )
++        source_rows = {
++            row["payload"]: row["rowid"]
++            for row in self.connection.execute("SELECT rowid, payload FROM events")
++        }
++
++        result = find_duplicates(self.connection, "events", ["duplicate_key"])
++
++        records = result["duplicates"][0]["records"]
++        self.assertEqual(
++            {record["locator"]["values"] for record in records},
++            set(source_rows.values()),
++        )
++        for record in records:
++            self.assertEqual(record["locator"]["kind"], "rowid")
++            self.assertIsInstance(record["locator"]["values"], int)
++            self.assertEqual(
++                record["locator"]["values"],
++                source_rows[record["row"]["payload"]],
++            )
++
++    def test_without_rowid_composite_primary_key_is_returned_as_locator(self) -> None:
++        self.connection.execute(
++            "CREATE TABLE events ("
++            "tenant TEXT NOT NULL, sequence INTEGER NOT NULL, "
++            "duplicate_key TEXT NOT NULL, payload TEXT NOT NULL, "
++            "PRIMARY KEY (tenant, sequence)) WITHOUT ROWID"
++        )
++        self.connection.executemany(
++            "INSERT INTO events VALUES (?, ?, ?, ?)",
++            [
++                ("north", 2, "same", "second"),
++                ("north", 1, "same", "first"),
++            ],
++        )
++
++        result = find_duplicates(self.connection, "events", ["duplicate_key"])
++
++        locators = {
++            frozenset(record["locator"]["values"].items())
++            for record in result["duplicates"][0]["records"]
++        }
++        self.assertEqual(
++            locators,
++            {
++                frozenset({("tenant", "north"), ("sequence", 1)}),
++                frozenset({("tenant", "north"), ("sequence", 2)}),
++            },
++        )
++        for record in result["duplicates"][0]["records"]:
++            self.assertEqual(record["locator"]["kind"], "primary_key")
++            self.assertEqual(record["row"]["tenant"], "north")
++
++    def test_unique_chinese_rows_report_no_duplicates(self) -> None:
++        self.connection.execute('CREATE TABLE "客户" ("姓名" TEXT, "城市" TEXT)')
++        self.connection.executemany(
++            'INSERT INTO "客户" VALUES (?, ?)',
++            [("张三", "北京"), ("李四", "上海")],
++        )
++
++        result = find_duplicates(self.connection, "客户", ["姓名", "城市"])
++
++        self.assertEqual(result["duplicates"], [])
++        self.assertEqual(result["duplicate_count"], 0)
++        self.assertEqual(result["duplicate_row_count"], 0)
++        self.assertEqual(result["message"], "未发现重复记录。")
++
++
++class DuplicateRowsCliTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self.temporary_directory = tempfile.TemporaryDirectory()
++        self.database = Path(self.temporary_directory.name) / "duplicates.sqlite"
++        with sqlite3.connect(self.database) as connection:
++            connection.execute(
++                'CREATE TABLE "订单" ('
++                '"订单 编号" INTEGER PRIMARY KEY, '
++                '"客户 姓名" TEXT COLLATE NOCASE, '
++                '"订单 状态" TEXT COLLATE BINARY, '
++                '"备注 内容" TEXT)'
++            )
++            connection.executemany(
++                'INSERT INTO "订单" VALUES (?, ?, ?, ?)',
++                [
++                    (1, "张三", "已付款", "第一条"),
++                    (2, "张三", "已付款", "第二条"),
++                    (3, "李四", "已发货", "唯一"),
++                ],
++            )
++            connection.execute('CREATE TABLE "唯一客户" ("姓名" TEXT, "城市" TEXT)')
++            connection.executemany(
++                'INSERT INTO "唯一客户" VALUES (?, ?)',
++                [("王五", "广州"), ("赵六", "深圳")],
++            )
++
++    def tearDown(self) -> None:
++        self.temporary_directory.cleanup()
++
++    def test_formal_command_supports_multiple_fields_and_is_read_only(self) -> None:
++        original_database = self.database.read_bytes()
++        output = io.StringIO()
++        with contextlib.redirect_stdout(output):
++            status = main(
++                [
++                    "duplicates",
++                    str(self.database),
++                    "--table",
++                    "订单",
++                    "--field",
++                    "客户 姓名",
++                    "--column",
++                    "订单 状态",
++                ]
++            )
++
++        text = output.getvalue()
++        self.assertEqual(status, 0)
++        self.assertIn("表：订单，分组字段：客户 姓名、订单 状态", text)
++        self.assertIn("共发现 1 个重复组，涉及 2 条原始记录。", text)
++        self.assertIn('重复键：{"客户 姓名": "张三", "订单 状态": "已付款"}', text)
++        self.assertIn('主键：{"订单 编号": 1}', text)
++        self.assertIn('原始行：{"订单 编号": 1', text)
++        self.assertEqual(self.database.read_bytes(), original_database)
++
++    def test_legacy_duplicate_records_command_remains_available(self) -> None:
++        output = io.StringIO()
++        with contextlib.redirect_stdout(output):
++            status = main(
++                [
++                    "duplicate-records",
++                    str(self.database),
++                    "--table",
++                    "订单",
++                    "--field",
++                    "客户 姓名",
++                    "--field",
++                    "订单 状态",
++                ]
++            )
++
++        self.assertEqual(status, 0)
++        self.assertIn("共发现 1 个重复组，涉及 2 条原始记录。", output.getvalue())
++
++    def test_formal_command_reports_unique_chinese_table(self) -> None:
++        output = io.StringIO()
++        with contextlib.redirect_stdout(output):
++            status = main(
++                [
++                    "duplicates",
++                    str(self.database),
++                    "--table",
++                    "唯一客户",
++                    "--field",
++                    "姓名",
++                    "--field",
++                    "城市",
++                ]
++            )
++
++        text = output.getvalue()
++        self.assertEqual(status, 0)
++        self.assertIn("表：唯一客户，分组字段：姓名、城市", text)
++        self.assertIn("没有重复记录。", text)
++        self.assertNotIn("共发现", text)
++
++
++if __name__ == "__main__":
++    unittest.main()

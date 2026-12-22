@@ -1,0 +1,18 @@
++ python -m unittest discover -s tests -p test_duplicate_rows.py -v
+test_integer_primary_key_is_returned_as_locator (test_duplicate_rows.DuplicateRowsApiTests.test_integer_primary_key_is_returned_as_locator) ... ok
+test_rtrim_collation_and_null_values_follow_sqlite_grouping (test_duplicate_rows.DuplicateRowsApiTests.test_rtrim_collation_and_null_values_follow_sqlite_grouping) ... ok
+test_table_without_declared_primary_key_uses_rowid_locator (test_duplicate_rows.DuplicateRowsApiTests.test_table_without_declared_primary_key_uses_rowid_locator) ... ok
+test_unique_chinese_rows_report_no_duplicates (test_duplicate_rows.DuplicateRowsApiTests.test_unique_chinese_rows_report_no_duplicates) ... ok
+test_uses_declared_collations_and_preserves_spaces (test_duplicate_rows.DuplicateRowsApiTests.test_uses_declared_collations_and_preserves_spaces) ... ok
+test_without_rowid_composite_primary_key_is_returned_as_locator (test_duplicate_rows.DuplicateRowsApiTests.test_without_rowid_composite_primary_key_is_returned_as_locator) ... ok
+test_formal_command_reports_unique_chinese_table (test_duplicate_rows.DuplicateRowsCliTests.test_formal_command_reports_unique_chinese_table) ... ok
+test_formal_command_supports_multiple_fields_and_is_read_only (test_duplicate_rows.DuplicateRowsCliTests.test_formal_command_supports_multiple_fields_and_is_read_only) ... ok
+test_legacy_duplicate_records_command_remains_available (test_duplicate_rows.DuplicateRowsCliTests.test_legacy_duplicate_records_command_remains_available) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 1.074s
+
+OK
++ set +x
+
+重复记录专项回归：PASS，命令退出码为 0。

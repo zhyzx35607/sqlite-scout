@@ -1,0 +1,195 @@
++ python scripts/smoke_query_export.py
+CLI CSV 导出通过：3 条记录，文件：查询结果.csv
+CLI JSON 导出通过：3 条记录，文件：查询结果.json
+CLI CSV 导出通过：3 条记录，文件：查询结果-带表头.csv
+CLI CSV 导出通过：3 条记录，文件：查询结果-无表头.csv
+CLI CSV 导出通过：0 条记录，文件：空查询结果.csv
+CLI JSON 导出通过：0 条记录，文件：空查询结果.json
+CLI CSV 导出通过：0 条记录，文件：空查询结果-带表头.csv
+CLI CSV 导出通过：0 条记录，文件：空查询结果-无表头.csv
+SQLite 查询 CSV/JSON smoke test 通过。
++ python scripts/smoke_query_csv_export.py
+CLI CSV 完整结果回读校验通过：3 行。
+CLI CSV 空结果回读校验通过：0 行。
+CLI CSV 无效查询中文错误提示校验通过。
+SQLite 查询 CSV 导出 smoke test 通过。
++ python scripts/smoke_saved_queries.py
+具名查询保存、重启加载、编辑、执行和删除均通过。
+执行结果仅包含：周宁；临时源数据库保持不变。
++ python scripts/smoke_query_notebook.py
+通过：真实网页与安装后的 CLI 覆盖查询增删改复制、说明重开、绑定参数、三页分页、只读拒绝和一致 CSV；笔记与源数据库分开保存且源库未变化。
++ python scripts/smoke_query_plan.py
+$ sqlite-scout query-plan /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-query-plan-pcw7t0tu/orders.sqlite /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-query-plan-pcw7t0tu/without_index.sql --param customer_id=37
+结果：SCAN orders
+索引对比：显式创建 idx_orders_customer_id，业务数据保持不变。
+$ sqlite-scout query-plan /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-query-plan-pcw7t0tu/orders.sqlite /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-query-plan-pcw7t0tu/with_index.sql --param customer_id=37
+结果：SEARCH orders USING INDEX idx_orders_customer_id (customer_id=?)
+通过：独立 query-plan CLI 展示了无索引扫描与有索引查找。
+只读证据：每次计划分析前后，表结构与全部业务行快照一致。
++ python scripts/smoke_sqlite_query_plan.py
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/python /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/examples/query_plan/create_demo.py --output /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/orders.sqlite
+退出码：0
+标准输出：
+查询计划示例数据库已生成：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/orders.sqlite
+标准错误：
+
+$ sqlite-scout query-plan /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/orders.sqlite /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/without_index.sql --param customer_id=37
+退出码：0
+标准输出：
+SQLite 原始查询计划：
+id	parent	notused	detail
+2	0	0	SCAN orders
+
+中文解读：
+- SCAN 全表扫描 orders，是否合适取决于查询和数据规模
+
+相关索引：
+表：orders
+- 未声明独立索引；请结合原始计划确认 SQLite 实际采取的访问方式。
+仅展示现有索引；计划未明确列出不代表索引无用，不据此自动建议建索引或改写 SQL。
+标准错误：
+
+计划核对通过：[(2, 0, 0, 'SCAN orders')]
+只读核对通过：SHA-256 676f150ff9cfde9f768d8d77e6fb67e935cf9a765efff7946f28076581196652 → 676f150ff9cfde9f768d8d77e6fb67e935cf9a765efff7946f28076581196652；schema、表数据和 SQLite sidecar 均未变化。
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/python /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/examples/query_plan/create_index.py --database /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/orders.sqlite
+退出码：0
+标准输出：
+已在示例数据库中创建索引 idx_orders_customer_id：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/orders.sqlite
+标准错误：
+
+$ sqlite-scout query-plan /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/orders.sqlite /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/with_index.sql --param customer_id=37
+退出码：0
+标准输出：
+SQLite 原始查询计划：
+id	parent	notused	detail
+3	0	0	SEARCH orders USING INDEX idx_orders_customer_id (customer_id=?)
+
+中文解读：
+- SEARCH 索引查找 orders，使用索引 idx_orders_customer_id
+
+相关索引：
+表：orders
+- idx_orders_customer_id；字段顺序：customer_id；唯一：否；部分：否；来源：显式创建；计划：明确使用（索引查找，步骤 3）
+  键项：第 1 项 customer_id ASC COLLATE BINARY
+  原始定义：CREATE INDEX idx_orders_customer_id ON orders(customer_id)
+仅展示现有索引；计划未明确列出不代表索引无用，不据此自动建议建索引或改写 SQL。
+标准错误：
+
+计划核对通过：[(3, 0, 0, 'SEARCH orders USING INDEX idx_orders_customer_id (customer_id=?)')]
+只读核对通过：SHA-256 afa3719174dad8b1cdf1b11510b70878f1a0547570f5a6b123d5e0bdda74f99f → afa3719174dad8b1cdf1b11510b70878f1a0547570f5a6b123d5e0bdda74f99f；schema、表数据和 SQLite sidecar 均未变化。
+$ sqlite-scout query-plan /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/orders.sqlite /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/smoke-sqlite-query-plan-zemoodls/invalid.sql --param customer_id=37
+退出码：2
+标准输出：
+
+标准错误：
+错误：读取查询计划失败：near "FROM": syntax error
+SQL 错误只读核对通过：SHA-256 afa3719174dad8b1cdf1b11510b70878f1a0547570f5a6b123d5e0bdda74f99f → afa3719174dad8b1cdf1b11510b70878f1a0547570f5a6b123d5e0bdda74f99f；schema、表数据和 SQLite sidecar 均未变化。
+通过：正式 CLI 与 sqlite3 返回的扫描、索引计划一致；SQL 错误清晰提示，输入库保持只读。
++ python scripts/smoke_query_plan_view.py
+通过：真实 CLI 显示无索引全表扫描及有索引检索计划（含 SQLite 原始 detail）。
+只读证据：--explain-only 分析 UPDATE 前后业务数据及查询历史均未变化。
++ python scripts/smoke_query_plan_guide.py
+查询计划线索：无索引条件为全表扫描，已有分类索引为索引查找。
+只读检查通过：两次 CLI 分析后数据库结构及全部业务数据保持不变。
++ python scripts/smoke_query_plan_reader.py
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/python -m sqlite_scout query-plan /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/products.sqlite /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/scan.sql
+退出状态：0
+SQLite 原始查询计划：
+id	parent	notused	detail
+2	0	0	SCAN products
+
+中文解读：
+- SCAN 全表扫描 products，是否合适取决于查询和数据规模
+
+相关索引：
+表：products
+- idx_products_category；字段顺序：category；唯一：否；部分：否；来源：显式创建；计划：未明确列出
+  键项：第 1 项 category ASC COLLATE BINARY
+  原始定义：CREATE INDEX idx_products_category ON products(category)
+仅展示现有索引；计划未明确列出不代表索引无用，不据此自动建议建索引或改写 SQL。
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/python -m sqlite_scout query-plan /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/products.sqlite /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/indexed.sql
+退出状态：0
+SQLite 原始查询计划：
+id	parent	notused	detail
+3	0	0	SEARCH products USING INDEX idx_products_category (category=?)
+
+中文解读：
+- SEARCH 索引查找 products，使用索引 idx_products_category
+
+相关索引：
+表：products
+- idx_products_category；字段顺序：category；唯一：否；部分：否；来源：显式创建；计划：明确使用（索引查找，步骤 3）
+  键项：第 1 项 category ASC COLLATE BINARY
+  原始定义：CREATE INDEX idx_products_category ON products(category)
+仅展示现有索引；计划未明确列出不代表索引无用，不据此自动建议建索引或改写 SQL。
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/python -m sqlite_scout query-plan /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/products.sqlite /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/sort.sql --markdown /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/sort-plan.md
+退出状态：0
+SQLite 原始查询计划：
+id	parent	notused	detail
+3	0	0	SCAN products
+10	0	0	USE TEMP B-TREE FOR ORDER BY
+
+中文解读：
+- SCAN 全表扫描 products，是否合适取决于查询和数据规模
+- 使用临时 B 树排序结果
+
+相关索引：
+表：products
+- idx_products_category；字段顺序：category；唯一：否；部分：否；来源：显式创建；计划：未明确列出
+  键项：第 1 项 category ASC COLLATE BINARY
+  原始定义：CREATE INDEX idx_products_category ON products(category)
+仅展示现有索引；计划未明确列出不代表索引无用，不据此自动建议建索引或改写 SQL。
+
+已导出查询计划 Markdown：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/sort-plan.md
+Markdown 导出文件：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/sort-plan.md
+# SQLite 查询计划
+
+## SQL
+
+```sql
+SELECT code, score FROM products ORDER BY score DESC, code;
+```
+
+## SQLite 原始计划
+
+```text
+id	parent	notused	detail
+3	0	0	SCAN products
+10	0	0	USE TEMP B-TREE FOR ORDER BY
+```
+
+## 中文解读
+
+- SCAN 全表扫描 products，是否合适取决于查询和数据规模
+- 使用临时 B 树排序结果
+
+## 相关索引
+
+```text
+表：products
+- idx_products_category；字段顺序：category；唯一：否；部分：否；来源：显式创建；计划：未明确列出
+  键项：第 1 项 category ASC COLLATE BINARY
+  原始定义：CREATE INDEX idx_products_category ON products(category)
+仅展示现有索引；计划未明确列出不代表索引无用，不据此自动建议建索引或改写 SQL。
+```
+待验证写入 SQL：DELETE FROM products WHERE id = 1;
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/python -m sqlite_scout query-plan /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/products.sqlite /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-query-plan-reader-avo99bjh/write.sql
+退出状态：2
+错误：查询计划命令只支持只读 SQL，不能分析写入语句
+数据库未修改：写入尝试前后的表结构和全部行数据一致。
+查询计划 CLI 冒烟检查通过。
++ python scripts/smoke_plan_index_navigation.py
+通过：index-free-table-scan
+通过：full-table-scan
+通过：composite-index-lookup
+通过：second-composite-index-lookup
+通过：forced-index-scan
+通过：covering-index-lookup
+通过：temporary-sort
+查询计划索引导航冒烟检查通过；所有 CLI 分析均未修改数据库。
++ python scripts/smoke_query_charts.py
+未安装 Playwright，跳过浏览器点击与 PNG 下载检查。
+查询图表冒烟通过：CLI 已导出有效柱状图和折线图，真实网页查询及图表资源正常。
++ set +x
+
+查询与导出：PASS，全部命令退出码为 0。

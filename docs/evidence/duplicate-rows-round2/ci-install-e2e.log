@@ -1,0 +1,268 @@
+工作流矩阵：安装与端到端（原始 commands）
++ python scripts/smoke_sqlite_related_rows.py
+
+--- 订单 1001 的客户和明细 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-8ih6azfp/related.sqlite orders --key '{"id": 1001}'
+表：orders
+记录定位：{"id": 1001}
+记录字段：
+字段              | 值           
+----------------+-------------
+id              | 1001        
+customer_region | north       
+customer_no     | 10          
+note            | target order
+
+数据库关联：
+
+当前记录引用：customers（1 条记录）
+字段映射：customer_region → region；customer_no → customer_no
+关联记录：共 1 条记录
+region | customer_no | name           
+-------+-------------+----------------
+north  | 10          | Target customer
+
+引用当前记录：order_details（2 条记录）
+字段映射：id → order_id
+关联记录：共 2 条记录
+id   | order_id | sku           | quantity
+-----+----------+---------------+---------
+5001 | 1001     | target-widget | 2       
+5002 | 1001     | target-cable  | 1       
+
+--- 复合键客户 north/10 的订单 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-8ih6azfp/related.sqlite customers --key '{"region": "north", "customer_no": 10}'
+表：customers
+记录定位：{"customer_no": 10, "region": "north"}
+记录字段：
+字段          | 值              
+------------+----------------
+region      | north          
+customer_no | 10             
+name        | Target customer
+
+数据库关联：
+
+引用当前记录：orders（1 条记录）
+字段映射：region → customer_region；customer_no → customer_no
+关联记录：共 1 条记录
+id   | customer_region | customer_no | note        
+-----+-----------------+-------------+-------------
+1001 | north           | 10          | target order
+
+--- 订单明细 5001 返回父订单 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-8ih6azfp/related.sqlite order_details --key '{"id": 5001}'
+表：order_details
+记录定位：{"id": 5001}
+记录字段：
+字段       | 值            
+---------+--------------
+id       | 5001         
+order_id | 1001         
+sku      | target-widget
+quantity | 2            
+
+数据库关联：
+
+当前记录引用：orders（1 条记录）
+字段映射：order_id → id
+关联记录：共 1 条记录
+id   | customer_region | customer_no | note        
+-----+-----------------+-------------+-------------
+1001 | north           | 10          | target order
+
+--- 没有声明外键的 legacy_orders 记录 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-8ih6azfp/related.sqlite legacy_orders --key '{"id": 9001}'
+表：legacy_orders
+记录定位：{"id": 9001}
+记录字段：
+字段              | 值                               
+----------------+---------------------------------
+id              | 9001                            
+customer_region | north                           
+customer_no     | 10                              
+note            | legacy order without foreign key
+
+没有已声明的数据库外键关联。
+
+--- 没有客户的订单 1003 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-8ih6azfp/related.sqlite orders --key '{"id": 1003}'
+表：orders
+记录定位：{"id": 1003}
+记录字段：
+字段              | 值                     
+----------------+-----------------------
+id              | 1003                  
+customer_region | NULL                  
+customer_no     | NULL                  
+note            | order with no customer
+
+数据库关联：
+
+当前记录引用：customers（0 条记录）
+字段映射：customer_region → region；customer_no → customer_no
+关联记录：共 0 条记录
+region | customer_no | name
+-------+-------------+-----
+（无数据）
+
+引用当前记录：order_details（0 条记录）
+字段映射：id → order_id
+关联记录：共 0 条记录
+id | order_id | sku | quantity
+---+----------+-----+---------
+（无数据）
+
+--- 悬空复合外键订单 1004 ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout related /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-related-8ih6azfp/related.sqlite orders --key '{"id": 1004}'
+表：orders
+记录定位：{"id": 1004}
+记录字段：
+字段              | 值                           
+----------------+-----------------------------
+id              | 1004                        
+customer_region | missing                     
+customer_no     | 999                         
+note            | order with dangling customer
+
+数据库关联：
+
+当前记录引用：customers（0 条记录）
+字段映射：customer_region → region；customer_no → customer_no
+关联记录：共 0 条记录
+region | customer_no | name
+-------+-------------+-----
+（无数据）
+
+引用当前记录：order_details（0 条记录）
+字段映射：id → order_id
+关联记录：共 0 条记录
+id | order_id | sku | quantity
+---+----------+-----+---------
+（无数据）
+通过：正式 CLI 验证了客户、订单明细、复合外键正反向遍历、无外键表和空关联结果；未混入其他订单，源数据库 SHA-256 始终不变。
++ python scripts/smoke_sqlite_cross_table_search.py
+
+--- 生成临时演示数据库 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/python /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/examples/cross_table_search/create_demo.py --output '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-7uiqxy_x/跨表搜索 演示.sqlite'
+跨表搜索示例数据库已生成：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-7uiqxy_x/跨表搜索 演示.sqlite
+
+--- 跨表中文命中 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-7uiqxy_x/跨表搜索 演示.sqlite' '云杉'
+搜索文本：云杉
+表：客户 档案；字段：联系备注
+值预览：负责“云杉计划”；关键字样例：100%_"安全"
+唯一定位：{"客户编号": "C-001"}
+表：服务 记录；字段：处理说明
+值预览：已完成云杉设备安装，联系人林晓
+唯一定位：{"记录编号": 7001}
+表：订单 明细；字段：商品名称
+值预览：云杉智能终端
+唯一定位：{"订单编号": "SO-1001", "行号": 1}
+表：订单 明细；字段：订单备注
+值预览：云杉计划配套商品
+唯一定位：{"订单编号": "SO-1001", "行号": 2}
+
+--- 复合主键记录定位 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-7uiqxy_x/跨表搜索 演示.sqlite' '云杉计划配套商品'
+搜索文本：云杉计划配套商品
+表：订单 明细；字段：订单备注
+值预览：云杉计划配套商品
+唯一定位：{"订单编号": "SO-1001", "行号": 2}
+
+--- 指定表筛选 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-7uiqxy_x/跨表搜索 演示.sqlite' '云杉' --table '客户 档案'
+搜索文本：云杉
+表：客户 档案；字段：联系备注
+值预览：负责“云杉计划”；关键字样例：100%_"安全"
+唯一定位：{"客户编号": "C-001"}
+
+--- 结果数量限制 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-7uiqxy_x/跨表搜索 演示.sqlite' '云杉' --limit 1
+搜索文本：云杉
+表：客户 档案；字段：联系备注
+值预览：负责“云杉计划”；关键字样例：100%_"安全"
+唯一定位：{"客户编号": "C-001"}
+警告：结果已达到上限（1 条），结果可能不完整。
+
+--- 无匹配结果 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-7uiqxy_x/跨表搜索 演示.sqlite' '绝无匹配_查询%特殊引号'"'"''
+搜索文本：绝无匹配_查询%特殊引号'
+没有找到匹配内容。
+
+--- 特殊字符按字面搜索 (exit code 0) ---
+$ /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review/.tmp/ci-venv/bin/sqlite-scout search-data '/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-cross-table-search-7uiqxy_x/跨表搜索 演示.sqlite' '负责“云杉计划”；关键字样例：100%_"安全"'
+搜索文本：负责“云杉计划”；关键字样例：100%_"安全"
+表：客户 档案；字段：联系备注
+值预览：负责“云杉计划”；关键字样例：100%_"安全"
+唯一定位：{"客户编号": "C-001"}
+通过：跨表中文匹配、复合主键定位、表筛选、结果上限警告、无匹配、特殊字符字面搜索；每次搜索前后数据库结构、数据和文件字节均保持不变。
++ python scripts/smoke_sqlite_scout.py
+Looking in links: /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse
+Processing /data/factory-workspaces/auto-20261222-sqlite-business-duplicate-review
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'done'
+  Getting requirements to build wheel: started
+  Getting requirements to build wheel: finished with status 'done'
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/flask-3.1.3-py3-none-any.whl (from sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/blinker-1.9.0-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/click-8.5.1-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/itsdangerous-2.2.0-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/jinja2-3.1.6-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/markupsafe-3.0.4-cp312-cp312-manylinux_2_17_x86_64.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/werkzeug-3.1.9-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Building wheels for collected packages: sqlite-scout
+  Building wheel for sqlite-scout (pyproject.toml): started
+  Building wheel for sqlite-scout (pyproject.toml): finished with status 'done'
+  Created wheel for sqlite-scout: filename=sqlite_scout-1.0.0-py3-none-any.whl size=305829 sha256=89d7bb7f16df2758996d0a4bf3f2c27dd64ad4faba0c8a345b33d0620f921757
+  Stored in directory: /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-kiyrq_90/pip-cache/wheels/79/bc/80/b8a1f7e073e3bfb36e9f57bf64284bb37dc731a8de42244cd2
+Successfully built sqlite-scout
+Installing collected packages: markupsafe, itsdangerous, click, blinker, werkzeug, jinja2, Flask, sqlite-scout
+Successfully installed Flask-3.1.3 blinker-1.9.0 click-8.5.1 itsdangerous-2.2.0 jinja2-3.1.6 markupsafe-3.0.4 sqlite-scout-1.0.0 werkzeug-3.1.9
+当前查询：
+SELECT name FROM customers ORDER BY id
+导出预览：共 5 行；格式：CSV；文件名：customers.csv；保存位置：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-kiyrq_90/customers.csv
+已导出完整结果 5 行到：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-kiyrq_90/customers.csv
+格式：CSV，耗时：1.669 毫秒
+示例数据库已生成：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-kiyrq_90/row-filter-orders.db
+演示数据库已生成：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-smoke-kiyrq_90/related-shop.db
+通过：干净虚拟环境安装、网页查询与快照对比、关联浏览、CSV/HTML 导出及源库只读检查。
++ python scripts/smoke_installed_sqlite_query_export.py
+创建临时虚拟环境……
+从仓库外源码快照构建发行 wheel……
+从实际构建的 wheel 离线安装发行包……
+确认已安装包的导入位置……
+检查已安装 CLI 帮助……
+调用已安装的 sqlite-scout CSV 查询……
+发行包 wheel：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/wheelhouse/sqlite_scout-1.0.0-py3-none-any.whl
+wheel 安装结果：
+Looking in links: /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse, /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/wheelhouse
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/wheelhouse/sqlite_scout-1.0.0-py3-none-any.whl
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/flask-3.1.3-py3-none-any.whl (from sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/blinker-1.9.0-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/click-8.5.1-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/itsdangerous-2.2.0-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/jinja2-3.1.6-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/markupsafe-3.0.4-cp312-cp312-manylinux_2_17_x86_64.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Processing /data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/duplicate-review-wheelhouse/werkzeug-3.1.9-py3-none-any.whl (from Flask<4,>=3.0->sqlite-scout==1.0.0)
+Installing collected packages: markupsafe, itsdangerous, click, blinker, werkzeug, jinja2, Flask, sqlite-scout
+Successfully installed Flask-3.1.3 blinker-1.9.0 click-8.5.1 itsdangerous-2.2.0 jinja2-3.1.6 markupsafe-3.0.4 sqlite-scout-1.0.0 werkzeug-3.1.9
+已安装模块：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/venv/lib/python3.12/site-packages/sqlite_scout/__init__.py
+源码快照（不在仓库内）：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/source
+CLI 工作目录（不在仓库内）：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/仓库外 工作目录
+正式 CLI 命令：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/venv/bin/sqlite-scout query '测试 数据库.sqlite' 'SELECT "文本, 列", "引号""字段", "备注", "空值", "空字符串" FROM "记录" ORDER BY "编号"' --export '查询 结果.csv' --format csv
+数据库路径：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/仓库外 工作目录/测试 数据库.sqlite
+CSV 路径：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/仓库外 工作目录/查询 结果.csv
+CSV 列名与顺序：['文本, 列', '引号"字段', '备注', '空值', '空字符串']
+特殊单元格校验：逗号='中文, 列值'；引号='他说："你好", 世界'；内嵌换行='第一行\n第二行'；SQL NULL=''；空字符串=''
+源数据库 SHA-256（查询前后相同）：d951c5f2a069ceacebefb9e6a3d26a810047b47dbd495feb7ba19a932966267a
+已安装 CLI 输出：当前查询：
+SELECT "文本, 列", "引号""字段", "备注", "空值", "空字符串" FROM "记录" ORDER BY "编号"
+导出预览：共 2 行；格式：CSV；文件名：查询 结果.csv；保存位置：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/仓库外 工作目录/查询 结果.csv
+已导出完整结果 2 行到：/data/factory-tmp/auto-20261222-sqlite-business-duplicate-review/sqlite-scout-installed-query-csv-706pj9li/仓库外 工作目录/查询 结果.csv
+格式：CSV，耗时：1.544 毫秒
+通过：安装位置位于临时虚拟环境；从仓库外以中文及空格相对路径查询并导出，CSV 表头和 2 行数据往返校验通过；SQL NULL/空字符串约定已核对；源库 SHA-256 未改变。
++ set +x
+安装与端到端：PASS，全部原始命令退出码为 0。
