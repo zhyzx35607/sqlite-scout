@@ -86,7 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     related = subparsers.add_parser(
         "related",
         help="查看指定记录及其数据库声明的关联记录",
-        description="按 JSON 主键或 rowid 定位记录，并查看数据库声明的外键关联记录。",
+        description="按 JSON 主键或 rowid 定位记录，并查看数据库声明的外键关联记录；可选择一个关联并分页查看。",
     )
     related.add_argument("database", metavar="数据库", help="SQLite 数据库路径")
     related.add_argument("table", metavar="表名", help="记录所在表名")
@@ -95,6 +95,15 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         metavar="JSON",
         help='记录定位值 JSON，例如 \'{"id": 1}\'；复合主键请提供全部字段',
+    )
+    related.add_argument(
+        "--relation",
+        metavar="关系ID",
+        help="选择一个数据库外键关系查看关联记录，例如 out:0 或 in:orders:0",
+    )
+    related.add_argument("--page", type=int, metavar="页码", help="所选关联的页码（默认：1）")
+    related.add_argument(
+        "--page-size", type=int, metavar="每页行数", help="所选关联每页行数（默认：20；范围：1 到 100）"
     )
 
     query = subparsers.add_parser("query", help="在终端执行只读 SQL、查看计划、历史或导出结果")
@@ -653,6 +662,8 @@ def _related(args: argparse.Namespace) -> int:
         raise ValueError(f"--key 必须是有效的 JSON 对象（解析失败，位置 {exc.pos}）") from exc
     if not isinstance(key, dict):
         raise ValueError("--key 必须是 JSON 对象")
+    if args.relation is None and (args.page is not None or args.page_size is not None):
+        raise ValueError("--page 和 --page-size 只能与 --relation 一起使用")
 
     with SQLiteReader(args.database) as reader:
         payload = record_payload(
@@ -666,6 +677,22 @@ def _related(args: argparse.Namespace) -> int:
             for relation in payload["relationships"]
             if relation.get("source") == "database"
         ]
+        if args.relation is not None:
+            if args.page is None:
+                page = 1
+            else:
+                page = args.page
+            page_size = 20 if args.page_size is None else args.page_size
+            selected = next(
+                (relation for relation in relationships if relation["id"] == args.relation),
+                None,
+            )
+            if selected is None:
+                raise KeyError("找不到指定的数据库外键关系")
+            relationships = [selected]
+        else:
+            page = 1
+            page_size = 20
 
         print(f"表：{payload['table']}")
         print(f"记录定位：{json.dumps(payload['record_key'], ensure_ascii=False, sort_keys=True)}")
@@ -688,7 +715,10 @@ def _related(args: argparse.Namespace) -> int:
                 else "引用当前记录"
             )
             table = relation["table"]
-            print(f"\n{direction}：{table}（{relation.get('count', 0)} 条记录）")
+            print(
+                f"\n{direction}：{table}（{relation.get('count', 0)} 条记录；"
+                f"关系ID：{relation['id']}）"
+            )
             mappings = relation.get("columns") or []
             mapping_text = "；".join(
                 f"{item.get('record_column', '')} → {item.get('related_column', '')}"
@@ -702,13 +732,21 @@ def _related(args: argparse.Namespace) -> int:
                 args.table,
                 payload["record_key"],
                 relation["id"],
-                page=1,
-                page_size=20,
+                page=page,
+                page_size=page_size,
                 db_path=args.database,
             )
-            rows = list(first_page["rows"][:20])
+            rows = list(first_page["rows"])
             total = int(first_page["total"])
-            if total > len(rows):
+            if args.relation is not None:
+                if total == 0:
+                    print("关联记录：没有匹配的关联记录")
+                else:
+                    print(
+                        f"关联记录：共 {total} 条记录；第 {first_page['page']} 页 / "
+                        f"共 {first_page['pages']} 页，每页 {first_page['page_size']} 条"
+                    )
+            elif total > len(rows):
                 print(f"关联记录：共 {total} 条记录，已显示 {len(rows)} 条（已截断）")
             else:
                 print(f"关联记录：共 {total} 条记录")

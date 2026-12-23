@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+from examples.related_records.create_demo import create_demo_database
+from sqlite_scout.cli import main
 from sqlite_scout.db import SQLiteReader
 from sqlite_scout.related_records import record_payload, related_payload
 from sqlite_scout.web import create_app
@@ -57,6 +61,88 @@ def digest(path: Path) -> str:
 
 
 class RelatedRowsTests(unittest.TestCase):
+    def test_demo_database_generator_does_not_overwrite_existing_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "existing.sqlite"
+            original = b"keep existing file"
+            database.write_bytes(original)
+
+            with self.assertRaises(FileExistsError):
+                create_demo_database(database)
+
+            self.assertEqual(database.read_bytes(), original)
+
+    def test_related_cli_lists_relation_ids_and_paginates_selected_relation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "related-cli.sqlite3"
+            create_database(database)
+            with sqlite3.connect(database) as connection:
+                connection.execute("INSERT INTO order_items VALUES ('A', 101, 2, '商品-2')")
+
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = main(
+                    [
+                        "related",
+                        str(database),
+                        "orders",
+                        "--key",
+                        '{"store_id":"A","order_id":101}',
+                    ]
+                )
+            self.assertEqual(result, 0)
+            self.assertIn("关系ID：out:0", output.getvalue())
+            self.assertIn("关系ID：in:order_items:0", output.getvalue())
+
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = main(
+                    [
+                        "related",
+                        str(database),
+                        "orders",
+                        "--key",
+                        '{"store_id":"A","order_id":101}',
+                        "--relation",
+                        "in:order_items:0",
+                        "--page",
+                        "2",
+                        "--page-size",
+                        "1",
+                    ]
+                )
+            self.assertEqual(result, 0)
+            self.assertIn("第 2 页 / 共 2 页", output.getvalue())
+            self.assertIn("商品-2", output.getvalue())
+
+    def test_related_cli_selected_relation_without_matches_is_explicit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "related-cli-empty.sqlite3"
+            create_database(database)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = main(
+                    [
+                        "related",
+                        str(database),
+                        "orders",
+                        "--key",
+                        '{"store_id":"A","order_id":102}',
+                        "--relation",
+                        "out:0",
+                    ]
+                )
+            self.assertEqual(result, 0)
+            self.assertIn("没有匹配的关联记录", output.getvalue())
+
+    def test_related_cli_rejects_pagination_without_relation(self) -> None:
+        output = io.StringIO()
+        errors = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            result = main(["related", "database.sqlite", "orders", "--key", "{}", "--page", "2"])
+        self.assertEqual(result, 2)
+        self.assertIn("--page 和 --page-size 只能与 --relation 一起使用", errors.getvalue())
+
     def test_web_related_api_decodes_blob_record_keys(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "blob-foreign-key.sqlite3"

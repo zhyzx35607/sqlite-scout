@@ -290,52 +290,45 @@ SQLite Scout 使用数据库中声明的外键展示关联入口。浏览表格�
 
 ### 从命令行查看关联记录
 
-可以用 `related` 命令定位一条记录，并在终端查看它引用的记录和引用它的记录：
+`related` 命令按记录主键或 `rowid` 定位记录，并在终端查看本记录引用的记录及引用它的记录。命令只读取数据库中声明的外键，不会仅凭字段名相同或相似推测关系，也不会读取网页的本机手动关联配置。每个关系默认最多显示 20 条记录，超过时仍显示完整总数并标明截断。查询通过只读连接执行。
+
+下面用生成器创建一份纯合成、无真实客户信息的 SQLite 示例库，然后查看订单 5001：
 
 ```bash
-sqlite-scout related <数据库> <表名> --key '<主键 JSON>'
+related_demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sqlite-scout-related-records.XXXXXX")"
+python3 examples/related_records/create_demo.py --output "$related_demo_dir/related.sqlite"
+sqlite-scout related "$related_demo_dir/related.sqlite" orders --key '{"order_id":5001}'
 ```
 
-`--key` 必须是 JSON 对象。单列主键示例：
+`--key` 必须是 JSON 对象，并且必须提供完整主键。首次查询会列出可发现的关系 ID；本例中 `orders` 的 `out:0` 指向客户，`in:order_items:0` 表示明细反向引用订单。可将关系 ID 传给 `--relation`，再用 `--page` 和 `--page-size` 选择页码与每页行数。以下是查看正向客户关系和第 2 页反向明细的完整命令：
 
 ```bash
-sqlite-scout related /path/to/shop.db orders --key '{"order_id":5001}'
+sqlite-scout related "$related_demo_dir/related.sqlite" orders \
+  --key '{"order_id":5001}' --relation out:0 --page 1 --page-size 20
+sqlite-scout related "$related_demo_dir/related.sqlite" orders \
+  --key '{"order_id":5001}' --relation in:order_items:0 --page 2 --page-size 1
 ```
 
-复合主键需要提供全部字段，例如 `customers` 表可以使用 `--key '{"customer_id":101,"region":"上海"}'`。没有主键的表使用 `--key '{"__rowid__":1}'` 定位可用的 `rowid` 记录。输出包含记录字段、字段映射、关联总数和关联记录。下面是订单 5001 的部分输出：
+复合主键需要提供全部字段；例如查看示例库中的客户 101。该表的反向订单关系 ID 为 `in:orders:0`：
 
-```text
-表：orders
-记录定位：{"order_id": 5001}
-记录字段：
-字段          值
-order_id      5001
-customer_id   101
-customer_region 上海
-status        已完成
-
-数据库关联：
-
-当前记录引用：customers（1 条记录）
-字段映射：customer_id → customer_id；customer_region → region
-关联记录：共 1 条记录
-customer_id  region  name
-101          上海    林晓
-
-引用当前记录：order_items（2 条记录）
-字段映射：order_id → order_id
-关联记录：共 2 条记录
-order_id  line_no  item_name
-5001      1        轻量帆布包
-5001      2        木纹保温杯
+```bash
+sqlite-scout related "$related_demo_dir/related.sqlite" customers \
+  --key '{"customer_id":101,"region":"华东"}'
 ```
 
-命令只展示 SQLite 数据库中声明的外键，不会按字段名相同或相似来推测关系，也不会显示网页中保存的手动关联配置。每个关系最多输出 20 行；超过 20 行时仍显示完整总数，并输出“共 N 条记录，已显示 20 条（已截断）”。外键字段为 `NULL` 时，该关系显示 0 条记录；外键值非空但目标记录不存在时，也显示 0 条记录。表没有声明外键时，记录字段后显示“没有已声明的数据库外键关联”。
+示例订单 5001 通过复合外键引用客户 101（华东），并被两条 `order_items` 记录引用。输出会列出记录字段、关联方向、关系 ID、字段映射、关联总数和结果行。从 `customers` 查看反向订单关系也可以使用以下命令：
+
+```bash
+sqlite-scout related "$related_demo_dir/related.sqlite" customers \
+  --key '{"customer_id":101,"region":"华东"}' --relation in:orders:0 --page 1 --page-size 50
+```
+
+`--page` 和 `--page-size` 只能与 `--relation` 一起使用；每页行数范围为 1 到 100，默认 20。没有主键的普通 rowid 表可用 `--key '{"__rowid__":1}'` 定位；`WITHOUT ROWID` 表必须有主键。外键任一字段为 `NULL` 或没有匹配目标时，对应关系会显示 0 条记录；选择无匹配记录的关系时，会明确提示没有匹配的关联记录。若表没有数据库外键，CLI 会显示“没有已声明的数据库外键关联”。
 
 可运行专用 smoke 脚本验证单列和复合外键、正反向关联、空外键、悬空外键、无外键表以及只读行为：
 
 ```bash
-python scripts/smoke_sqlite_related_rows.py
+python scripts/smoke_sqlite_related_records.py
 ```
 
 在仓库根目录生成临时的客户、订单和订单明细示例数据库，再打开网页；需先按前文安装项目：
